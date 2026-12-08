@@ -4,9 +4,22 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
 
 ## Source layout
 
-- `src-tauri/`: Rust backend, Tauri shell, embedded migrations, and backend parity tests.
+- `src-tauri/src/`:
+  - `lib.rs`: plugins, startup thread and the `collect_commands!` list.
+  - `startup/`: database folder, backups, migrations, startup log and error dialog.
+  - `users/`, `inventories/`: `repo.rs` (SQL and rules) and `commands.rs` (IPC).
+  - `shell.rs` (window commands), `db.rs`, `error.rs`, `time.rs`.
+- `src-tauri/migrations/`: byte-identical copies of the current app's migrations (`CHECKSUMS` pins them).
+- `src-tauri/tests/`: backend parity tests and the golden fixtures from the current app.
 - `src/`: React frontend copied from the current app; backend calls pass through `src/services/*` and `src/lib/backend.ts`.
 - `tests/`: frontend tests; `scripts/`: repository tooling and fixture generation.
+
+## Commands
+
+- Run the app: `bun run tauri dev` (uses `./dev.db`).
+- Regenerate `src/lib/bindings.ts`: `cargo test --manifest-path src-tauri/Cargo.toml --test bindings`.
+- Regenerate the golden fixtures: `bun run scripts/make-fixtures.ts`. It runs the current app's own code and overwrites the committed fixtures, so do it only on purpose.
+- A new command needs three entries: `collect_commands!` in `lib.rs`, `AppManifest` in `build.rs` and `allow-<command>` in `capabilities/main.json` (`tests/commands_acl.rs` checks this).
 
 Only `src/lib/backend.ts` may import `@tauri-apps/api` or `src/lib/bindings.ts`.
 Treat `/Volumes/external/inventory-management` as read-only reference code and data.
@@ -19,6 +32,8 @@ Run these before merging (commands from the repository root):
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --all-features
 git diff --exit-code src/lib/bindings.ts
 bun run lint
 bun run db:types && bun run typecheck

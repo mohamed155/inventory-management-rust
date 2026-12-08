@@ -372,13 +372,13 @@ cascade.
 
 ## Phase 9: Polish & Cross-Cutting Concerns
 
-- [ ] T077 Run every gate in quickstart.md §1 and fix any failure, so that `cargo clippy -- -D warnings` is clean with the deny lints from T007 and `git diff --exit-code src/lib/bindings.ts` passes
+- [X] T077 Run every gate in quickstart.md §1 and fix any failure, so that `cargo clippy -- -D warnings` is clean with the deny lints from T007 and `git diff --exit-code src/lib/bindings.ts` passes
 - [ ] T078 [P] Run `cargo test --manifest-path src-tauri/Cargo.toml sign_in_timing -- --ignored` on Windows and record the result (SC-007) in `specs/001-tauri-foundation/validation.md`
 - [ ] T079 [P] Do the side-by-side English and Arabic (right-to-left) comparison with the current app for login, sign-up, Settings → users, the inventory dialogs and the window frame (quickstart.md scenario 13, SC-005), and record it in `specs/001-tauri-foundation/validation.md`
 - [ ] T080 [P] On a typical Windows 10 machine, measure the fresh-install cold start to sign-up (≤ 2 s, SC-003) and the NSIS installer size (≤ 20 MB), compare idle memory with `specs/001-tauri-foundation/baseline.md`, and record the results in `specs/001-tauri-foundation/validation.md`
 - [ ] T081 On Windows with the latest Electron release installed, check the real data-folder name (quickstart.md §6). Record it under R4 in `specs/001-tauri-foundation/research.md` and shrink the probe list in `src-tauri/src/startup/paths.rs` to that name (blocks cutover)
 - [ ] T082 Run the real-data check in quickstart.md §5 (SC-001) with a `verify-db` build on a copy of a production-sized database, and record the counts and sign-in results in `specs/001-tauri-foundation/validation.md` (blocks cutover)
-- [ ] T083 [P] Update `CLAUDE.md` with the final module layout, the bindings regeneration command and the fixture regeneration command (`scripts/make-fixtures.ts`)
+- [X] T083 [P] Update `CLAUDE.md` with the final module layout, the bindings regeneration command and the fixture regeneration command (`scripts/make-fixtures.ts`)
 
 ---
 

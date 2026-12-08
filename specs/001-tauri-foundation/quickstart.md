@@ -17,6 +17,8 @@ How to prove the spec's acceptance scenarios and success criteria. Behavior deta
 cargo fmt --manifest-path src-tauri/Cargo.toml --check
 cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml      # includes the bindings export test
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+cargo test --manifest-path src-tauri/Cargo.toml --all-features   # migration fault injection
 git diff --exit-code src/lib/bindings.ts              # generated types are up to date
 bun run lint
 bun run db:types && bun run typecheck   # TypeScript 7 tsc -b
@@ -24,7 +26,7 @@ bun run test
 ```
 
 Expected: all pass with no diff. `cargo test` covers SC-002 (backend parity), SC-004 (idempotent
-startup), SC-006 (fault injection) and the migration checksum test.
+startup) and the migration checksum test; the `--all-features` run adds SC-006 (fault injection).
 
 ## 2. Golden fixtures (made once, committed under `src-tauri/tests/fixtures/`)
 
