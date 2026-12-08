@@ -1,5 +1,7 @@
 #![forbid(unsafe_code)]
 
+use tauri::Manager;
+
 pub mod db;
 pub mod error;
 pub mod startup;
@@ -21,10 +23,27 @@ pub fn run() {
         eprintln!("failed to export TypeScript bindings: {error}");
     }
 
-    if let Err(error) = tauri::Builder::default()
+    let app_builder = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            if let Some(main) = app.get_webview_window("main") {
+                if matches!(main.is_minimized(), Ok(true)) {
+                    let _ = main.unminimize();
+                }
+                let _ = main.show();
+                let _ = main.set_focus();
+            }
+        }))
+        .plugin(tauri_plugin_dialog::init())
         .invoke_handler(builder.invoke_handler())
-        .run(tauri::generate_context!())
-    {
+        .setup(|app| {
+            let handle = app.handle().clone();
+            std::thread::Builder::new()
+                .name("inventory-startup".to_owned())
+                .spawn(move || startup::launch_startup(handle))?;
+            Ok(())
+        });
+
+    if let Err(error) = app_builder.run(tauri::generate_context!()) {
         eprintln!("failed to start the application: {error}");
         std::process::exit(1);
     }

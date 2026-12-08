@@ -129,7 +129,7 @@ skeleton, and the startup skeleton. Every story depends on these.
 - [X] T025 Replace `tests/setup/electron-api.ts` with `tests/setup/backend.ts`, which mocks `@/lib/backend.ts` with `vi.mock` and keeps the `ok()` helper and the same per-method defaults. Update every file in `tests/unit/services/*.test.ts` to use it, keeping their assertions
 - [X] T026 Switch every `src/services/*.ts` from `window.electronAPI.` to `backend.` (keeping `.then(unwrap)`), and remove the `Window.electronAPI` declaration from `src/types.d.ts` (research R12). Then `bunx tsc -b` and `bun run test` pass
 - [X] T027 [P] Write `tests/unit/pages/dashboard.test.tsx`: render `src/pages/dashboard.tsx` inside the app's providers, with every out-of-scope `backend` method rejecting `NOT_IMPLEMENTED`. Assert that it renders without throwing and shows its static structure (FR-032; plan.md ordering step 7)
-- [ ] T028 Implement the startup skeleton (research R13; data-model.md "Startup state machine"):
+- [X] T028 Implement the startup skeleton (research R13; data-model.md "Startup state machine"):
   - `src-tauri/src/startup/paths.rs`: dev path `<repo>/dev.db` from `CARGO_MANIFEST_DIR` in debug builds; production `config_dir()/Inventory Management/app.db`, with the probe added in US1.
   - `src-tauri/src/startup/mod.rs`: `run(app) -> Result<Db, StartupError>` with a `StartupError` carrying a startup code.
   - `src-tauri/src/lib.rs`: `setup` spawns the worker; on `Ok` it manages `Db` and builds `main`; the page-load `Finished` event shows `main` and closes `splash`; on `Err` it calls `report::show_startup_error`.
@@ -150,30 +150,30 @@ changes. Run the migration tests against the fixtures.
 
 ### Tests for User Story 2 (write first, must fail) ⚠️
 
-- [ ] T029 [P] [US2] In `src-tauri/tests/migrations.rs`, test the embedded set:
+- [X] T029 [P] [US2] In `src-tauri/tests/migrations.rs`, test the embedded set:
   - The names match the 14 in data-model.md and are byte-wise sorted.
   - Each SHA-256 matches `src-tauri/migrations/CHECKSUMS`.
   - No file contains `BEGIN`, `COMMIT`, `END`, `ROLLBACK` or `CREATE TRIGGER` as statements (research R1 test c).
-- [ ] T030 [P] [US2] In `src-tauri/tests/migrations.rs`, test the fresh runs:
+- [X] T030 [P] [US2] In `src-tauri/tests/migrations.rs`, test the fresh runs:
   - A fresh database gets all 14 migrations and 14 rows in `_applied_migrations` (data-model.md `_applied_migrations.name`).
   - A second run leaves `common::dump` identical and adds no rows (SC-004).
   - Unknown extra records in `_applied_migrations` are left untouched.
-- [ ] T031 [P] [US2] In `src-tauri/tests/migrations.rs`, test the recovery rule with `electron-broken-multi-inventory.db`: the two named records are removed, both migrations re-run, and `Purchase.inventoryId` exists afterwards (FR-005)
-- [ ] T032 [P] [US2] In `src-tauri/tests/migrations.rs`, test data safety with `electron-pre-multi-inventory.db`: apply the remaining migrations, then check that per-table row counts match expectations (no cascade loss) and `PRAGMA foreign_key_check` reports no new violations (research R1 test a)
-- [ ] T033 [P] [US2] In `src-tauri/tests/migrations.rs`, test atomicity under `#[cfg(feature = "fault-injection")]`:
+- [X] T031 [P] [US2] In `src-tauri/tests/migrations.rs`, test the recovery rule with `electron-broken-multi-inventory.db`: the two named records are removed, both migrations re-run, and `Purchase.inventoryId` exists afterwards (FR-005)
+- [X] T032 [P] [US2] In `src-tauri/tests/migrations.rs`, test data safety with `electron-pre-multi-inventory.db`: apply the remaining migrations, then check that per-table row counts match expectations (no cascade loss) and `PRAGMA foreign_key_check` reports no new violations (research R1 test a)
+- [X] T033 [P] [US2] In `src-tauri/tests/migrations.rs`, test atomicity under `#[cfg(feature = "fault-injection")]`:
   - A failing statement appended to the last pending migration leaves the file SHA-256 unchanged, leaves the record absent, and returns `DB_MIGRATION_FAILED`.
   - A migration that adds a foreign-key violation is rolled back, while violations that already existed do not block it (research R1 step 4, spec D14).
 
 ### Implementation for User Story 2
 
-- [ ] T034 [US2] Implement `src-tauri/src/startup/migrate.rs` (research R1; data-model.md `_applied_migrations.name`):
+- [X] T034 [US2] Implement `src-tauri/src/startup/migrate.rs` (research R1; data-model.md `_applied_migrations.name`):
   - `pending(conn) -> Vec<&str>`: read-only, and accounts for the recovery-rule condition without writing.
   - `ensure_bookkeeping(conn)`: `CREATE TABLE IF NOT EXISTS "_applied_migrations"`.
   - `apply_recovery_rule(conn)`.
   - `apply_pending(conn)`: per migration, the 7-step sequence (foreign keys off, `BEGIN IMMEDIATE`, batch, `foreign_key_check` count comparison, record insert, `COMMIT`, foreign keys on in all cases).
   - The `fault-injection` feature hook appends a failing statement.
   - Make T029–T033 pass.
-- [ ] T035 [US2] Wire the fresh-install and normal paths into `src-tauri/src/startup/mod.rs`:
+- [X] T035 [US2] Wire the fresh-install and normal paths into `src-tauri/src/startup/mod.rs`:
   - When the file is missing: `db::create_new`, write the marker `app.db.adopted` at once (research R5), `ensure_bookkeeping`, recovery rule, `apply_pending`.
   - When the file exists and the marker is present: the same without the backup (the backup comes in US1).
   - A migration error → `StartupError(DB_MIGRATION_FAILED)` with the migration name in the log.
@@ -193,12 +193,12 @@ adoption backup, the marker exists, and every fixture user's password verifies.
 
 ### Tests for User Story 1 (write first, must fail) ⚠️
 
-- [ ] T037 [P] [US1] In `src-tauri/tests/adoption.rs`, test the backup lifecycle:
-  - Adoption launch on `electron-latest.db`: exactly one `app.db.backup-adoption-*` file, written before any write (its SHA-256 equals the original file's), then the marker; the data is intact (`table_counts` equal).
+- [X] T037 [P] [US1] In `src-tauri/tests/adoption.rs`, test the backup lifecycle:
+  - Adoption launch on `electron-latest.db`: exactly one `app.db.backup-adoption-*` file, written before any write (its schema and rows equal the original's and it passes `integrity_check`; the online backup API does not promise equal bytes), then the marker; the data is intact (`table_counts` equal).
   - Second launch: no new backup.
   - Pre-migration backup and retention: copy `electron-pre-multi-inventory.db` into place with an `app.db.adopted` marker present, so its pending migrations are real (not re-runs of applied ones). Repeat 4 times in the same folder: each launch adds one `backup-premigration-*`, at most 3 remain, and an adoption backup placed there earlier is never deleted.
   - Backup names never collide (FR-002, FR-002a; research R5, R6).
-- [ ] T038 [P] [US1] In `src-tauri/tests/adoption.rs`, test the failures (FR-007, FR-007a, FR-007b, SC-006):
+- [X] T038 [P] [US1] In `src-tauri/tests/adoption.rs`, test the failures (FR-007, FR-007a, FR-007b, SC-006):
   - A random-bytes file gives `DB_OPEN_FAILED`; its SHA-256 is unchanged and no other database is created.
   - A file held by a second connection inside `BEGIN EXCLUSIVE` gives `DB_BUSY` after 5–6 s, with the file unchanged.
   - A read-only folder with a pending migration gives `DB_BACKUP_FAILED`: no partial backup remains, the database is unchanged, and the log is written to the fallback location and that path is returned.
@@ -206,9 +206,9 @@ adoption backup, the marker exists, and every fixture user's password verifies.
 
 ### Implementation for User Story 1
 
-- [ ] T040 [P] [US1] Implement `src-tauri/src/startup/backup.rs` (research R6; data-model.md "Sidecar files"): `backup(conn, kind) -> PathBuf` using the rusqlite online backup API; UTC millisecond names with a `-N` suffix on collision; the partial file removed on error; `prune_premigration(dir, keep = 3)` that never matches adoption backups
+- [X] T040 [P] [US1] Implement `src-tauri/src/startup/backup.rs` (research R6; data-model.md "Sidecar files"): `backup(conn, kind) -> PathBuf` using the rusqlite online backup API; UTC millisecond names with a `-N` suffix on collision; the partial file removed on error; `prune_premigration(dir, keep = 3)` that never matches adoption backups
 - [ ] T041 [P] [US1] Implement `src-tauri/src/users/password.rs`: `hash(pw)` (cost 10, truncating variant), `verify(pw, hash)`, and a `DUMMY_HASH` computed once with `std::sync::OnceLock` (research R10; data-model.md User.password)
-- [ ] T042 [US1] Complete `src-tauri/src/startup/mod.rs` with the full state machine in data-model.md. On an existing file, run in this order:
+- [X] T042 [US1] Complete `src-tauri/src/startup/mod.rs` with the full state machine in data-model.md. On an existing file, run in this order:
   1. Open without `CREATE`.
   2. Read-only `pending()`.
   3. If the marker is absent: adoption backup, then the marker. Otherwise, if anything is pending: pre-migration backup and prune.
@@ -216,7 +216,7 @@ adoption backup, the marker exists, and every fixture user's password verifies.
   5. Map errors to `DB_OPEN_FAILED`, `DB_BUSY`, `DB_BACKUP_FAILED` or `DB_MIGRATION_FAILED`.
 
   Make T037 and T038 pass.
-- [ ] T043 [US1] Extend `src-tauri/src/startup/paths.rs` with the probe: `Inventory Management` first, then `inventory-management`; use the first folder holding `app.db`, otherwise `Inventory Management`; log the folder chosen (research R4, spec D12). Add the `verify-db`-only `INVENTORY_DB_PATH` override (quickstart.md §5). Unit-test the probe order with temporary folders
+- [X] T043 [US1] Extend `src-tauri/src/startup/paths.rs` with the probe: `Inventory Management` first, then `inventory-management`; use the first folder holding `app.db`, otherwise `Inventory Management`; log the folder chosen (research R4, spec D12). Add the `verify-db`-only `INVENTORY_DB_PATH` override (quickstart.md §5). Unit-test the probe order with temporary folders
 - [ ] T044 [US1] Manually check quickstart.md scenarios 4, 6 and 7 (a–d), and record the results in `specs/001-tauri-foundation/validation.md`
 
 **Checkpoint**: existing databases are adopted safely; with US2, the data layer is complete.
@@ -333,7 +333,7 @@ update no-ops, single instance.
   - Commands `platform`, `is_maximized` and `restore_window` (un-maximize if maximized, else un-minimize).
   - A `WindowEvent::Resized` handler on `main` that emits `window-maximized` only when the state changes.
   - Register the commands and regenerate `src/lib/bindings.ts`.
-- [ ] T066 [US5] Register `tauri-plugin-single-instance` first in `src-tauri/src/lib.rs`. Its callback un-minimizes, shows and focuses `main` (when it exists) and opens nothing else (FR-026a, spec D8)
+- [X] T066 [US5] Register `tauri-plugin-single-instance` first in `src-tauri/src/lib.rs`. Its callback un-minimizes, shows and focuses `main` (when it exists) and opens nothing else (FR-026a, spec D8)
 - [ ] T067 [US5] In `src/lib/backend.ts`, implement `platform`, `isMaximized`, `onWindowMaximized`, `minimizeWindow`, `maximizeWindow`, `restoreWindow` and `closeWindow`
 - [X] T068 [US5] In `src/components/window-frame.tsx` and `src/components/sidenav.tsx`, call `backend` instead of `window.electronAPI`, and add `data-tauri-drag-region` to the title-bar element (`.window-top-bar`) in `src/components/window-frame.tsx`. Keep `src/styles/components/window-controls.css` as it is
 - [X] T069 [US5] Implement the localized window title (FR-024a, spec D15, research R12): add `setWindowTitle(title)` to `src/lib/backend.ts` (window API `setTitle`), and in `src/i18n/i18n.ts` call `backend.setWindowTitle(i18n.t('Inventory Management System'))` once after init and on every `languageChanged` event. Add a test in `tests/unit/lib/i18n-title.test.ts` that switching the language calls `setWindowTitle` with the translated text

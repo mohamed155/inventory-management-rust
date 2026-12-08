@@ -1,14 +1,362 @@
+use std::fs;
+use std::path::{Path, PathBuf};
+
+use tauri::Manager;
+use thiserror::Error;
+
+use crate::db::Db;
+use crate::error::ErrorCode;
+
+pub mod backup;
 pub mod migrate;
+pub mod paths;
 pub mod report;
+
+#[derive(Debug, Error)]
+#[error("startup failed ({code}): {cause}")]
+pub struct StartupError {
+    pub code: &'static str,
+    pub cause: String,
+    pub database_path: Option<PathBuf>,
+    pub log_path: Option<PathBuf>,
+    pub journal_mode: Option<String>,
+}
+
+impl StartupError {
+    pub fn new(
+        code: &'static str,
+        cause: impl Into<String>,
+        database_path: Option<PathBuf>,
+    ) -> Self {
+        Self {
+            code,
+            cause: cause.into(),
+            database_path,
+            log_path: None,
+            journal_mode: None,
+        }
+    }
+}
+
+/// Opens or creates the database and applies the startup migration state machine.
+pub fn run(app: &tauri::AppHandle) -> Result<Db, StartupError> {
+    let database_path = paths::resolve_database_path(app)?;
+    let _ = configure_runtime_logging(app, &database_path);
+    let app_log_dir = app.path().app_log_dir().ok();
+    run_with_paths(&database_path, app_log_dir.as_deref())
+}
+
+/// Runs startup against an explicit database path; used by integration tests.
+pub fn run_with_paths(
+    database_path: &Path,
+    app_log_dir: Option<&Path>,
+) -> Result<Db, StartupError> {
+    let result = run_database(database_path);
+    result.map_err(|mut error| {
+        let database_dir = database_path.parent().unwrap_or_else(|| Path::new("."));
+        let entry = format!(
+            "{} [{}] database={} journal_mode={}: {}",
+            crate::time::to_bridge(chrono::Utc::now()),
+            error.code,
+            database_path.display(),
+            error.journal_mode.as_deref().unwrap_or("unavailable"),
+            error.cause
+        );
+        error.log_path = report::write_log(database_dir, app_log_dir, &entry);
+        error
+    })
+}
+
+fn run_database(database_path: &Path) -> Result<Db, StartupError> {
+    let database_dir = database_path.parent().unwrap_or_else(|| Path::new("."));
+    let fresh = !try_database_exists(database_path).map_err(|error| {
+        StartupError::new(
+            "DB_OPEN_FAILED",
+            error.to_string(),
+            Some(database_path.to_path_buf()),
+        )
+    })?;
+    fs::create_dir_all(database_dir).map_err(|error| {
+        StartupError::new(
+            "DB_OPEN_FAILED",
+            error.to_string(),
+            Some(database_path.to_path_buf()),
+        )
+    })?;
+
+    let db = if fresh {
+        Db::create_new(database_path)
+    } else {
+        Db::open_existing(database_path)
+    }
+    .map_err(|error| {
+        let code = if error.code == ErrorCode::DbBusy {
+            "DB_BUSY"
+        } else {
+            "DB_OPEN_FAILED"
+        };
+        StartupError::new(
+            code,
+            error
+                .internal_detail()
+                .unwrap_or("database open failed")
+                .to_owned(),
+            Some(database_path.to_path_buf()),
+        )
+    })?;
+
+    if fresh {
+        write_adoption_marker(database_path).map_err(|error| {
+            StartupError::new(
+                "DB_OPEN_FAILED",
+                error.to_string(),
+                Some(database_path.to_path_buf()),
+            )
+        })?;
+    }
+
+    let connection = db.0.lock().map_err(|_| {
+        StartupError::new(
+            "DB_OPEN_FAILED",
+            "database lock poisoned",
+            Some(database_path.to_path_buf()),
+        )
+    })?;
+
+    if !fresh {
+        let pending = migrate::pending(&connection).map_err(|error| {
+            database_startup_error(
+                if matches!(error, rusqlite::Error::SqliteFailure(ref failure, _)
+                    if matches!(failure.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
+                {
+                    "DB_BUSY"
+                } else {
+                    "DB_OPEN_FAILED"
+                },
+                error.to_string(),
+                database_path,
+                &connection,
+            )
+        })?;
+        let marker_path = database_path.with_file_name("app.db.adopted");
+        if !marker_path.exists() {
+            backup::backup(&connection, backup::BackupKind::Adoption).map_err(|error| {
+                database_startup_error(
+                    backup_error_code(&error),
+                    error.to_string(),
+                    database_path,
+                    &connection,
+                )
+            })?;
+            write_adoption_marker(database_path).map_err(|error| {
+                database_startup_error(
+                    "DB_BACKUP_FAILED",
+                    error.to_string(),
+                    database_path,
+                    &connection,
+                )
+            })?;
+        } else if !pending.is_empty() {
+            let backup_path = backup::backup(&connection, backup::BackupKind::Premigration)
+                .map_err(|error| {
+                    database_startup_error(
+                        backup_error_code(&error),
+                        error.to_string(),
+                        database_path,
+                        &connection,
+                    )
+                })?;
+            if let Some(directory) = backup_path.parent() {
+                if let Err(error) = backup::prune_premigration(directory, 3) {
+                    let warning = format!(
+                        "{} [WARN] could not prune old pre-migration backups in {}: {}",
+                        crate::time::to_bridge(chrono::Utc::now()),
+                        directory.display(),
+                        error
+                    );
+                    let _ = report::write_log(database_dir, None, &warning);
+                }
+            }
+        }
+    }
+
+    migrate::ensure_bookkeeping(&connection).map_err(|error| {
+        database_startup_error(
+            sqlite_error_code(&error, "DB_MIGRATION_FAILED"),
+            error.to_string(),
+            database_path,
+            &connection,
+        )
+    })?;
+    migrate::apply_recovery_rule(&connection).map_err(|error| {
+        database_startup_error(
+            sqlite_error_code(&error, "DB_MIGRATION_FAILED"),
+            error.to_string(),
+            database_path,
+            &connection,
+        )
+    })?;
+    migrate::apply_pending(&connection).map_err(|error| {
+        database_startup_error(error.code, error.cause, database_path, &connection)
+    })?;
+
+    drop(connection);
+    Ok(db)
+}
+
+fn try_database_exists(path: &Path) -> std::io::Result<bool> {
+    path.try_exists()
+}
+
+fn backup_error_code(error: &std::io::Error) -> &'static str {
+    if matches!(
+        error.kind(),
+        std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock
+    ) {
+        "DB_BUSY"
+    } else {
+        "DB_BACKUP_FAILED"
+    }
+}
+
+fn sqlite_error_code(error: &rusqlite::Error, fallback: &'static str) -> &'static str {
+    if matches!(error, rusqlite::Error::SqliteFailure(failure, _)
+        if matches!(failure.code, rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
+    {
+        "DB_BUSY"
+    } else {
+        fallback
+    }
+}
+
+fn database_startup_error(
+    code: &'static str,
+    cause: impl Into<String>,
+    database_path: &Path,
+    connection: &rusqlite::Connection,
+) -> StartupError {
+    let mut error = StartupError::new(code, cause, Some(database_path.to_path_buf()));
+    error.journal_mode = connection
+        .query_row("PRAGMA journal_mode", [], |row| row.get::<_, String>(0))
+        .ok();
+    error
+}
+
+fn write_adoption_marker(database_path: &Path) -> std::io::Result<()> {
+    let marker_path = database_path.with_file_name("app.db.adopted");
+    let marker = format!(
+        "{}\n{}\n",
+        chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        env!("CARGO_PKG_VERSION")
+    );
+    fs::write(marker_path, marker)
+}
+
+pub fn launch_startup(app: tauri::AppHandle) {
+    match run(&app) {
+        Ok(db) => {
+            if !app.manage(db) {
+                return;
+            }
+            let Some(window_config) = app
+                .config()
+                .app
+                .windows
+                .iter()
+                .find(|window| window.label == "main")
+                .cloned()
+            else {
+                show_startup_failure(
+                    &app,
+                    StartupError::new("DB_OPEN_FAILED", "main window config is missing", None),
+                );
+                return;
+            };
+
+            let app_handle = app.clone();
+            if let Err(error) = tauri::WebviewWindowBuilder::from_config(&app, &window_config)
+                .map(|builder| {
+                    builder
+                        .on_page_load(move |window, payload| {
+                            if payload.event() == tauri::webview::PageLoadEvent::Finished {
+                                let _ = window.show();
+                                if let Some(splash) = app_handle.get_webview_window("splash") {
+                                    let _ = splash.close();
+                                }
+                            }
+                        })
+                        .build()
+                })
+                .and_then(|result| result)
+            {
+                show_startup_failure(
+                    &app,
+                    StartupError::new("DB_OPEN_FAILED", error.to_string(), None),
+                );
+            }
+        }
+        Err(error) => show_startup_failure(&app, error),
+    }
+}
+
+fn show_startup_failure(app: &tauri::AppHandle, error: StartupError) {
+    let mut error = error;
+    if error.log_path.is_none() {
+        let database_dir = error
+            .database_path
+            .as_deref()
+            .and_then(Path::parent)
+            .map(Path::to_path_buf)
+            .or_else(|| app.path().config_dir().ok());
+        let app_log_dir = app.path().app_log_dir().ok();
+        if let Some(database_dir) = database_dir {
+            let entry = format!(
+                "{} [{}] database={:?} journal_mode={}: {}",
+                crate::time::to_bridge(chrono::Utc::now()),
+                error.code,
+                error.database_path,
+                error.journal_mode.as_deref().unwrap_or("unavailable"),
+                error.cause
+            );
+            error.log_path = report::write_log(&database_dir, app_log_dir.as_deref(), &entry);
+        }
+    }
+    report::show_startup_error(app, error.code, error.log_path.as_deref());
+}
 
 /// Configures the shared runtime log fallback order during startup.
 pub fn configure_runtime_logging(app: &tauri::AppHandle, database_path: &std::path::Path) -> bool {
-    use tauri::Manager;
-
     let database_dir = database_path
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."))
         .to_path_buf();
     let app_log_dir = app.path().app_log_dir().ok();
     report::set_runtime_log_dirs(database_dir, app_log_dir)
+}
+
+#[cfg(all(test, unix))]
+mod database_existence_tests {
+    use std::os::unix::fs::symlink;
+
+    use super::try_database_exists;
+
+    #[test]
+    fn database_freshness_check_preserves_existence_lookup_errors() {
+        let root = std::env::temp_dir().join(format!(
+            "inventory-db-exists-loop-{}-{}",
+            std::process::id(),
+            uuid::Uuid::new_v4()
+        ));
+        std::fs::create_dir_all(&root).expect("create test root");
+        let loop_path = root.join("loop.db");
+        symlink(&loop_path, &loop_path).expect("create symlink loop");
+
+        assert!(try_database_exists(&loop_path).is_err());
+        let error = super::run_database(&loop_path)
+            .err()
+            .expect("freshness lookup error must fail startup");
+        assert_eq!(error.code, "DB_OPEN_FAILED");
+
+        let _ = std::fs::remove_dir_all(root);
+    }
 }
