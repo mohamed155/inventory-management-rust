@@ -253,7 +253,7 @@ so this story delivers those two inventory commands. US6 delivers the rest.
   - On `electron-latest.db`, `get_all` returns rows in SQL `ORDER BY "createdAt" ASC` text order, including the `default` row in `YYYY-MM-DD HH:MM:SS` format, with bridge dates as `…Z`.
   - `create` writes a v4 id and Prisma-format `createdAt`/`updatedAt` (data-model.md Inventory.id, Inventory.createdAt, Inventory.updatedAt).
 - [ ] T048 [P] [US3] Update `tests/unit/services/auth.test.ts` and add `tests/unit/services/inventory.test.ts`: the services call `backend` with the same arguments and return the unwrapped data, with `createdAt`/`updatedAt` turned into `Date` (FR-029)
-- [ ] T049 [P] [US3] Write `tests/unit/router.test.ts` covering the loaders in `src/router.tsx`, with `@/lib/backend.ts` mocked (FR-009, FR-022):
+- [X] T049 [P] [US3] Write `tests/unit/router.test.ts` covering the loaders in `src/router.tsx`, with `@/lib/backend.ts` mocked (FR-009, FR-022):
   - `signup`: signed in → `/dashboard`; users > 0 → `/login`; otherwise renders.
   - `login`: signed in → `/dashboard`; 0 users → `/signup`; otherwise renders.
   - `/`: not signed in → `/login`; no inventories → creates "المخزن الرئيسي" and selects it; a remembered id that is gone → the first inventory becomes active.
