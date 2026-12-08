@@ -62,7 +62,7 @@ are P1.
 - [ ] T009 [P] Write `src-tauri/capabilities/main.json` for window `main` only, with exactly the permissions in the research.md R13 capability table plus the generated app-command permissions
 - [X] T010 [P] Copy the 14 `prisma/migrations/<name>/migration.sql` files from the current app **byte-for-byte** into `src-tauri/migrations/<name>/migration.sql`, and write their SHA-256 sums to `src-tauri/migrations/CHECKSUMS` (data-model.md "Embedded migration set")
 - [ ] T011 [P] Add `.github/workflows/ci.yml` (on a Windows runner) that runs every gate in quickstart.md §1, including `git diff --exit-code src/lib/bindings.ts` after `cargo test`
-- [ ] T012 Spike in a throwaway branch, using `src-tauri/src/lib.rs`: prove the research.md R13 sequence works in Tauri 2:
+- [X] T012 Spike in a throwaway branch, using `src-tauri/src/lib.rs`: prove the research.md R13 sequence works in Tauri 2:
   - The splash shows while a worker thread sleeps for 3 s.
   - The worker builds the `create: false` main window from config.
   - The page-load `Finished` event shows `main` and closes `splash`.
@@ -94,7 +94,7 @@ skeleton, and the startup skeleton. Every story depends on these.
 - [ ] T016 [P] Implement `src-tauri/src/startup/report.rs` (research R7):
   - Log writer `inventory-management.log`: try the database folder, then `app_log_dir()`, then the temp folder; rotate to `.log.1` above 1 MB; return the path actually written, or `None`.
   - `log_runtime_error(command, &err)`, which never logs argument values.
-  - `show_startup_error(code, log_path)`, which closes the splash and shows the bilingual `tauri-plugin-dialog` message with the exact texts from contracts/ipc-commands.md "Startup error codes", then exits with code 1.
+  - `show_startup_error(code, log_path)`, which hides the splash (research R13 spike outcome) and shows the bilingual `tauri-plugin-dialog` message with the exact texts from contracts/ipc-commands.md "Startup error codes", then exits with code 1.
   - Unit tests for the fallback order and rotation, in the same file under `#[cfg(test)]`.
 - [ ] T017 Extend `src-tauri/build.rs` to scan `src-tauri/migrations/` and generate `$OUT_DIR/migrations.rs`: a byte-wise name-sorted `&[(&str, &str)]` of (folder name, `include_str!` of `migration.sql`). Include it from `src-tauri/src/startup/migrate.rs` as `MIGRATIONS`, and rerun the build when that folder changes
 - [ ] T018 Implement `src-tauri/src/db.rs` (research R2, R3; data-model.md "Database file"):

@@ -155,7 +155,7 @@ journal contents); `VACUUM INTO` (rewrites the file, so the backup is not page-i
 
 - Errors are classified as `DB_OPEN_FAILED`, `DB_BUSY`, `DB_BACKUP_FAILED` or `DB_MIGRATION_FAILED`.
 - Startup runs on a **worker thread** started from Tauri's `setup` hook, never on the main thread
-  (thread model in R13). On error the worker closes the splash, shows a native blocking message box
+  (thread model in R13). On error the worker hides the splash (not closes it, see R13), shows a native blocking message box
   (`tauri-plugin-dialog`, official plugin, which may block off the main thread) with the English text,
   the Arabic text, the code and the log path, and then exits the app with code 1.
 - Log file: `inventory-management.log`. The app appends to it with `std::fs` (timestamp, code, full
@@ -300,9 +300,17 @@ adapter).
      the database is ready, because no page that calls commands exists yet.
   5. **Ready signal**: there is no `ready-to-show` in Tauri. The main window's page-load `Finished`
      event shows `main` and closes `splash`, with no frontend change.
-  6. On failure: see R7 (splash closed, dialog from the worker, exit code 1).
+  6. On failure: see R7 (splash hidden, dialog from the worker, exit code 1).
   Tasks MUST check this sequence against the Tauri 2 API (building a config-defined window at runtime,
   page-load events) in a spike before building on it.
+- **Spike outcome (T012, run on macOS, Tauri 2.13.0, 2026-12-08)**:
+  - The splash stayed visible and the main thread kept handling work while the worker slept 3 s.
+  - `WebviewWindowBuilder::from_config(..).on_page_load(..).build()` works from the worker thread;
+    `PageLoadEvent::Finished` fired and `show` then `splash.close` worked.
+  - **Correction**: closing the splash on the failure path left no window, so Tauri exited with
+    **code 0 before the dialog appeared**. `splash.hide()` fixes it: `blocking_show()` from the worker
+    stayed up until dismissed and `exit(1)` then gave exit code 1.
+  - **Not verified on Windows.** Quickstart scenarios 1 and 7 must confirm both paths there.
 - **Maximized state**: on `WindowEvent::Resized`, compare `is_maximized()` with the last known value
   and emit `window-maximized` (bool) only when it changes. That covers buttons, double-click on the
   drag region, Aero Snap and OS shortcuts.

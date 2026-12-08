@@ -55,7 +55,7 @@ formats are defined in [research.md R8](./research.md#r8-dates).
       page load finished → show main, close splash
 ```
 
-Every failure path writes the log entry, closes the splash, shows the bilingual error box with the
+Every failure path writes the log entry, hides the splash (research R13), shows the bilingual error box with the
 code and the log path that was actually written (from the worker thread), and exits with code 1. It never creates or replaces a database file
 (FR-007, FR-007a).
 
