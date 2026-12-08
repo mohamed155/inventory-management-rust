@@ -33,15 +33,15 @@ are P1.
 
 **Purpose**: Repository, tooling, copied frontend, Tauri skeleton, and the thread-model spike.
 
-- [ ] T001 Run `git init` at the repo root and create `.gitignore` covering `target/`, `node_modules/`, `dist/`, `.env*` (but not `.env.example`), `*.db` and `*.db.*` except under `src-tauri/tests/fixtures/`, `/generated/prisma`, and `.claude/settings.local.json` (plan.md "Ordering constraints" step 1)
+- [X] T001 Run `git init` at the repo root and create `.gitignore` covering `target/`, `node_modules/`, `dist/`, `.env*` (but not `.env.example`), `*.db` and `*.db.*` except under `src-tauri/tests/fixtures/`, `/generated/prisma`, and `.claude/settings.local.json` (plan.md "Ordering constraints" step 1)
 - [ ] T002 [P] Create `CLAUDE.md` at the repo root: the project's purpose (rewrite of the current app), a pointer to `.specify/memory/constitution.md`, the required gates from quickstart.md §1, the source layout from plan.md, and the rule that `src/lib/backend.ts` is the only file that imports `@tauri-apps/api` or `src/lib/bindings.ts`
 - [ ] T003 [P] Measure and record the Electron baseline (idle memory after login, installer size, cold start to the login screen) on a typical Windows 10 machine, using the latest current-app release, in `specs/001-tauri-foundation/baseline.md` (constitution Principle VIII; manual task)
-- [ ] T004 Copy the frontend from the current app into this repo:
+- [X] T004 Copy the frontend from the current app into this repo:
   - `src/`, except `src/electron.ts`, `src/preload.ts`, `src/prisma-actions.ts`, `src/prisma-actions/`, `src/splash.html`
   - `src/splash.html` → `public/splash.html`
   - `public/`, `index.html`, `vite.config.ts`, `vitest.config.ts`, `tsconfig.json`, `tsconfig.app.json`, `tsconfig.node.json`, `tsconfig.test.json`, `components.json`, `eslint.config.js`, `biome.json`, `.editorconfig`
   - `tests/`, except `tests/unit/prisma-actions/` and `tests/setup/db.ts` (research R14)
-- [ ] T005 Write `package.json` from the current app's file:
+- [X] T005 Write `package.json` from the current app's file:
   - Keep the frontend dependencies.
   - Remove `electron`, `electron-builder`, `electron-updater`, `electron-reload`, `@sentry/electron`, `@prisma/client`, `@prisma/adapter-libsql`, `bcryptjs`, `concurrently`, `wait-on`, `cross-env`, the `main` field and the `build` block.
   - Add `@tauri-apps/api` and the dev dependency `@tauri-apps/cli`. Keep `prisma` as a dev dependency only.
@@ -49,18 +49,18 @@ are P1.
   - Copy `prisma/schema.prisma` and `prisma.config.ts` as the type source only (research R14).
   - Run `bun install`.
 - [ ] T006 [P] In `src/main.tsx`, make `Sentry.init` read its DSN from `import.meta.env.VITE_SENTRY_DSN` and skip it when unset. Add `.env.example` with an empty `VITE_SENTRY_DSN=` (research R15, spec D13)
-- [ ] T007 Scaffold `src-tauri/`:
+- [X] T007 Scaffold `src-tauri/`:
   - `Cargo.toml`: crate `inventory_management`; exact-pinned dependencies from the research.md dependency table; features `fault-injection` and `verify-db`, both off by default.
   - Lints: `[lints.clippy]` with `unwrap_used`, `expect_used` and `panic` set to deny; `#![forbid(unsafe_code)]` in `src/lib.rs`.
   - Files: `build.rs` (calls `tauri_build::build()`), `src/main.rs` (calls `inventory_management::run()`), and an empty `src/lib.rs` `run()`.
-- [ ] T008 Write `src-tauri/tauri.conf.json`:
+- [X] T008 Write `src-tauri/tauri.conf.json`:
   - `productName` "Inventory Management", `identifier` `com.mohamed155.inventorymanagement`.
   - `build.devUrl` `http://localhost:5173`, `build.frontendDist` `../dist`, `beforeDevCommand`/`beforeBuildCommand` running bun.
   - Window `splash` (300×300, no decorations, not resizable, always on top, centered, url `splash.html`).
   - Window `main` (1400×800, `decorations: false`, `visible: false`, `create: false`).
   - NSIS bundle target (research R13).
 - [ ] T009 [P] Write `src-tauri/capabilities/main.json` for window `main` only, with exactly the permissions in the research.md R13 capability table plus the generated app-command permissions
-- [ ] T010 [P] Copy the 14 `prisma/migrations/<name>/migration.sql` files from the current app **byte-for-byte** into `src-tauri/migrations/<name>/migration.sql`, and write their SHA-256 sums to `src-tauri/migrations/CHECKSUMS` (data-model.md "Embedded migration set")
+- [X] T010 [P] Copy the 14 `prisma/migrations/<name>/migration.sql` files from the current app **byte-for-byte** into `src-tauri/migrations/<name>/migration.sql`, and write their SHA-256 sums to `src-tauri/migrations/CHECKSUMS` (data-model.md "Embedded migration set")
 - [ ] T011 [P] Add `.github/workflows/ci.yml` (on a Windows runner) that runs every gate in quickstart.md §1, including `git diff --exit-code src/lib/bindings.ts` after `cargo test`
 - [ ] T012 Spike in a throwaway branch, using `src-tauri/src/lib.rs`: prove the research.md R13 sequence works in Tauri 2:
   - The splash shows while a worker thread sleeps for 3 s.

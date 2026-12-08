@@ -1,0 +1,3 @@
+[aria-disabled="true"] {
+  @apply text-gray-500 pointer-events-none;
+}

@@ -1,0 +1,4 @@
+# Migration files and golden fixtures must stay byte-identical on every platform:
+# a checksum test compares them with the current app's files (data-model.md).
+src-tauri/migrations/** -text
+src-tauri/tests/fixtures/*.db binary

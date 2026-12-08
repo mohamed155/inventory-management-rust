@@ -1,0 +1,189 @@
+import {
+  BarChart2,
+  DollarSign,
+  LayoutDashboard,
+  Loader2,
+  LogOut,
+  Package,
+  Settings,
+  ShoppingCart,
+  Truck,
+  Users,
+} from 'lucide-react';
+import type React from 'react';
+import { useEffect, useMemo, useState } from 'react';
+import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
+import { Button } from '@/components/ui/button.tsx';
+import { cn } from '@/lib/utils.ts';
+import { logout } from '@/services/auth.ts';
+
+type UpdateStatus = 'idle' | 'available' | 'downloading' | 'downloaded';
+
+function MenuItem({
+  name,
+  title,
+  icon,
+  selected,
+  onClick,
+}: {
+  name: string;
+  title: string;
+  icon: React.ReactNode;
+  selected?: boolean;
+  onClick?: () => void;
+}) {
+  return (
+    <Button
+      id={name}
+      className={`w-full shadow-none bg-white justify-start font-semibold flex px-3 py-2 hover:bg-primary/10 rounded-md text-primary text-sm align-center mb-1 cursor-pointer transition ${selected ? '!bg-primary !text-white' : ''}`}
+      onClick={onClick}
+    >
+      <div className="me-2 flex justify-center items-center">{icon}</div>
+      {title}
+    </Button>
+  );
+}
+
+function Sidenav() {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
+
+  useEffect(() => {
+    window.electronAPI.onUpdateAvailable(() => setUpdateStatus('available'));
+    window.electronAPI.onUpdateDownloaded(() => setUpdateStatus('downloaded'));
+  }, []);
+
+  const handleUpdateClick = () => {
+    if (updateStatus === 'available') {
+      setUpdateStatus('downloading');
+      window.electronAPI.downloadUpdate();
+    } else if (updateStatus === 'downloaded') {
+      window.electronAPI.installUpdate();
+    }
+  };
+
+  const menuItems = useMemo(
+    () => [
+      {
+        name: 'dashboard',
+        title: t('Dashboard'),
+        icon: <LayoutDashboard size={18} />,
+        onClick: () => navigate('/dashboard'),
+      },
+      {
+        name: 'inventory',
+        title: t('Inventory'),
+        icon: <Package size={18} />,
+        onClick: () => navigate('/inventory'),
+      },
+      {
+        name: 'purchases',
+        title: t('Purchases'),
+        icon: <ShoppingCart size={18} />,
+        onClick: () => navigate('/purchases'),
+      },
+      {
+        name: 'sales',
+        title: t('Sales'),
+        icon: <DollarSign size={18} />,
+        onClick: () => navigate('/sales'),
+      },
+      {
+        name: 'customers',
+        title: t('Customers'),
+        icon: <Users size={18} />,
+        onClick: () => navigate('/customers'),
+      },
+      {
+        name: 'providers',
+        title: t('Providers'),
+        icon: <Truck size={18} />,
+        onClick: () => navigate('/providers'),
+      },
+      {
+        name: 'reports',
+        title: t('Reports'),
+        icon: <BarChart2 size={18} />,
+        onClick: () => navigate('/reports'),
+      },
+    ],
+    [t, navigate],
+  );
+
+  const isItemSelected = (name: string) => {
+    return window.location.hash.includes(name.toLowerCase());
+  };
+
+  return (
+    <div className="w-[250px] p-3 h-full flex flex-col justify-between">
+      <div>
+        <div>
+          {menuItems.map((item) => (
+            <MenuItem
+              key={item.name}
+              selected={isItemSelected(item.name)}
+              {...item}
+            />
+          ))}
+        </div>
+      </div>
+      <div>
+        {updateStatus !== 'idle' && (
+          <div className="mb-2 p-3 bg-primary/10 rounded-md">
+            <p className="text-xs text-primary font-semibold mb-2">
+              {t('A new version available')}
+            </p>
+            <Button
+              size="sm"
+              className="w-full"
+              disabled={updateStatus === 'downloading'}
+              onClick={handleUpdateClick}
+            >
+              {updateStatus === 'downloading' && <Loader2 className="animate-spin" />}
+              {updateStatus === 'available' && t('Download update')}
+              {updateStatus === 'downloading' && t('Downloading...')}
+              {updateStatus === 'downloaded' && t('Update now')}
+            </Button>
+          </div>
+        )}
+        <MenuItem
+          name="settings"
+          title={t('Settings')}
+          icon={<Settings size={18} />}
+          selected={isItemSelected('settings')}
+          onClick={() => navigate('/settings')}
+        />
+        <Button
+          className={cn(
+            'w-full',
+            'shadow-none',
+            'bg-white',
+            'justify-start',
+            'font-semibold',
+            'flex',
+            'px-3',
+            'py-2',
+            'hover:bg-red-500/10',
+            'rounded-md',
+            'text-red-700',
+            'text-sm',
+            'align-center',
+            'mb-1',
+            'cursor-pointer',
+            'transition',
+          )}
+          onClick={logout}
+        >
+          <div className="me-2 flex justify-center items-center">
+            <LogOut size={18} />
+          </div>
+          {t('Logout')}
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+export default Sidenav;

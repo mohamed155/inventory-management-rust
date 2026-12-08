@@ -19,7 +19,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 cargo test --manifest-path src-tauri/Cargo.toml      # includes the bindings export test
 git diff --exit-code src/lib/bindings.ts              # generated types are up to date
 bun run lint
-bunx tsc -b
+bun run db:types && bun run typecheck   # TypeScript 7 tsc -b
 bun run test
 ```
 

@@ -1,0 +1,172 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../generated/prisma"
+  previewFeatures     = ["relationJoins", "driverAdapters"]
+  importFileExtension = "ts"
+  engineType          = "wasm"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+model Inventory {
+  id        String     @id @default(uuid())
+  name      String
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  products  Product[]
+  customers Customer[]
+  providers Provider[]
+  purchases Purchase[]
+  sales     Sale[]
+}
+
+model User {
+  id        String     @id @default(uuid())
+  firstname String
+  lastname  String
+  username  String     @unique
+  password  String
+  role      String     @default("admin")
+  createdAt DateTime   @default(now())
+  updatedAt DateTime   @updatedAt
+  purchases Purchase[]
+  sales     Sale[]
+}
+
+model Product {
+  id            String         @id @default(uuid())
+  name          String
+  description   String?
+  unitPrice     Float          @default(0)
+  isExpirable   Boolean        @default(true)
+  inventoryId   String
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
+  batches       ProductBatch[]
+  purchaseItems PurchaseItem[]
+  saleItems     SaleItem[]
+  inventory     Inventory      @relation(fields: [inventoryId], references: [id], onDelete: Cascade)
+
+  @@index([inventoryId])
+}
+
+model ProductBatch {
+  id             String         @id @default(uuid())
+  productId      String
+  productionDate DateTime?
+  expirationDate DateTime?
+  quantity       Int
+  createdAt      DateTime       @default(now())
+  product        Product        @relation(fields: [productId], references: [id], onDelete: Cascade)
+  purchaseItems  PurchaseItem[]
+  saleItems      SaleItem[]
+
+  @@index([productId])
+}
+
+model Customer {
+  id          String   @id @default(uuid())
+  firstname   String
+  lastname    String
+  phone       String?
+  address     String?
+  inventoryId String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  sales       Sale[]
+  inventory   Inventory @relation(fields: [inventoryId], references: [id], onDelete: Cascade)
+
+  @@unique([inventoryId, phone])
+  @@index([inventoryId])
+}
+
+model Provider {
+  id          String     @id @default(uuid())
+  name        String
+  phone       String?
+  address     String?
+  inventoryId String
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  purchases   Purchase[]
+  inventory   Inventory  @relation(fields: [inventoryId], references: [id], onDelete: Cascade)
+
+  @@unique([inventoryId, phone])
+  @@index([inventoryId])
+}
+
+model Purchase {
+  id          String         @id @default(uuid())
+  userId      String
+  providerId  String
+  inventoryId String
+  paidAmount  Float
+  discount    Float          @default(0)
+  date        DateTime
+  payDueDate  DateTime
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  provider    Provider       @relation(fields: [providerId], references: [id])
+  user        User           @relation(fields: [userId], references: [id])
+  inventory   Inventory      @relation(fields: [inventoryId], references: [id], onDelete: Cascade)
+  items       PurchaseItem[]
+
+  @@index([userId])
+  @@index([providerId])
+  @@index([inventoryId])
+}
+
+model PurchaseItem {
+  id         String       @id @default(uuid())
+  purchaseId String
+  productId  String
+  batchId    String
+  quantity   Int
+  unitPrice  Float
+  batch      ProductBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  product    Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  purchase   Purchase     @relation(fields: [purchaseId], references: [id], onDelete: Cascade)
+
+  @@index([purchaseId])
+  @@index([productId])
+  @@index([batchId])
+}
+
+model Sale {
+  id          String     @id @default(uuid())
+  userId      String
+  customerId  String
+  inventoryId String
+  paidAmount  Float
+  date        DateTime
+  payDueDate  DateTime
+  discount    Float      @default(0)
+  createdAt   DateTime   @default(now())
+  updatedAt   DateTime   @updatedAt
+  customer    Customer   @relation(fields: [customerId], references: [id])
+  user        User       @relation(fields: [userId], references: [id])
+  inventory   Inventory  @relation(fields: [inventoryId], references: [id], onDelete: Cascade)
+  items       SaleItem[]
+
+  @@index([userId])
+  @@index([customerId])
+  @@index([inventoryId])
+}
+
+model SaleItem {
+  id        String       @id @default(uuid())
+  saleId    String
+  productId String
+  batchId   String
+  quantity  Int
+  unitPrice Float
+  batch     ProductBatch @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  product   Product      @relation(fields: [productId], references: [id], onDelete: Cascade)
+  sale      Sale         @relation(fields: [saleId], references: [id], onDelete: Cascade)
+
+  @@index([saleId])
+  @@index([productId])
+  @@index([batchId])
+}

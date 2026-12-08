@@ -396,3 +396,18 @@ user, the sales and the purchases are unchanged.
 Removed from the frontend package: `electron`, `electron-builder`, `electron-updater`, `electron-reload`,
 `@sentry/electron`, `@prisma/client`, `@prisma/adapter-libsql`, `bcryptjs`, `concurrently`, `wait-on`,
 `cross-env`. `prisma` stays as a dev dependency (R14).
+
+## Implementation notes (setup, 2026-12-08)
+
+- **Versions pinned**: `tauri` 2.13.0, `rusqlite` 0.43.0, `tauri-specta` 2.0.0-rc.29 with `specta`
+  2.0.0-rc.28 and `specta-typescript` 0.0.15 (these target Tauri 2; Tauri 3 is still alpha and the
+  constitution requires 2.x).
+- **`sha2`** (dev-dependency only) was added for the migration checksum test. Nothing ships with it.
+- **TypeScript**: `bun run lint` already fails in the current app, because `typescript-eslint` cannot
+  load TypeScript 7. Here `typescript` is 6.0 (the linter's API) and `@typescript/native` is 7.0, and
+  the type-check gate is `bun run typecheck`, which runs the TypeScript 7 `tsc -b`.
+- **Not copied or kept**: `tests/fixtures/*.ts` (helpers used only by the excluded `prisma-actions`
+  tests, and they import `bcryptjs`) and the unused `puppeteer` dev dependency.
+- **`prisma.config.ts`** has no datasource: it only drives `prisma generate`.
+- **Icon**: the current app ships no icon (Electron's default). `src-tauri/icons/` holds a plain
+  placeholder until a real one is provided.
