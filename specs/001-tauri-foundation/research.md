@@ -411,3 +411,5 @@ Removed from the frontend package: `electron`, `electron-builder`, `electron-upd
 - **`prisma.config.ts`** has no datasource: it only drives `prisma generate`.
 - **Icon**: the current app ships no icon (Electron's default). `src-tauri/icons/` holds a plain
   placeholder until a real one is provided.
+- **`jsdom`, `@testing-library/react`, `@testing-library/dom`** (dev-only) were added for the
+  dashboard render test (T027). The copied tests all ran in the `node` environment.
