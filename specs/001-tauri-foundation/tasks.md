@@ -34,7 +34,7 @@ are P1.
 **Purpose**: Repository, tooling, copied frontend, Tauri skeleton, and the thread-model spike.
 
 - [X] T001 Run `git init` at the repo root and create `.gitignore` covering `target/`, `node_modules/`, `dist/`, `.env*` (but not `.env.example`), `*.db` and `*.db.*` except under `src-tauri/tests/fixtures/`, `/generated/prisma`, and `.claude/settings.local.json` (plan.md "Ordering constraints" step 1)
-- [ ] T002 [P] Create `CLAUDE.md` at the repo root: the project's purpose (rewrite of the current app), a pointer to `.specify/memory/constitution.md`, the required gates from quickstart.md §1, the source layout from plan.md, and the rule that `src/lib/backend.ts` is the only file that imports `@tauri-apps/api` or `src/lib/bindings.ts`
+- [X] T002 [P] Create `CLAUDE.md` at the repo root: the project's purpose (rewrite of the current app), a pointer to `.specify/memory/constitution.md`, the required gates from quickstart.md §1, the source layout from plan.md, and the rule that `src/lib/backend.ts` is the only file that imports `@tauri-apps/api` or `src/lib/bindings.ts`
 - [ ] T003 [P] Measure and record the Electron baseline (idle memory after login, installer size, cold start to the login screen) on a typical Windows 10 machine, using the latest current-app release, in `specs/001-tauri-foundation/baseline.md` (constitution Principle VIII; manual task)
 - [X] T004 Copy the frontend from the current app into this repo:
   - `src/`, except `src/electron.ts`, `src/preload.ts`, `src/prisma-actions.ts`, `src/prisma-actions/`, `src/splash.html`
@@ -61,7 +61,7 @@ are P1.
   - NSIS bundle target (research R13).
 - [ ] T009 [P] Write `src-tauri/capabilities/main.json` for window `main` only, with exactly the permissions in the research.md R13 capability table plus the generated app-command permissions
 - [X] T010 [P] Copy the 14 `prisma/migrations/<name>/migration.sql` files from the current app **byte-for-byte** into `src-tauri/migrations/<name>/migration.sql`, and write their SHA-256 sums to `src-tauri/migrations/CHECKSUMS` (data-model.md "Embedded migration set")
-- [ ] T011 [P] Add `.github/workflows/ci.yml` (on a Windows runner) that runs every gate in quickstart.md §1, including `git diff --exit-code src/lib/bindings.ts` after `cargo test`
+- [X] T011 [P] Add `.github/workflows/ci.yml` (on a Windows runner) that runs every gate in quickstart.md §1, including `git diff --exit-code src/lib/bindings.ts` after `cargo test`
 - [X] T012 Spike in a throwaway branch, using `src-tauri/src/lib.rs`: prove the research.md R13 sequence works in Tauri 2:
   - The splash shows while a worker thread sleeps for 3 s.
   - The worker builds the `create: false` main window from config.
@@ -102,7 +102,7 @@ skeleton, and the startup skeleton. Every story depends on these.
   - Both set `foreign_keys=ON` and `busy_timeout(5000)`, leave `journal_mode` alone, and run `SELECT count(*) FROM sqlite_master` right away.
   - `Db(Mutex<Connection>)` managed state.
   - `Db::run(command_name, |conn| …)`: runs on `spawn_blocking`, maps a poisoned lock or a join error to `INTERNAL`, and calls `report::log_runtime_error` for `DATABASE`/`INTERNAL` results (FR-007c).
-- [ ] T019 Write `scripts/make-fixtures.ts` (run with Bun) that produces the fixtures in quickstart.md §2:
+- [X] T019 Write `scripts/make-fixtures.ts` (run with Bun) that produces the fixtures in quickstart.md §2:
   - **Runner**: `ensureDatabase` in the current app's `src/electron.ts` is not exported and imports Electron, so the script re-implements that loop exactly: `CREATE TABLE IF NOT EXISTS "_applied_migrations"`, the recovery rule, sorted folder names, strip `--` lines, split on `;`, run each statement on its own with `@libsql/client`, then insert the record. It takes an optional "stop after migration X" for partial-schema fixtures.
   - **Data**: it imports only the current app's action modules (`src/prisma-actions/*.ts`) with a `PrismaClient` on the libsql adapter, as the current app's `tests/setup/db.ts` does.
   - **Outputs**:
