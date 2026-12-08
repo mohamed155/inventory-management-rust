@@ -1,4 +1,6 @@
 import type { IpcResponse } from './ipc.ts';
+import { listen } from '@tauri-apps/api/event';
+import { getCurrentWindow } from '@tauri-apps/api/window';
 import { BackendError, type BackendErrorCode } from './backend-errors.ts';
 import type { DataParams } from '@/models/params.ts';
 import type { PurchaseFormData } from '@/models/purchase-form.ts';
@@ -325,18 +327,44 @@ const rejectNotImplemented = (): Promise<never> =>
 
 const noop = (): void => undefined;
 
+const safelyInvoke = (operation: () => Promise<unknown> | unknown): void => {
+  try {
+    const result = operation();
+    if (result instanceof Promise) {
+      void result.catch(() => undefined);
+    }
+  } catch {
+    // Native window APIs are unavailable outside a Tauri webview.
+  }
+};
+
+const onWindowMaximized: BackendApi['onWindowMaximized'] = (callback) => {
+  safelyInvoke(() =>
+    listen<boolean>('window-maximized', (event) => callback(event.payload)),
+  );
+};
+
+const minimizeWindow: BackendApi['minimizeWindow'] = () =>
+  safelyInvoke(() => getCurrentWindow().minimize());
+const maximizeWindow: BackendApi['maximizeWindow'] = () =>
+  safelyInvoke(() => getCurrentWindow().maximize());
+const closeWindow: BackendApi['closeWindow'] = () =>
+  safelyInvoke(() => getCurrentWindow().close());
+const setWindowTitle: BackendApi['setWindowTitle'] = (title) =>
+  safelyInvoke(() => getCurrentWindow().setTitle(title));
+
 export const backend: BackendApi = {
-  setWindowTitle: noop,
+  setWindowTitle,
   isMaximized: rejectNotImplemented,
   platform: rejectNotImplemented,
-  onWindowMaximized: noop,
+  onWindowMaximized,
   onUpdateAvailable: noop,
   onUpdateDownloaded: noop,
   downloadUpdate: noop,
   installUpdate: noop,
-  closeWindow: noop,
-  maximizeWindow: noop,
-  minimizeWindow: noop,
+  closeWindow,
+  maximizeWindow,
+  minimizeWindow,
   restoreWindow: noop,
   getAllInventories: rejectNotImplemented,
   getInventoryById: rejectNotImplemented,

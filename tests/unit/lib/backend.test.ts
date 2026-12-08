@@ -1,5 +1,25 @@
-import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+
+const tauri = vi.hoisted(() => ({
+  listen: vi.fn(),
+  minimize: vi.fn(),
+  maximize: vi.fn(),
+  close: vi.fn(),
+  setTitle: vi.fn(),
+}));
+vi.mock('@tauri-apps/api/event', () => ({ listen: tauri.listen }));
+vi.mock('@tauri-apps/api/window', () => ({
+  getCurrentWindow: () => ({
+    minimize: tauri.minimize,
+    maximize: tauri.maximize,
+    close: tauri.close,
+    setTitle: tauri.setTitle,
+  }),
+}));
+
 import { backend } from '@/lib/backend.ts';
+import '@/i18n/i18n.ts';
 import { BackendError } from '@/lib/backend-errors.ts';
 
 const bridgeMethods = [
@@ -141,6 +161,7 @@ const outOfScopeMethods = [
 ] as const;
 
 describe('backend adapter', () => {
+  beforeEach(() => vi.clearAllMocks());
   it('owns exactly the legacy bridge methods and the translated window title method', () => {
     expect(Object.keys(backend).sort()).toEqual([...bridgeMethods].sort());
   });
@@ -160,6 +181,72 @@ describe('backend adapter', () => {
     backend.onUpdateAvailable(callback);
     backend.onUpdateDownloaded(callback);
     expect(callback).not.toHaveBeenCalled();
+  });
+
+  it('subscribes to window-maximized events and forwards the boolean payload', async () => {
+    let handler: ((event: { payload: boolean }) => void) | undefined;
+    tauri.listen.mockImplementation(
+      async (_event: string, callback: typeof handler) => {
+        handler = callback as typeof handler;
+        return vi.fn();
+      },
+    );
+    const callback = vi.fn();
+
+    backend.onWindowMaximized(callback);
+    await Promise.resolve();
+    handler?.({ payload: true });
+
+    expect(tauri.listen).toHaveBeenCalledWith(
+      'window-maximized',
+      expect.any(Function),
+    );
+    expect(callback).toHaveBeenCalledWith(true);
+  });
+
+  it.each([
+    ['minimizeWindow', 'minimize'],
+    ['maximizeWindow', 'maximize'],
+    ['closeWindow', 'close'],
+    ['setWindowTitle', 'setTitle'],
+  ] as const)('%s calls the Tauri %s API', async (method, apiMethod) => {
+    const result =
+      method === 'setWindowTitle'
+        ? backend.setWindowTitle('Window title')
+        : backend[method]();
+    await Promise.resolve(result);
+    expect(tauri[apiMethod]).toHaveBeenCalledOnce();
+  });
+
+  it('declares every used Tauri window and event permission', () => {
+    const capability = JSON.parse(
+      readFileSync(
+        new URL('../../../src-tauri/capabilities/main.json', import.meta.url),
+        'utf8',
+      ),
+    ) as { permissions: string[] };
+    expect(capability.permissions).toEqual(
+      expect.arrayContaining([
+        'core:window:allow-minimize',
+        'core:window:allow-maximize',
+        'core:window:allow-close',
+        'core:window:allow-set-title',
+        'core:event:allow-listen',
+        'core:event:allow-unlisten',
+      ]),
+    );
+  });
+
+  it('swallows Tauri API failures outside a Tauri webview', async () => {
+    tauri.minimize.mockRejectedValueOnce(new Error('not in Tauri'));
+    tauri.listen.mockRejectedValueOnce(new Error('not in Tauri'));
+    tauri.close.mockImplementationOnce(() => {
+      throw new Error('not in Tauri');
+    });
+    expect(() => backend.minimizeWindow()).not.toThrow();
+    expect(() => backend.closeWindow()).not.toThrow();
+    backend.onWindowMaximized(vi.fn());
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 
   it('creates typed backend errors', () => {

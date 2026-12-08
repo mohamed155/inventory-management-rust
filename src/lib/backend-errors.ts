@@ -1,4 +1,3 @@
-import '@/i18n/i18n.ts';
 import i18n from 'i18next';
 
 export type BackendErrorCode =

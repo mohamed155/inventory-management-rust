@@ -45,8 +45,13 @@ function WindowFrame({ children }: { children: React.ReactNode }) {
     <div
       className={`border-4 border-primary w-dvw h-dvh shadow-xl window-${platform} ${isMaximized ? 'maximized' : ''}`}
     >
-      <div className="h-10 w-full relative window-top-bar flex items-center px-4">
-        <h1 className="font-light text-lg inline">{t('Inventory Manager')}</h1>
+      <div
+        className="h-10 w-full relative window-top-bar flex items-center px-4"
+        data-tauri-drag-region
+      >
+        <h1 className="font-light text-lg inline" data-tauri-drag-region>
+          {t('Inventory Manager')}
+        </h1>
         <div className="window-controls">
           <div className="before"></div>
           <Button

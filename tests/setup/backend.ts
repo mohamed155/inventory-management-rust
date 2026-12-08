@@ -7,6 +7,7 @@ const ok = <T>(data: T) => ({ success: true as const, data });
 
 export function createMockBackend(overrides: Record<string, unknown> = {}) {
   return {
+    setWindowTitle: vi.fn(),
     platform: vi.fn().mockResolvedValue('win32'),
     isMaximized: vi.fn().mockResolvedValue(false),
     onWindowMaximized: vi.fn(),
@@ -96,6 +97,8 @@ export function createMockBackend(overrides: Record<string, unknown> = {}) {
     ...overrides,
   };
 }
+
+Object.assign(backendMock, createMockBackend());
 
 export function stubBackend(overrides: Record<string, unknown> = {}) {
   const mock = createMockBackend(overrides);
