@@ -1,16 +1,7 @@
 import i18n from 'i18next';
+import type { ErrorCode } from './backend.ts';
 
-export type BackendErrorCode =
-  | 'USERNAME_TAKEN'
-  | 'LAST_ADMIN_DEMOTE'
-  | 'LAST_ADMIN_DELETE'
-  | 'LAST_INVENTORY'
-  | 'USER_HAS_RECORDS'
-  | 'NOT_FOUND'
-  | 'NOT_IMPLEMENTED'
-  | 'DB_BUSY'
-  | 'DATABASE'
-  | 'INTERNAL';
+export type BackendErrorCode = ErrorCode;
 
 const errorKeys: Record<BackendErrorCode, string> = {
   USERNAME_TAKEN: 'Username is already taken, please use another username',
@@ -24,6 +15,10 @@ const errorKeys: Record<BackendErrorCode, string> = {
   DATABASE: 'Something went wrong, please try again',
   INTERNAL: 'Something went wrong, please try again',
 };
+
+/** `errorKeys` is typed against the generated codes, so it cannot fall behind. */
+export const isBackendErrorCode = (code: string): code is BackendErrorCode =>
+  Object.hasOwn(errorKeys, code);
 
 export class BackendError extends Error {
   readonly code: BackendErrorCode;

@@ -1,16 +1,35 @@
 import type { IpcResponse } from './ipc.ts';
+import { commands } from './bindings.ts';
+import type {
+  Inventory as InventoryBinding,
+  NewUser,
+  PlatformValue,
+  SafeUser,
+  UserUpdate,
+} from './bindings.ts';
+export type {
+  AppError,
+  ErrorCode,
+  Inventory as InventoryDto,
+  NewUser,
+  PlatformValue,
+  SafeUser,
+  UserUpdate,
+} from './bindings.ts';
+export type Inventory = Omit<InventoryBinding, 'createdAt' | 'updatedAt'> & {
+  createdAt: Date;
+  updatedAt: Date;
+};
 import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
-import { BackendError, type BackendErrorCode } from './backend-errors.ts';
+import { BackendError, isBackendErrorCode } from './backend-errors.ts';
 import type { DataParams } from '@/models/params.ts';
 import type { PurchaseFormData } from '@/models/purchase-form.ts';
 import type { PurchasesListResult } from '@/models/purchases-list-result.ts';
 import type { SaleFormData } from '@/models/sales-form.ts';
 import type { SalesListResult } from '@/models/sales-list-result.ts';
-import type { CurrentUser, UserModel } from '@/models/user.ts';
 import type {
   Customer,
-  Inventory,
   Product,
   ProductBatch,
   Provider,
@@ -28,7 +47,7 @@ import type { SaleWhereInput } from '../../generated/prisma/models/Sale.ts';
 
 export interface BackendApi {
   setWindowTitle: (title: string) => void;
-  platform: () => Promise<'darwin' | 'win32' | 'linux'>;
+  platform: () => Promise<PlatformValue>;
 
   // window properties
   isMaximized: () => Promise<boolean>;
@@ -45,14 +64,16 @@ export interface BackendApi {
   restoreWindow: () => void;
 
   // inventory actions
-  getAllInventories: () => Promise<IpcResponse<Inventory[]>>;
-  getInventoryById: (id: string) => Promise<IpcResponse<Inventory | null>>;
+  getAllInventories: () => Promise<IpcResponse<InventoryBinding[]>>;
+  getInventoryById: (
+    id: string,
+  ) => Promise<IpcResponse<InventoryBinding | null>>;
   getInventoriesCount: () => Promise<IpcResponse<number>>;
-  createInventory: (name: string) => Promise<IpcResponse<Inventory>>;
+  createInventory: (name: string) => Promise<IpcResponse<InventoryBinding>>;
   updateInventory: (
     id: string,
     name: string,
-  ) => Promise<IpcResponse<Inventory>>;
+  ) => Promise<IpcResponse<InventoryBinding>>;
   deleteInventory: (id: string) => Promise<IpcResponse<void>>;
 
   // dashboard actions
@@ -105,22 +126,19 @@ export interface BackendApi {
   >;
 
   // users actions
-  getUsers: () => Promise<IpcResponse<CurrentUser[]>>;
-  getUserById: (id: string) => Promise<IpcResponse<CurrentUser | null>>;
+  getUsers: () => Promise<IpcResponse<SafeUser[]>>;
+  getUserById: (id: string) => Promise<IpcResponse<SafeUser | null>>;
   getUserByUsername: (
     username: string,
-  ) => Promise<IpcResponse<CurrentUser | null>>;
+  ) => Promise<IpcResponse<SafeUser | null>>;
   getUsersCount: () => Promise<IpcResponse<number>>;
-  createUser: (user: UserModel) => Promise<IpcResponse<CurrentUser>>;
-  updateUser: (
-    id: string,
-    data: Partial<UserModel>,
-  ) => Promise<IpcResponse<CurrentUser>>;
-  deleteUser: (id: string) => Promise<IpcResponse<CurrentUser>>;
+  createUser: (user: NewUser) => Promise<IpcResponse<SafeUser>>;
+  updateUser: (id: string, data: UserUpdate) => Promise<IpcResponse<SafeUser>>;
+  deleteUser: (id: string) => Promise<IpcResponse<SafeUser>>;
   signIn: (
     username: string,
     password: string,
-  ) => Promise<IpcResponse<CurrentUser | null>>;
+  ) => Promise<IpcResponse<SafeUser | null>>;
 
   // products actions
   getAllProductsPaginated: (
@@ -305,24 +323,33 @@ export interface BackendApi {
   >;
 }
 
+const toBackendError = (error: unknown): BackendError => {
+  const code =
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    typeof error.code === 'string' &&
+    isBackendErrorCode(error.code)
+      ? error.code
+      : 'INTERNAL';
+  return new BackendError(code);
+};
+
+const runCommand = async <T>(command: Promise<T>): Promise<T> => {
+  try {
+    return await command;
+  } catch (error) {
+    throw toBackendError(error);
+  }
+};
+
 export async function wrapCommandResult<T>(
   command: Promise<T>,
 ): Promise<IpcResponse<T>> {
-  try {
-    return { success: true, data: await command };
-  } catch (error) {
-    const code =
-      typeof error === 'object' &&
-      error !== null &&
-      'code' in error &&
-      typeof error.code === 'string'
-        ? (error.code as BackendErrorCode)
-        : 'INTERNAL';
-    throw new BackendError(code);
-  }
+  return { success: true, data: await runCommand(command) };
 }
 
-const rejectNotImplemented = (): Promise<never> =>
+const rejectNotImplemented = (..._args: unknown[]): Promise<never> =>
   Promise.reject(new BackendError('NOT_IMPLEMENTED'));
 
 const noop = (): void => undefined;
@@ -355,8 +382,8 @@ const setWindowTitle: BackendApi['setWindowTitle'] = (title) =>
 
 export const backend: BackendApi = {
   setWindowTitle,
-  isMaximized: rejectNotImplemented,
-  platform: rejectNotImplemented,
+  isMaximized: () => runCommand(commands.isMaximized()),
+  platform: () => runCommand(commands.platform()),
   onWindowMaximized,
   onUpdateAvailable: noop,
   onUpdateDownloaded: noop,
@@ -365,21 +392,27 @@ export const backend: BackendApi = {
   closeWindow,
   maximizeWindow,
   minimizeWindow,
-  restoreWindow: noop,
-  getAllInventories: rejectNotImplemented,
-  getInventoryById: rejectNotImplemented,
-  getInventoriesCount: rejectNotImplemented,
-  createInventory: rejectNotImplemented,
-  updateInventory: rejectNotImplemented,
-  deleteInventory: rejectNotImplemented,
-  createUser: rejectNotImplemented,
-  getUsers: rejectNotImplemented,
-  getUserById: rejectNotImplemented,
-  getUserByUsername: rejectNotImplemented,
-  getUsersCount: rejectNotImplemented,
-  signIn: rejectNotImplemented,
-  updateUser: rejectNotImplemented,
-  deleteUser: rejectNotImplemented,
+  restoreWindow: () => safelyInvoke(() => runCommand(commands.restoreWindow())),
+  getAllInventories: () => wrapCommandResult(commands.getAllInventories()),
+  getInventoryById: (id) => wrapCommandResult(commands.getInventoryById(id)),
+  getInventoriesCount: () => wrapCommandResult(commands.getInventoriesCount()),
+  createInventory: (name) => wrapCommandResult(commands.createInventory(name)),
+  updateInventory: (id, name) =>
+    wrapCommandResult(commands.updateInventory(id, name)),
+  deleteInventory: async (id) => {
+    await runCommand(commands.deleteInventory(id));
+    return { success: true, data: undefined };
+  },
+  createUser: (user) => wrapCommandResult(commands.createUser(user)),
+  getUsers: () => wrapCommandResult(commands.getUsers()),
+  getUserById: (id) => wrapCommandResult(commands.getUserById(id)),
+  getUserByUsername: (username) =>
+    wrapCommandResult(commands.getUserByUsername(username)),
+  getUsersCount: () => wrapCommandResult(commands.getUsersCount()),
+  signIn: (username, password) =>
+    wrapCommandResult(commands.signIn(username, password)),
+  updateUser: (id, data) => wrapCommandResult(commands.updateUser(id, data)),
+  deleteUser: (id) => wrapCommandResult(commands.deleteUser(id)),
   getAllProductsPaginated: rejectNotImplemented,
   getAllProducts: rejectNotImplemented,
   getProductById: rejectNotImplemented,

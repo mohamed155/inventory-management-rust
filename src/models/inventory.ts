@@ -1,6 +1,3 @@
-export type Inventory = {
-  id: string;
-  name: string;
-  createdAt: Date;
-  updatedAt: Date;
-};
+import type { Inventory as BackendInventory } from '@/lib/backend.ts';
+
+export type Inventory = BackendInventory;

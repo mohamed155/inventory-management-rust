@@ -3,11 +3,13 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const tauri = vi.hoisted(() => ({
   listen: vi.fn(),
+  invoke: vi.fn(),
   minimize: vi.fn(),
   maximize: vi.fn(),
   close: vi.fn(),
   setTitle: vi.fn(),
 }));
+vi.mock('@tauri-apps/api/core', () => ({ invoke: tauri.invoke }));
 vi.mock('@tauri-apps/api/event', () => ({ listen: tauri.listen }));
 vi.mock('@tauri-apps/api/window', () => ({
   getCurrentWindow: () => ({
@@ -175,6 +177,88 @@ describe('backend adapter', () => {
       });
     }
   });
+
+  it('wraps successful generated command results in the legacy response shape', async () => {
+    const user = {
+      id: 'u1',
+      firstname: 'Ada',
+      createdAt: '2026-01-01T00:00:00.000Z',
+    };
+    tauri.invoke.mockResolvedValueOnce(user);
+
+    await expect(backend.signIn('ada', 'secret')).resolves.toEqual({
+      success: true,
+      data: user,
+    });
+    expect(tauri.invoke).toHaveBeenCalledWith(
+      'sign_in',
+      { username: 'ada', password: 'secret' },
+      undefined,
+    );
+  });
+
+  it('maps rejected AppErrors and unknown command failures to translated BackendErrors', async () => {
+    tauri.invoke.mockRejectedValueOnce({
+      code: 'USERNAME_TAKEN',
+      detail: null,
+    });
+    await expect(
+      backend.createUser({
+        firstname: 'A',
+        lastname: 'B',
+        username: 'ada',
+        password: 'secret',
+      }),
+    ).rejects.toMatchObject({
+      code: 'USERNAME_TAKEN',
+      message: new BackendError('USERNAME_TAKEN').message,
+    });
+
+    tauri.invoke.mockRejectedValueOnce('missing permission');
+    await expect(backend.getUsersCount()).rejects.toMatchObject({
+      code: 'INTERNAL',
+      message: new BackendError('INTERNAL').message,
+    });
+  });
+
+  it('routes every generated command through the backend adapter', async () => {
+    const source = readFileSync(
+      new URL('../../../src/lib/bindings.ts', import.meta.url),
+      'utf8',
+    );
+    const commandsBlock =
+      source.split('export const commands = {')[1]?.split('\n};')[0] ?? '';
+    const methodNames = [
+      ...commandsBlock.matchAll(/^\s*([A-Za-z][A-Za-z0-9]*):/gm),
+    ].map((match) => match[1]);
+    expect(methodNames.length).toBeGreaterThan(0);
+    for (const name of methodNames) {
+      tauri.invoke.mockResolvedValueOnce(null);
+      const method = backend[name as keyof typeof backend] as (
+        ...args: never[]
+      ) => unknown;
+      const result = method();
+      await Promise.resolve(result);
+      expect(tauri.invoke).toHaveBeenCalled();
+      tauri.invoke.mockClear();
+    }
+  });
+
+  it.each([
+    ['platform', 'platform'],
+    ['isMaximized', 'is_maximized'],
+    ['restoreWindow', 'restore_window'],
+  ] as const)(
+    '%s invokes the %s generated command',
+    async (method, command) => {
+      tauri.invoke.mockResolvedValueOnce(
+        method === 'platform' ? 'linux' : false,
+      );
+      const result = backend[method]();
+      await Promise.resolve(result);
+      expect(tauri.invoke).toHaveBeenCalledWith(command, undefined, undefined);
+    },
+  );
 
   it('does not call update subscribers', () => {
     const callback = vi.fn();

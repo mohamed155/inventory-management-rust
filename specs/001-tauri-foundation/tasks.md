@@ -266,7 +266,7 @@ so this story delivers those two inventory commands. US6 delivers the rest.
   - `sign_in` runs exactly one bcrypt verification (against `DUMMY_HASH` when the user is unknown) and returns `Option<SafeUser>`.
 - [X] T051 [US3] Implement `src-tauri/src/users/commands.rs`: `sign_in`, `get_users_count`, `get_user_by_id`, `get_user_by_username` and `create_user` (contracts/ipc-commands.md "Users and auth"), each through `Db::run`. Register them in `src-tauri/src/lib.rs` `collect_commands!` and regenerate `src/lib/bindings.ts`
 - [X] T052 [US3] Implement `src-tauri/src/inventories/repo.rs` `get_all` and `create`, and `src-tauri/src/inventories/commands.rs` `get_all_inventories` and `create_inventory` (data-model.md Inventory.id, Inventory.name, Inventory.createdAt, Inventory.updatedAt). Register them and regenerate the bindings
-- [ ] T053 [US3] In `src/lib/backend.ts`, implement `signIn`, `getUsersCount`, `getUserById`, `getUserByUsername`, `createUser`, `getAllInventories` and `createInventory`. Convert dates in `src/services/auth.ts` and `src/services/inventory.ts`. Switch `src/models/user.ts` and `src/models/inventory.ts` to the generated types from `src/lib/bindings.ts` (with `Date` fields after conversion)
+- [X] T053 [US3] In `src/lib/backend.ts`, implement `signIn`, `getUsersCount`, `getUserById`, `getUserByUsername`, `createUser`, `getAllInventories` and `createInventory`. Convert dates in `src/services/auth.ts` and `src/services/inventory.ts`. Switch `src/models/user.ts` and `src/models/inventory.ts` to the generated types from `src/lib/bindings.ts` (with `Date` fields after conversion)
 - [X] T054 [US3] In `src/pages/signup.tsx`, replace `error.message.includes('username')` with `error instanceof BackendError && error.code === 'USERNAME_TAKEN'`, keeping the same field message (research R12; spec D5)
 - [ ] T055 [US3] Manually check quickstart.md scenarios 2, 3 and 9, plus a restart while signed in, and record the results in `specs/001-tauri-foundation/validation.md`
 
@@ -303,7 +303,7 @@ user-with-records rules.
   - Each check and the write it guards run in one `BEGIN IMMEDIATE` transaction, using the exact last-admin conditions in data-model.md.
   - A foreign-key error on `DELETE FROM "User"` maps to `USER_HAS_RECORDS`; zero affected rows maps to `NOT_FOUND`.
 - [X] T060 [US4] In `src-tauri/src/users/commands.rs`, add `get_users`, `update_user` and `delete_user` (contracts/ipc-commands.md). Register them and regenerate `src/lib/bindings.ts`
-- [ ] T061 [US4] In `src/lib/backend.ts`, implement `getUsers`, `updateUser` and `deleteUser`. In `src/components/settings/user-management/user-form-dialog.tsx`, replace the `error.message.includes('username')` check with `error.code === 'USERNAME_TAKEN'`. Leave `src/components/settings/user-management/user-list.tsx` unchanged (its `toast(error.message)` is now translated)
+- [X] T061 [US4] In `src/lib/backend.ts`, implement `getUsers`, `updateUser` and `deleteUser`. In `src/components/settings/user-management/user-form-dialog.tsx`, replace the `error.message.includes('username')` check with `error.code === 'USERNAME_TAKEN'`. Leave `src/components/settings/user-management/user-list.tsx` unchanged (its `toast(error.message)` is now translated)
 - [ ] T062 [US4] Manually check quickstart.md scenario 10, and record the result in `specs/001-tauri-foundation/validation.md`
 
 **Checkpoint**: user management matches the current app, plus translated errors.
@@ -320,7 +320,7 @@ update no-ops, single instance.
 ### Tests for User Story 5 (write first, must fail) ⚠️
 
 - [X] T063 [P] [US5] Add `#[cfg(test)]` tests in `src-tauri/src/shell.rs`: platform mapping (`windows` → `win32`, `macos` → `darwin`, `linux` → `linux`) and the change-only maximized emitter logic (a pure function `next_emit(last, now) -> Option<bool>`)
-- [ ] T064 [P] [US5] Extend `tests/unit/lib/backend.test.ts`:
+- [X] T064 [P] [US5] Extend `tests/unit/lib/backend.test.ts`:
   - `onWindowMaximized` subscribes to `window-maximized`.
   - `minimizeWindow`, `maximizeWindow` and `closeWindow` call the Tauri window API.
   - `restoreWindow` and `platform` call their commands.
@@ -334,7 +334,7 @@ update no-ops, single instance.
   - A `WindowEvent::Resized` handler on `main` that emits `window-maximized` only when the state changes.
   - Register the commands and regenerate `src/lib/bindings.ts`.
 - [X] T066 [US5] Register `tauri-plugin-single-instance` first in `src-tauri/src/lib.rs`. Its callback un-minimizes, shows and focuses `main` (when it exists) and opens nothing else (FR-026a, spec D8)
-- [ ] T067 [US5] In `src/lib/backend.ts`, implement `platform`, `isMaximized`, `onWindowMaximized`, `minimizeWindow`, `maximizeWindow`, `restoreWindow` and `closeWindow`
+- [X] T067 [US5] In `src/lib/backend.ts`, implement `platform`, `isMaximized`, `onWindowMaximized`, `minimizeWindow`, `maximizeWindow`, `restoreWindow` and `closeWindow`
 - [X] T068 [US5] In `src/components/window-frame.tsx` and `src/components/sidenav.tsx`, call `backend` instead of `window.electronAPI`, and add `data-tauri-drag-region` to the title-bar element (`.window-top-bar`) in `src/components/window-frame.tsx`. Keep `src/styles/components/window-controls.css` as it is
 - [X] T069 [US5] Implement the localized window title (FR-024a, spec D15, research R12): add `setWindowTitle(title)` to `src/lib/backend.ts` (window API `setTitle`), and in `src/i18n/i18n.ts` call `backend.setWindowTitle(i18n.t('Inventory Management System'))` once after init and on every `languageChanged` event. Add a test in `tests/unit/lib/i18n-title.test.ts` that switching the language calls `setWindowTitle` with the translated text
 - [ ] T070 [US5] Manually check quickstart.md scenarios 8 and 12 on Windows, and record the results in `specs/001-tauri-foundation/validation.md`
@@ -363,7 +363,7 @@ cascade.
 
 - [X] T073 [US6] In `src-tauri/src/inventories/repo.rs`, add `get_by_id`, `count`, `update` and `delete` (data-model.md Inventory.id, Inventory.name, Inventory.updatedAt). `delete` runs the count check, then deletes the inventory's sales, its purchases and the inventory itself in one `BEGIN IMMEDIATE` transaction; the rest follows by foreign-key cascades (`foreign_keys=ON` from T018; FR-020, D16)
 - [X] T074 [US6] In `src-tauri/src/inventories/commands.rs`, add `get_inventory_by_id`, `get_inventories_count`, `update_inventory` and `delete_inventory` (contracts/ipc-commands.md "Inventories"). Register them and regenerate `src/lib/bindings.ts`
-- [ ] T075 [US6] In `src/lib/backend.ts`, implement `getInventoryById`, `getInventoriesCount`, `updateInventory` and `deleteInventory`. Confirm that `src/components/dialogs/manage-inventories-dialog.tsx` needs no change (its toast now shows the translated `LAST_INVENTORY` message)
+- [X] T075 [US6] In `src/lib/backend.ts`, implement `getInventoryById`, `getInventoriesCount`, `updateInventory` and `deleteInventory`. Confirm that `src/components/dialogs/manage-inventories-dialog.tsx` needs no change (its toast now shows the translated `LAST_INVENTORY` message)
 - [ ] T076 [US6] Manually check quickstart.md scenario 11, and record the result in `specs/001-tauri-foundation/validation.md`
 
 **Checkpoint**: all six stories are complete.

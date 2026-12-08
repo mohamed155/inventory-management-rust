@@ -1,8 +1,10 @@
-import type { User } from '../../generated/prisma/client.ts';
+import type { NewUser, SafeUser, UserUpdate } from '@/lib/backend.ts';
 
 export type UserRole = 'admin' | 'assistant';
-
-export type UserModel = Omit<User, 'createdAt' | 'updatedAt' | 'id'> & {
-  id?: string;
+export type UserModel = NewUser & { id?: string };
+export type UserUpdateModel = UserUpdate;
+export type UserWithDates = Omit<SafeUser, 'createdAt' | 'updatedAt'> & {
+  createdAt: Date;
+  updatedAt: Date;
 };
-export type CurrentUser = Omit<User, 'password' | 'createdAt' | 'updatedAt'>;
+export type CurrentUser = Omit<UserWithDates, 'createdAt' | 'updatedAt'>;

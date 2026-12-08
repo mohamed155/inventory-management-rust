@@ -1,0 +1,83 @@
+// @vitest-environment jsdom
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+} from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { stubBackend } from '../../setup/backend.ts';
+import { ConfirmProvider } from '@/context/confirm-context.tsx';
+import ManageInventoriesDialog from '@/components/dialogs/manage-inventories-dialog.tsx';
+import { useInvalidateOnInventorySwitch } from '@/hooks/use-invalidate-on-inventory-switch.ts';
+import { useInventoryStore } from '@/store/inventory.store.ts';
+import '@/i18n/i18n.ts';
+import i18n from 'i18next';
+
+function InventorySwitchInvalidator() {
+  useInvalidateOnInventorySwitch();
+  return null;
+}
+
+afterEach(() => {
+  cleanup();
+  useInventoryStore.setState({ activeInventoryId: null });
+});
+
+describe('ManageInventoriesDialog active inventory deletion', () => {
+  it('selects a remaining inventory and invalidates cached queries after an active inventory is deleted', async () => {
+    await i18n.changeLanguage('en');
+    useInventoryStore.setState({ activeInventoryId: 'active' });
+    const mock = stubBackend({
+      deleteInventory: vi
+        .fn()
+        .mockResolvedValue({ success: true, data: undefined }),
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false } },
+    });
+    const invalidateQueries = vi.spyOn(queryClient, 'invalidateQueries');
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ConfirmProvider>
+          <InventorySwitchInvalidator />
+          <ManageInventoriesDialog
+            open
+            onClose={vi.fn()}
+            inventories={[
+              {
+                id: 'active',
+                name: 'Active',
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+              {
+                id: 'remaining',
+                name: 'Remaining',
+                createdAt: new Date(),
+                updatedAt: new Date(),
+              },
+            ]}
+          />
+        </ConfirmProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.click(screen.getAllByTitle(i18n.t('Delete Inventory'))[0]);
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('Confirm') }));
+
+    await waitFor(() =>
+      expect(mock.deleteInventory).toHaveBeenCalledWith('active'),
+    );
+    await waitFor(() =>
+      expect(useInventoryStore.getState().activeInventoryId).toBe('remaining'),
+    );
+    await waitFor(() => expect(invalidateQueries).toHaveBeenCalledWith());
+    expect(invalidateQueries).toHaveBeenCalledWith({
+      queryKey: ['inventories'],
+    });
+  });
+});
