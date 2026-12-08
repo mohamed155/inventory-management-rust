@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-user-by-username"
+description = "Enables the get_user_by_username command without any pre-configured scope."
+commands.allow = ["get_user_by_username"]
+
+[[permission]]
+identifier = "deny-get-user-by-username"
+description = "Denies the get_user_by_username command without any pre-configured scope."
+commands.deny = ["get_user_by_username"]

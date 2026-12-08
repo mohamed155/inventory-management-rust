@@ -11,6 +11,23 @@
     "core:window:allow-close",
     "core:window:allow-set-title",
     "core:event:allow-listen",
-    "core:event:allow-unlisten"
+    "core:event:allow-unlisten",
+    "allow-sign-in",
+    "allow-get-users-count",
+    "allow-get-user-by-id",
+    "allow-get-user-by-username",
+    "allow-create-user",
+    "allow-get-users",
+    "allow-update-user",
+    "allow-delete-user",
+    "allow-get-all-inventories",
+    "allow-create-inventory",
+    "allow-get-inventory-by-id",
+    "allow-get-inventories-count",
+    "allow-update-inventory",
+    "allow-delete-inventory",
+    "allow-platform",
+    "allow-is-maximized",
+    "allow-restore-window"
   ]
 }

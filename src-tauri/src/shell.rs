@@ -1,0 +1,112 @@
+use std::sync::Mutex;
+
+use serde::Serialize;
+use specta::Type;
+use tauri::{Emitter, Manager, Runtime, WebviewWindow, Window};
+
+use crate::error::AppError;
+
+/// Tracks the last maximize state emitted by the main window.
+#[derive(Default)]
+pub struct MaximizedState(Mutex<Option<bool>>);
+
+/// Maps Rust's platform names to Electron's `process.platform` values.
+pub fn platform_name(platform: &str) -> &'static str {
+    match platform {
+        "windows" => "win32",
+        "macos" => "darwin",
+        "linux" => "linux",
+        _ => "linux",
+    }
+}
+
+/// Returns the new value only when it differs from the last emitted state.
+pub fn next_emit(last: Option<bool>, now: bool) -> Option<bool> {
+    (last != Some(now)).then_some(now)
+}
+
+/// Handles a resize event and emits the maximize state only when it changes.
+pub fn handle_resize<R: Runtime>(window: &Window<R>) {
+    if window.label() != "main" {
+        return;
+    }
+    let Ok(now) = window.is_maximized() else {
+        return;
+    };
+    let state = window.state::<MaximizedState>();
+    let Ok(mut last) = state.0.lock() else {
+        return;
+    };
+    if let Some(value) = next_emit(*last, now) {
+        if window.emit("window-maximized", value).is_ok() {
+            *last = Some(value);
+        }
+    }
+}
+
+#[derive(Serialize, Type)]
+#[serde(rename_all = "lowercase")]
+pub enum PlatformValue {
+    Win32,
+    Darwin,
+    Linux,
+}
+
+impl From<&'static str> for PlatformValue {
+    fn from(value: &'static str) -> Self {
+        match value {
+            "win32" => Self::Win32,
+            "darwin" => Self::Darwin,
+            _ => Self::Linux,
+        }
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn platform() -> PlatformValue {
+    platform_name(std::env::consts::OS).into()
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn is_maximized(window: WebviewWindow) -> Result<bool, AppError> {
+    window
+        .is_maximized()
+        .map_err(|error| AppError::internal(format!("failed to read maximize state: {error}")))
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn restore_window(window: WebviewWindow) -> Result<(), AppError> {
+    let result = if window
+        .is_maximized()
+        .map_err(|error| AppError::internal(format!("failed to read maximize state: {error}")))?
+    {
+        window.unmaximize()
+    } else {
+        window.unminimize()
+    };
+    result.map_err(|error| AppError::internal(format!("failed to restore window: {error}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{next_emit, platform_name};
+
+    #[test]
+    fn platform_names_match_the_electron_values() {
+        assert_eq!(platform_name("windows"), "win32");
+        assert_eq!(platform_name("macos"), "darwin");
+        assert_eq!(platform_name("linux"), "linux");
+    }
+
+    #[test]
+    fn maximized_state_emits_only_when_it_changes() {
+        assert_eq!(next_emit(None, false), Some(false));
+        assert_eq!(next_emit(Some(false), false), None);
+        assert_eq!(next_emit(Some(false), true), Some(true));
+        assert_eq!(next_emit(Some(true), true), None);
+        assert_eq!(next_emit(Some(true), false), Some(false));
+    }
+}

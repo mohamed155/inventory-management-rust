@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-inventory"
+description = "Enables the update_inventory command without any pre-configured scope."
+commands.allow = ["update_inventory"]
+
+[[permission]]
+identifier = "deny-update-inventory"
+description = "Denies the update_inventory command without any pre-configured scope."
+commands.deny = ["update_inventory"]
