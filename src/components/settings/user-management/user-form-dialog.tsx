@@ -20,6 +20,7 @@ import {
   FieldLabel,
 } from '@/components/ui/field.tsx';
 import { Input } from '@/components/ui/input.tsx';
+import { BackendError } from '@/lib/backend-errors.ts';
 import {
   Select,
   SelectContent,
@@ -112,7 +113,7 @@ function UserFormDialog({
       onSuccess();
       onClose();
     } catch (error) {
-      if (error instanceof Error && error.message.includes('username')) {
+      if (error instanceof BackendError && error.code === 'USERNAME_TAKEN') {
         form.setError('username', {
           type: 'manual',
           message: t('Username is already taken, please use another username'),
@@ -239,7 +240,7 @@ function UserFormDialog({
                 {t('Cancel')}
               </Button>
             </DialogClose>
-						<Button onClick={form.handleSubmit(onSubmit)}>{t('Save')}</Button>
+            <Button onClick={form.handleSubmit(onSubmit)}>{t('Save')}</Button>
           </DialogFooter>
         </DialogContent>
       </form>

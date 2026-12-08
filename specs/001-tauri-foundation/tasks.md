@@ -252,7 +252,7 @@ so this story delivers those two inventory commands. US6 delivers the rest.
 - [ ] T047 [P] [US3] In `src-tauri/tests/inventories.rs`, test list and create:
   - On `electron-latest.db`, `get_all` returns rows in SQL `ORDER BY "createdAt" ASC` text order, including the `default` row in `YYYY-MM-DD HH:MM:SS` format, with bridge dates as `…Z`.
   - `create` writes a v4 id and Prisma-format `createdAt`/`updatedAt` (data-model.md Inventory.id, Inventory.createdAt, Inventory.updatedAt).
-- [ ] T048 [P] [US3] Update `tests/unit/services/auth.test.ts` and add `tests/unit/services/inventory.test.ts`: the services call `backend` with the same arguments and return the unwrapped data, with `createdAt`/`updatedAt` turned into `Date` (FR-029)
+- [X] T048 [P] [US3] Update `tests/unit/services/auth.test.ts` and add `tests/unit/services/inventory.test.ts`: the services call `backend` with the same arguments and return the unwrapped data, with `createdAt`/`updatedAt` turned into `Date` (FR-029)
 - [X] T049 [P] [US3] Write `tests/unit/router.test.ts` covering the loaders in `src/router.tsx`, with `@/lib/backend.ts` mocked (FR-009, FR-022):
   - `signup`: signed in → `/dashboard`; users > 0 → `/login`; otherwise renders.
   - `login`: signed in → `/dashboard`; 0 users → `/signup`; otherwise renders.
@@ -267,7 +267,7 @@ so this story delivers those two inventory commands. US6 delivers the rest.
 - [ ] T051 [US3] Implement `src-tauri/src/users/commands.rs`: `sign_in`, `get_users_count`, `get_user_by_id`, `get_user_by_username` and `create_user` (contracts/ipc-commands.md "Users and auth"), each through `Db::run`. Register them in `src-tauri/src/lib.rs` `collect_commands!` and regenerate `src/lib/bindings.ts`
 - [ ] T052 [US3] Implement `src-tauri/src/inventories/repo.rs` `get_all` and `create`, and `src-tauri/src/inventories/commands.rs` `get_all_inventories` and `create_inventory` (data-model.md Inventory.id, Inventory.name, Inventory.createdAt, Inventory.updatedAt). Register them and regenerate the bindings
 - [ ] T053 [US3] In `src/lib/backend.ts`, implement `signIn`, `getUsersCount`, `getUserById`, `getUserByUsername`, `createUser`, `getAllInventories` and `createInventory`. Convert dates in `src/services/auth.ts` and `src/services/inventory.ts`. Switch `src/models/user.ts` and `src/models/inventory.ts` to the generated types from `src/lib/bindings.ts` (with `Date` fields after conversion)
-- [ ] T054 [US3] In `src/pages/signup.tsx`, replace `error.message.includes('username')` with `error instanceof BackendError && error.code === 'USERNAME_TAKEN'`, keeping the same field message (research R12; spec D5)
+- [X] T054 [US3] In `src/pages/signup.tsx`, replace `error.message.includes('username')` with `error instanceof BackendError && error.code === 'USERNAME_TAKEN'`, keeping the same field message (research R12; spec D5)
 - [ ] T055 [US3] Manually check quickstart.md scenarios 2, 3 and 9, plus a restart while signed in, and record the results in `specs/001-tauri-foundation/validation.md`
 
 **Checkpoint**: a new or upgraded user can sign up or sign in and reach the dashboard. **MVP = Phases 1–5.**
@@ -295,7 +295,7 @@ user-with-records rules.
   - A missing id gives `NOT_FOUND`.
   - A successful delete returns `SafeUser`.
   - `get_all` never includes passwords.
-- [ ] T058 [P] [US4] Extend `tests/unit/services/auth.test.ts` with `getUsers`, `updateUser` and `deleteUser` delegation and date conversion
+- [X] T058 [P] [US4] Extend `tests/unit/services/auth.test.ts` with `getUsers`, `updateUser` and `deleteUser` delegation and date conversion
 
 ### Implementation for User Story 4
 
@@ -357,7 +357,7 @@ cascade.
   - Rename changes `name` and `updatedAt` (data-model.md Inventory.name, Inventory.updatedAt); a missing id gives `NOT_FOUND`.
   - Deleting the last inventory gives `LAST_INVENTORY` with no change; a missing id with two or more inventories gives `NOT_FOUND`.
   - Deleting an inventory in `electron-latest.db` removes exactly its rows in `Product`, `ProductBatch`, `Customer`, `Provider`, `Purchase`, `PurchaseItem`, `Sale` and `SaleItem`; other inventories' `table_counts` are unchanged (FR-020).
-- [ ] T072 [P] [US6] Extend `tests/unit/services/inventory.test.ts` with `getInventoryById`, `getInventoriesCount`, `updateInventory` and `deleteInventory`
+- [X] T072 [P] [US6] Extend `tests/unit/services/inventory.test.ts` with `getInventoryById`, `getInventoriesCount`, `updateInventory` and `deleteInventory`
 
 ### Implementation for User Story 6
 

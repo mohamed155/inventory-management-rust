@@ -12,6 +12,7 @@ import {
   FieldLabel,
 } from '@/components/ui/field.tsx';
 import { Input } from '@/components/ui/input.tsx';
+import { BackendError } from '@/lib/backend-errors.ts';
 import { createUser } from '@/services/auth.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 
@@ -71,7 +72,7 @@ function Signup() {
       });
       navigate('/');
     } catch (error) {
-      if (error instanceof Error && error.message.includes('username')) {
+      if (error instanceof BackendError && error.code === 'USERNAME_TAKEN') {
         form.setError('username', {
           type: 'manual',
           message: t('Username is already taken, please use another username'),
