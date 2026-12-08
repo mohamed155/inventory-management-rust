@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { stubElectronAPI } from '../../setup/electron-api.ts';
+import { stubBackend } from '../../setup/backend.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('providers service', () => {
-  it('getAllProvidersPaginated delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getAllProvidersPaginated delegates to backend', async () => {
+    const mock = stubBackend();
     const { getAllProvidersPaginated } = await import(
       '../../../src/services/providers.ts'
     );
@@ -16,8 +16,8 @@ describe('providers service', () => {
     expect(mock.getAllProvidersPaginated).toHaveBeenCalledWith('', params);
   });
 
-  it('getAllProviders delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getAllProviders delegates to backend', async () => {
+    const mock = stubBackend();
     const { getAllProviders } = await import(
       '../../../src/services/providers.ts'
     );
@@ -26,7 +26,7 @@ describe('providers service', () => {
   });
 
   it('getProviderById delegates with correct id', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { getProviderById } = await import(
       '../../../src/services/providers.ts'
     );
@@ -35,7 +35,7 @@ describe('providers service', () => {
   });
 
   it('createProvider delegates with provider data', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { createProvider } = await import(
       '../../../src/services/providers.ts'
     );
@@ -45,7 +45,7 @@ describe('providers service', () => {
   });
 
   it('updateProvider delegates with id and data', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { updateProvider } = await import(
       '../../../src/services/providers.ts'
     );
@@ -55,7 +55,7 @@ describe('providers service', () => {
   });
 
   it('deleteProvider delegates with the id', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { deleteProvider } = await import(
       '../../../src/services/providers.ts'
     );

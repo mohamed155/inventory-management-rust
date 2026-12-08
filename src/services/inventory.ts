@@ -1,23 +1,23 @@
 import { unwrap } from '@/lib/ipc.ts';
+import { backend } from '@/lib/backend.ts';
 
 export const inventoryKeys = {
   all: ['inventories'] as const,
 };
 
-export const getAllInventories = () =>
-  window.electronAPI.getAllInventories().then(unwrap);
+export const getAllInventories = () => backend.getAllInventories().then(unwrap);
 
 export const getInventoryById = (id: string) =>
-  window.electronAPI.getInventoryById(id).then(unwrap);
+  backend.getInventoryById(id).then(unwrap);
 
 export const getInventoriesCount = () =>
-  window.electronAPI.getInventoriesCount().then(unwrap);
+  backend.getInventoriesCount().then(unwrap);
 
 export const createInventory = (name: string) =>
-  window.electronAPI.createInventory(name).then(unwrap);
+  backend.createInventory(name).then(unwrap);
 
 export const updateInventory = (id: string, name: string) =>
-  window.electronAPI.updateInventory(id, name).then(unwrap);
+  backend.updateInventory(id, name).then(unwrap);
 
 export const deleteInventory = (id: string) =>
-  window.electronAPI.deleteInventory(id).then(unwrap);
+  backend.deleteInventory(id).then(unwrap);

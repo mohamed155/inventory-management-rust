@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { stubElectronAPI } from '../../setup/electron-api.ts';
+import { stubBackend } from '../../setup/backend.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('purchases service', () => {
-  it('getAllPurchasesPaginated delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getAllPurchasesPaginated delegates to backend', async () => {
+    const mock = stubBackend();
     const { getAllPurchasesPaginated } = await import(
       '../../../src/services/purchases.ts'
     );
@@ -16,8 +16,8 @@ describe('purchases service', () => {
     expect(mock.getAllPurchasesPaginated).toHaveBeenCalledWith('', params);
   });
 
-  it('getAllPurchases delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getAllPurchases delegates to backend', async () => {
+    const mock = stubBackend();
     const { getAllPurchases } = await import(
       '../../../src/services/purchases.ts'
     );
@@ -26,7 +26,7 @@ describe('purchases service', () => {
   });
 
   it('getPurchaseById delegates with the id', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { getPurchaseById } = await import(
       '../../../src/services/purchases.ts'
     );
@@ -35,7 +35,7 @@ describe('purchases service', () => {
   });
 
   it('createPurchase delegates with PurchaseFormData', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { createPurchase } = await import(
       '../../../src/services/purchases.ts'
     );
@@ -50,7 +50,7 @@ describe('purchases service', () => {
   });
 
   it('updatePurchase delegates with id and partial data', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { updatePurchase } = await import(
       '../../../src/services/purchases.ts'
     );
@@ -60,7 +60,7 @@ describe('purchases service', () => {
   });
 
   it('updatePurchaseWithItems delegates with inventory id, id and form data', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { updatePurchaseWithItems } = await import(
       '../../../src/services/purchases.ts'
     );
@@ -79,7 +79,7 @@ describe('purchases service', () => {
   });
 
   it('deletePurchase delegates with the id', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { deletePurchase } = await import(
       '../../../src/services/purchases.ts'
     );
@@ -88,7 +88,7 @@ describe('purchases service', () => {
   });
 
   it('getAllPurchaseItems delegates with purchaseId', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { getAllPurchaseItems } = await import(
       '../../../src/services/purchases.ts'
     );

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { stubElectronAPI } from '../../setup/electron-api.ts';
+import { stubBackend } from '../../setup/backend.ts';
 
 const ok = <T>(data: T) => ({ success: true as const, data });
 
@@ -8,9 +8,9 @@ afterEach(() => {
 });
 
 describe('signIn service', () => {
-  it('delegates to electronAPI.signIn with correct args', async () => {
+  it('delegates to backend.signIn with correct args', async () => {
     const user = { id: '1', username: 'test' };
-    const mock = stubElectronAPI({
+    const mock = stubBackend({
       signIn: vi.fn().mockResolvedValue(ok(user)),
     });
 
@@ -24,9 +24,9 @@ describe('signIn service', () => {
 });
 
 describe('createUser service', () => {
-  it('delegates to electronAPI.createUser with the user object', async () => {
+  it('delegates to backend.createUser with the user object', async () => {
     const newUser = { id: '2', username: 'newuser' };
-    const mock = stubElectronAPI({
+    const mock = stubBackend({
       createUser: vi.fn().mockResolvedValue(ok(newUser)),
     });
 
@@ -41,8 +41,8 @@ describe('createUser service', () => {
 });
 
 describe('getUserByUsername service', () => {
-  it('delegates to electronAPI.getUserByUsername', async () => {
-    const mock = stubElectronAPI({
+  it('delegates to backend.getUserByUsername', async () => {
+    const mock = stubBackend({
       getUserByUsername: vi.fn().mockResolvedValue(ok(null)),
     });
 
@@ -54,8 +54,8 @@ describe('getUserByUsername service', () => {
 });
 
 describe('getUsersCount service', () => {
-  it('delegates to electronAPI.getUsersCount with no args', async () => {
-    const mock = stubElectronAPI({
+  it('delegates to backend.getUsersCount with no args', async () => {
+    const mock = stubBackend({
       getUsersCount: vi.fn().mockResolvedValue(ok(5)),
     });
 

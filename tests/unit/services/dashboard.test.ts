@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { stubElectronAPI } from '../../setup/electron-api.ts';
+import { stubBackend } from '../../setup/backend.ts';
 
 const ok = <T>(data: T) => ({ success: true as const, data });
 
@@ -8,8 +8,8 @@ afterEach(() => {
 });
 
 describe('dashboard service', () => {
-  it('getTotalSalesAmount delegates to electronAPI', async () => {
-    const mock = stubElectronAPI({
+  it('getTotalSalesAmount delegates to backend', async () => {
+    const mock = stubBackend({
       getTotalSalesAmount: vi.fn().mockResolvedValue(ok(1500)),
     });
     const { getTotalSalesAmount } = await import(
@@ -20,8 +20,8 @@ describe('dashboard service', () => {
     expect(result).toBe(1500);
   });
 
-  it('getTotalPurchasesAmount delegates to electronAPI', async () => {
-    const mock = stubElectronAPI({
+  it('getTotalPurchasesAmount delegates to backend', async () => {
+    const mock = stubBackend({
       getTotalPurchasesAmount: vi.fn().mockResolvedValue(ok(800)),
     });
     const { getTotalPurchasesAmount } = await import(
@@ -32,8 +32,8 @@ describe('dashboard service', () => {
     expect(result).toBe(800);
   });
 
-  it('getTotalProfit delegates to electronAPI', async () => {
-    const mock = stubElectronAPI({
+  it('getTotalProfit delegates to backend', async () => {
+    const mock = stubBackend({
       getTotalProfit: vi.fn().mockResolvedValue(ok(700)),
     });
     const { getTotalProfit } = await import(
@@ -44,8 +44,8 @@ describe('dashboard service', () => {
     expect(result).toBe(700);
   });
 
-  it('getDueFromCustomers delegates to electronAPI', async () => {
-    const mock = stubElectronAPI({
+  it('getDueFromCustomers delegates to backend', async () => {
+    const mock = stubBackend({
       getDueFromCustomers: vi.fn().mockResolvedValue(ok(200)),
     });
     const { getDueFromCustomers } = await import(
@@ -56,8 +56,8 @@ describe('dashboard service', () => {
     expect(result).toBe(200);
   });
 
-  it('getDueToProviders delegates to electronAPI', async () => {
-    const mock = stubElectronAPI({
+  it('getDueToProviders delegates to backend', async () => {
+    const mock = stubBackend({
       getDueToProviders: vi.fn().mockResolvedValue(ok(300)),
     });
     const { getDueToProviders } = await import(
@@ -68,8 +68,8 @@ describe('dashboard service', () => {
     expect(result).toBe(300);
   });
 
-  it('getAllOverduePayments delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getAllOverduePayments delegates to backend', async () => {
+    const mock = stubBackend();
     const { getAllOverduePayments } = await import(
       '../../../src/services/dashboard.ts'
     );
@@ -78,7 +78,7 @@ describe('dashboard service', () => {
   });
 
   it('getExpiringProducts passes days argument through', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { getExpiringProducts } = await import(
       '../../../src/services/dashboard.ts'
     );
@@ -87,7 +87,7 @@ describe('dashboard service', () => {
   });
 
   it('getLowStockProducts passes threshold argument through', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { getLowStockProducts } = await import(
       '../../../src/services/dashboard.ts'
     );
@@ -95,8 +95,8 @@ describe('dashboard service', () => {
     expect(mock.getLowStockProducts).toHaveBeenCalledWith('', 5);
   });
 
-  it('getTopUpcomingPayingCustomers delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getTopUpcomingPayingCustomers delegates to backend', async () => {
+    const mock = stubBackend();
     const { getTopUpcomingPayingCustomers } = await import(
       '../../../src/services/dashboard.ts'
     );
@@ -104,8 +104,8 @@ describe('dashboard service', () => {
     expect(mock.getTopUpcomingPayingCustomers).toHaveBeenCalledOnce();
   });
 
-  it('getTopUpcomingPayingProviders delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getTopUpcomingPayingProviders delegates to backend', async () => {
+    const mock = stubBackend();
     const { getTopUpcomingPayingProviders } = await import(
       '../../../src/services/dashboard.ts'
     );

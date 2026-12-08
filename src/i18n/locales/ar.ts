@@ -246,7 +246,7 @@ export default {
   'Add Inventory': 'إضافة مخزن',
   'Cannot delete the last inventory': 'لا يمكن حذف المخزن الأخير',
   'Select Inventory': 'اختر المخزن',
-  'Manage': 'إدارة',
+  Manage: 'إدارة',
   'Delete Inventory': 'حذف المخزن',
   'Are you sure you want to delete this inventory and all its data?':
     'هل أنت متأكد من حذف هذا المخزن وجميع بياناته؟',
@@ -257,4 +257,13 @@ export default {
   'Failed to delete inventory': 'فشل حذف المخزن',
   'Database error': 'خطأ في قاعدة البيانات',
   'Failed to create sale': 'فشل إنشاء الفاتورة',
+  'Record not found': 'لم يتم العثور على السجل',
+  'This feature is not available yet': 'هذه الميزة غير متاحة بعد',
+  'The database is busy, please try again':
+    'قاعدة البيانات مشغولة، يرجى المحاولة مرة أخرى',
+  'Something went wrong, please try again':
+    'حدث خطأ ما، يرجى المحاولة مرة أخرى',
+  'Cannot delete a user who has purchases or sales':
+    'لا يمكن حذف مستخدم لديه مشتريات أو مبيعات',
+  'Inventory Management System': 'نظام إدارة المخزون',
 };

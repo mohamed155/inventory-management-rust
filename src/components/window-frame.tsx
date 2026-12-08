@@ -1,3 +1,4 @@
+import { backend } from '@/lib/backend.ts';
 import { Minus, Square, SquaresExclude, X } from 'lucide-react';
 import type React from 'react';
 import { useEffect, useState } from 'react';
@@ -13,25 +14,31 @@ function WindowFrame({ children }: { children: React.ReactNode }) {
   );
 
   useEffect(() => {
-    window.electronAPI.isMaximized().then(setIsMaximized);
-    window.electronAPI.onWindowMaximized(setIsMaximized);
-    window.electronAPI.platform().then(setPlatform);
+    backend
+      .isMaximized()
+      .then(setIsMaximized)
+      .catch(() => undefined);
+    backend.onWindowMaximized(setIsMaximized);
+    backend
+      .platform()
+      .then(setPlatform)
+      .catch(() => undefined);
   }, []);
 
   const closeWindow = () => {
-    window.electronAPI.closeWindow();
+    backend.closeWindow();
   };
 
   const maximizeWindow = () => {
-    window.electronAPI.maximizeWindow();
+    backend.maximizeWindow();
   };
 
   const minimizeWindow = () => {
-    window.electronAPI.minimizeWindow();
+    backend.minimizeWindow();
   };
 
   const restoreWindow = () => {
-    window.electronAPI.restoreWindow();
+    backend.restoreWindow();
   };
 
   return (

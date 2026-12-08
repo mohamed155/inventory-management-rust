@@ -1,8 +1,11 @@
 import { vi } from 'vitest';
 
+const backendMock = vi.hoisted(() => ({}) as Record<string, unknown>);
+vi.mock('@/lib/backend.ts', () => ({ backend: backendMock }));
+
 const ok = <T>(data: T) => ({ success: true as const, data });
 
-export function createMockElectronAPI(overrides: Record<string, unknown> = {}) {
+export function createMockBackend(overrides: Record<string, unknown> = {}) {
   return {
     platform: vi.fn().mockResolvedValue('win32'),
     isMaximized: vi.fn().mockResolvedValue(false),
@@ -94,8 +97,7 @@ export function createMockElectronAPI(overrides: Record<string, unknown> = {}) {
   };
 }
 
-export function stubElectronAPI(overrides: Record<string, unknown> = {}) {
-  const mock = createMockElectronAPI(overrides);
-  vi.stubGlobal('window', { electronAPI: mock });
-  return mock;
+export function stubBackend(overrides: Record<string, unknown> = {}) {
+  const mock = createMockBackend(overrides);
+  return Object.assign(backendMock, mock);
 }

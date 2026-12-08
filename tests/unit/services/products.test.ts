@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { stubElectronAPI } from '../../setup/electron-api.ts';
+import { stubBackend } from '../../setup/backend.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('products service', () => {
-  it('getAllProductsPaginated delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getAllProductsPaginated delegates to backend', async () => {
+    const mock = stubBackend();
     const { getAllProductsPaginated } = await import(
       '../../../src/services/products.ts'
     );
@@ -16,8 +16,8 @@ describe('products service', () => {
     expect(mock.getAllProductsPaginated).toHaveBeenCalledWith('', params);
   });
 
-  it('getAllProducts delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getAllProducts delegates to backend', async () => {
+    const mock = stubBackend();
     const { getAllProducts } = await import(
       '../../../src/services/products.ts'
     );
@@ -26,7 +26,7 @@ describe('products service', () => {
   });
 
   it('getProductById delegates with the id', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { getProductById } = await import(
       '../../../src/services/products.ts'
     );
@@ -35,7 +35,7 @@ describe('products service', () => {
   });
 
   it('createProduct delegates with product data', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { createProduct } = await import('../../../src/services/products.ts');
     const payload = { name: 'New Product' } as any;
     await createProduct(payload);
@@ -43,7 +43,7 @@ describe('products service', () => {
   });
 
   it('updateProduct delegates with id and data', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { updateProduct } = await import('../../../src/services/products.ts');
     const payload = { name: 'Updated' } as any;
     await updateProduct('prod-id', payload);
@@ -51,14 +51,14 @@ describe('products service', () => {
   });
 
   it('deleteProduct delegates with the id', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { deleteProduct } = await import('../../../src/services/products.ts');
     await deleteProduct('prod-del');
     expect(mock.deleteProduct).toHaveBeenCalledWith('prod-del');
   });
 
-  it('getAllProductBatchesPaginated delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getAllProductBatchesPaginated delegates to backend', async () => {
+    const mock = stubBackend();
     const { getAllProductBatchesPaginated } = await import(
       '../../../src/services/products.ts'
     );
@@ -67,8 +67,8 @@ describe('products service', () => {
     expect(mock.getAllProductBatchesPaginated).toHaveBeenCalledWith('', params);
   });
 
-  it('getAllProductBatches delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getAllProductBatches delegates to backend', async () => {
+    const mock = stubBackend();
     const { getAllProductBatches } = await import(
       '../../../src/services/products.ts'
     );
@@ -77,7 +77,7 @@ describe('products service', () => {
   });
 
   it('createProductBatch delegates with data', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { createProductBatch } = await import(
       '../../../src/services/products.ts'
     );
@@ -87,7 +87,7 @@ describe('products service', () => {
   });
 
   it('updateProductBatch delegates with id and data', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { updateProductBatch } = await import(
       '../../../src/services/products.ts'
     );
@@ -97,7 +97,7 @@ describe('products service', () => {
   });
 
   it('deleteProductBatch delegates with the id', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { deleteProductBatch } = await import(
       '../../../src/services/products.ts'
     );

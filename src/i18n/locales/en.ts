@@ -248,7 +248,7 @@ export default {
   'Add Inventory': 'Add Inventory',
   'Cannot delete the last inventory': 'Cannot delete the last inventory',
   'Select Inventory': 'Select Inventory',
-  'Manage': 'Manage',
+  Manage: 'Manage',
   'Delete Inventory': 'Delete Inventory',
   'Are you sure you want to delete this inventory and all its data?':
     'Are you sure you want to delete this inventory and all its data?',
@@ -259,4 +259,13 @@ export default {
   'Failed to delete inventory': 'Failed to delete inventory',
   'Database error': 'Database error',
   'Failed to create sale': 'Failed to create sale',
+  'Record not found': 'Record not found',
+  'This feature is not available yet': 'This feature is not available yet',
+  'The database is busy, please try again':
+    'The database is busy, please try again',
+  'Something went wrong, please try again':
+    'Something went wrong, please try again',
+  'Cannot delete a user who has purchases or sales':
+    'Cannot delete a user who has purchases or sales',
+  'Inventory Management System': 'Inventory Management System',
 };

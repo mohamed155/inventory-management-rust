@@ -1,3 +1,4 @@
+import { backend } from '@/lib/backend.ts';
 import {
   BarChart2,
   DollarSign,
@@ -51,16 +52,16 @@ function Sidenav() {
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
 
   useEffect(() => {
-    window.electronAPI.onUpdateAvailable(() => setUpdateStatus('available'));
-    window.electronAPI.onUpdateDownloaded(() => setUpdateStatus('downloaded'));
+    backend.onUpdateAvailable(() => setUpdateStatus('available'));
+    backend.onUpdateDownloaded(() => setUpdateStatus('downloaded'));
   }, []);
 
   const handleUpdateClick = () => {
     if (updateStatus === 'available') {
       setUpdateStatus('downloading');
-      window.electronAPI.downloadUpdate();
+      backend.downloadUpdate();
     } else if (updateStatus === 'downloaded') {
-      window.electronAPI.installUpdate();
+      backend.installUpdate();
     }
   };
 
@@ -141,7 +142,9 @@ function Sidenav() {
               disabled={updateStatus === 'downloading'}
               onClick={handleUpdateClick}
             >
-              {updateStatus === 'downloading' && <Loader2 className="animate-spin" />}
+              {updateStatus === 'downloading' && (
+                <Loader2 className="animate-spin" />
+              )}
               {updateStatus === 'available' && t('Download update')}
               {updateStatus === 'downloading' && t('Downloading...')}
               {updateStatus === 'downloaded' && t('Update now')}

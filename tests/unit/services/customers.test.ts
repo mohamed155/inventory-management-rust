@@ -1,13 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { stubElectronAPI } from '../../setup/electron-api.ts';
+import { stubBackend } from '../../setup/backend.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('customers service', () => {
-  it('getAllCustomersPaginated delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getAllCustomersPaginated delegates to backend', async () => {
+    const mock = stubBackend();
     const { getAllCustomersPaginated } = await import(
       '../../../src/services/customers.ts'
     );
@@ -16,8 +16,8 @@ describe('customers service', () => {
     expect(mock.getAllCustomersPaginated).toHaveBeenCalledWith('', params);
   });
 
-  it('getAllCustomers delegates to electronAPI', async () => {
-    const mock = stubElectronAPI();
+  it('getAllCustomers delegates to backend', async () => {
+    const mock = stubBackend();
     const { getAllCustomers } = await import(
       '../../../src/services/customers.ts'
     );
@@ -26,7 +26,7 @@ describe('customers service', () => {
   });
 
   it('getCustomerById delegates with correct id', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { getCustomerById } = await import(
       '../../../src/services/customers.ts'
     );
@@ -35,7 +35,7 @@ describe('customers service', () => {
   });
 
   it('createCustomer delegates with the customer data', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { createCustomer } = await import(
       '../../../src/services/customers.ts'
     );
@@ -45,7 +45,7 @@ describe('customers service', () => {
   });
 
   it('updateCustomer delegates with id and customer data', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { updateCustomer } = await import(
       '../../../src/services/customers.ts'
     );
@@ -55,7 +55,7 @@ describe('customers service', () => {
   });
 
   it('deleteCustomer delegates with the id', async () => {
-    const mock = stubElectronAPI();
+    const mock = stubBackend();
     const { deleteCustomer } = await import(
       '../../../src/services/customers.ts'
     );

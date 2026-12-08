@@ -5,18 +5,13 @@ export default defineConfig({
   test: {
     environment: 'node',
     setupFiles: ['tests/setup/localstorage.ts'],
-    include: ['tests/**/*.test.ts'],
+    include: ['tests/**/*.test.{ts,tsx}'],
     typecheck: {
       tsconfig: './tsconfig.test.json',
     },
     coverage: {
       provider: 'istanbul',
-      include: [
-        'src/services/**',
-        'src/util/**',
-        'src/lib/**',
-        'src/store/**',
-      ],
+      include: ['src/services/**', 'src/util/**', 'src/lib/**', 'src/store/**'],
       reporter: ['text', 'html'],
       reportsDirectory: './coverage',
     },

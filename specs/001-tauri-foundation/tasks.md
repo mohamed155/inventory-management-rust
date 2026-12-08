@@ -48,7 +48,7 @@ are P1.
   - Scripts: `dev` (vite), `build` (`bun run db:types && tsc -b && vite build`), `tauri`, `lint`, `test`, `db:types` (`prisma generate`).
   - Copy `prisma/schema.prisma` and `prisma.config.ts` as the type source only (research R14).
   - Run `bun install`.
-- [ ] T006 [P] In `src/main.tsx`, make `Sentry.init` read its DSN from `import.meta.env.VITE_SENTRY_DSN` and skip it when unset. Add `.env.example` with an empty `VITE_SENTRY_DSN=` (research R15, spec D13)
+- [X] T006 [P] In `src/main.tsx`, make `Sentry.init` read its DSN from `import.meta.env.VITE_SENTRY_DSN` and skip it when unset. Add `.env.example` with an empty `VITE_SENTRY_DSN=` (research R15, spec D13)
 - [X] T007 Scaffold `src-tauri/`:
   - `Cargo.toml`: crate `inventory_management`; exact-pinned dependencies from the research.md dependency table; features `fault-injection` and `verify-db`, both off by default.
   - Lints: `[lints.clippy]` with `unwrap_used`, `expect_used` and `panic` set to deny; `#![forbid(unsafe_code)]` in `src/lib.rs`.
@@ -115,20 +115,20 @@ skeleton, and the startup skeleton. Every story depends on these.
   - In `src-tauri/src/lib.rs`, a `tauri_specta::Builder` with an (initially empty) `collect_commands![]`.
   - `src-tauri/tests/bindings.rs` exports TypeScript to `src/lib/bindings.ts`; debug builds also export on startup.
   - Commit the generated `src/lib/bindings.ts` (research R11).
-- [ ] T022 [P] Create `src/lib/backend-errors.ts` with `class BackendError extends Error { code }` and a code → i18n key map (contracts/ipc-commands.md "Error codes"), translating through the existing `i18n` instance. Add the 6 new keys to `src/i18n/locales/en.ts` and `src/i18n/locales/ar.ts`: "Record not found", "This feature is not available yet", "The database is busy, please try again", "Something went wrong, please try again", "Cannot delete a user who has purchases or sales", and "Inventory Management System" (ar "نظام إدارة المخزون", for the window title)
-- [ ] T023 Create `src/lib/backend.ts` exporting `backend` with every method name and signature of the current app's `src/preload.ts` (research R12, contracts/ipc-commands.md "Return shape"):
+- [X] T022 [P] Create `src/lib/backend-errors.ts` with `class BackendError extends Error { code }` and a code → i18n key map (contracts/ipc-commands.md "Error codes"), translating through the existing `i18n` instance. Add the 6 new keys to `src/i18n/locales/en.ts` and `src/i18n/locales/ar.ts`: "Record not found", "This feature is not available yet", "The database is busy, please try again", "Something went wrong, please try again", "Cannot delete a user who has purchases or sales", and "Inventory Management System" (ar "نظام إدارة المخزون", for the window title)
+- [X] T023 Create `src/lib/backend.ts` exporting `backend` with every method name and signature of the current app's `src/preload.ts` (research R12, contracts/ipc-commands.md "Return shape"):
   - A helper wraps generated command results into `{ success: true, data }`, or rejects with `BackendError`.
   - Every method not yet implemented rejects with `BackendError('NOT_IMPLEMENTED')`.
   - The update methods are no-ops.
   - This is the only file that imports `@tauri-apps/api` or `./bindings`.
-- [ ] T024 [P] Write `tests/unit/lib/backend.test.ts`:
+- [X] T024 [P] Write `tests/unit/lib/backend.test.ts`:
   - The list of method names copied from the current app's `src/preload.ts` all exist on `backend`.
   - Each out-of-scope method rejects with code `NOT_IMPLEMENTED` and the translated message.
   - The update callbacks are never called.
   - Mock `@tauri-apps/api` and `./bindings`.
-- [ ] T025 Replace `tests/setup/electron-api.ts` with `tests/setup/backend.ts`, which mocks `@/lib/backend.ts` with `vi.mock` and keeps the `ok()` helper and the same per-method defaults. Update every file in `tests/unit/services/*.test.ts` to use it, keeping their assertions
-- [ ] T026 Switch every `src/services/*.ts` from `window.electronAPI.` to `backend.` (keeping `.then(unwrap)`), and remove the `Window.electronAPI` declaration from `src/types.d.ts` (research R12). Then `bunx tsc -b` and `bun run test` pass
-- [ ] T027 [P] Write `tests/unit/pages/dashboard.test.tsx`: render `src/pages/dashboard.tsx` inside the app's providers, with every out-of-scope `backend` method rejecting `NOT_IMPLEMENTED`. Assert that it renders without throwing and shows its static structure (FR-032; plan.md ordering step 7)
+- [X] T025 Replace `tests/setup/electron-api.ts` with `tests/setup/backend.ts`, which mocks `@/lib/backend.ts` with `vi.mock` and keeps the `ok()` helper and the same per-method defaults. Update every file in `tests/unit/services/*.test.ts` to use it, keeping their assertions
+- [X] T026 Switch every `src/services/*.ts` from `window.electronAPI.` to `backend.` (keeping `.then(unwrap)`), and remove the `Window.electronAPI` declaration from `src/types.d.ts` (research R12). Then `bunx tsc -b` and `bun run test` pass
+- [X] T027 [P] Write `tests/unit/pages/dashboard.test.tsx`: render `src/pages/dashboard.tsx` inside the app's providers, with every out-of-scope `backend` method rejecting `NOT_IMPLEMENTED`. Assert that it renders without throwing and shows its static structure (FR-032; plan.md ordering step 7)
 - [ ] T028 Implement the startup skeleton (research R13; data-model.md "Startup state machine"):
   - `src-tauri/src/startup/paths.rs`: dev path `<repo>/dev.db` from `CARGO_MANIFEST_DIR` in debug builds; production `config_dir()/Inventory Management/app.db`, with the probe added in US1.
   - `src-tauri/src/startup/mod.rs`: `run(app) -> Result<Db, StartupError>` with a `StartupError` carrying a startup code.
