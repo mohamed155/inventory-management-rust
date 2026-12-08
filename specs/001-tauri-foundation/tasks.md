@@ -59,7 +59,7 @@ are P1.
   - Window `splash` (300×300, no decorations, not resizable, always on top, centered, url `splash.html`).
   - Window `main` (1400×800, `decorations: false`, `visible: false`, `create: false`).
   - NSIS bundle target (research R13).
-- [ ] T009 [P] Write `src-tauri/capabilities/main.json` for window `main` only, with exactly the permissions in the research.md R13 capability table plus the generated app-command permissions
+- [X] T009 [P] Write `src-tauri/capabilities/main.json` for window `main` only, with exactly the permissions in the research.md R13 capability table plus the generated app-command permissions
 - [X] T010 [P] Copy the 14 `prisma/migrations/<name>/migration.sql` files from the current app **byte-for-byte** into `src-tauri/migrations/<name>/migration.sql`, and write their SHA-256 sums to `src-tauri/migrations/CHECKSUMS` (data-model.md "Embedded migration set")
 - [X] T011 [P] Add `.github/workflows/ci.yml` (on a Windows runner) that runs every gate in quickstart.md §1, including `git diff --exit-code src/lib/bindings.ts` after `cargo test`
 - [X] T012 Spike in a throwaway branch, using `src-tauri/src/lib.rs`: prove the research.md R13 sequence works in Tauri 2:
@@ -81,23 +81,23 @@ skeleton, and the startup skeleton. Every story depends on these.
 
 **⚠️ CRITICAL**: No user story work can begin until this phase is complete.
 
-- [ ] T013 [P] Implement `AppError` in `src-tauri/src/error.rs`:
+- [X] T013 [P] Implement `AppError` in `src-tauri/src/error.rs`:
   - Every code in contracts/ipc-commands.md "Error codes": `USERNAME_TAKEN`, `LAST_ADMIN_DEMOTE`, `LAST_ADMIN_DELETE`, `LAST_INVENTORY`, `USER_HAS_RECORDS`, `NOT_FOUND`, `NOT_IMPLEMENTED`, `DB_BUSY`, `DATABASE`, `INTERNAL`.
   - Fields `code` and `detail` (data-model.md AppError.code, AppError.detail; `detail` is always `None` for `DATABASE`/`INTERNAL`).
   - Derives `serde::Serialize` and `specta::Type`.
   - `From<rusqlite::Error>` maps `SQLITE_BUSY`/`SQLITE_LOCKED` → `DB_BUSY` and everything else → `DATABASE`. Call sites map constraint errors to specific codes.
-- [ ] T014 [P] Write failing date tests in `src-tauri/tests/dates.rs` (research R8):
+- [X] T014 [P] Write failing date tests in `src-tauri/tests/dates.rs` (research R8):
   - Reading: `2026-12-08T10:15:30.123+00:00`, `…Z`, no fractional seconds, `2026-05-28 10:00:00`, and integer milliseconds all parse as the same UTC instants.
   - Writing: produces exactly `YYYY-MM-DDTHH:MM:SS.mmm+00:00`.
   - Bridge: produces `…mmmZ`.
-- [ ] T015 Implement `src-tauri/src/time.rs` (parse any stored format; `now_db()` in Prisma's write format; `to_bridge()`) so that T014 passes (research R8)
-- [ ] T016 [P] Implement `src-tauri/src/startup/report.rs` (research R7):
+- [X] T015 Implement `src-tauri/src/time.rs` (parse any stored format; `now_db()` in Prisma's write format; `to_bridge()`) so that T014 passes (research R8)
+- [X] T016 [P] Implement `src-tauri/src/startup/report.rs` (research R7):
   - Log writer `inventory-management.log`: try the database folder, then `app_log_dir()`, then the temp folder; rotate to `.log.1` above 1 MB; return the path actually written, or `None`.
   - `log_runtime_error(command, &err)`, which never logs argument values.
   - `show_startup_error(code, log_path)`, which hides the splash (research R13 spike outcome) and shows the bilingual `tauri-plugin-dialog` message with the exact texts from contracts/ipc-commands.md "Startup error codes", then exits with code 1.
   - Unit tests for the fallback order and rotation, in the same file under `#[cfg(test)]`.
-- [ ] T017 Extend `src-tauri/build.rs` to scan `src-tauri/migrations/` and generate `$OUT_DIR/migrations.rs`: a byte-wise name-sorted `&[(&str, &str)]` of (folder name, `include_str!` of `migration.sql`). Include it from `src-tauri/src/startup/migrate.rs` as `MIGRATIONS`, and rerun the build when that folder changes
-- [ ] T018 Implement `src-tauri/src/db.rs` (research R2, R3; data-model.md "Database file"):
+- [X] T017 Extend `src-tauri/build.rs` to scan `src-tauri/migrations/` and generate `$OUT_DIR/migrations.rs`: a byte-wise name-sorted `&[(&str, &str)]` of (folder name, `include_str!` of `migration.sql`). Include it from `src-tauri/src/startup/migrate.rs` as `MIGRATIONS`, and rerun the build when that folder changes
+- [X] T018 Implement `src-tauri/src/db.rs` (research R2, R3; data-model.md "Database file"):
   - `open_existing(path)` uses `SQLITE_OPEN_READ_WRITE` without `CREATE`; `create_new(path)` uses `CREATE`.
   - Both set `foreign_keys=ON` and `busy_timeout(5000)`, leave `journal_mode` alone, and run `SELECT count(*) FROM sqlite_master` right away.
   - `Db(Mutex<Connection>)` managed state.
@@ -110,8 +110,8 @@ skeleton, and the startup skeleton. Every story depends on these.
     - `electron-pre-multi-inventory.db`, `electron-broken-multi-inventory.db`, `credentials.json`.
 
   It needs `bunx prisma generate` in the current app first; that output (`/generated/prisma`) is gitignored there. Run the script and commit the fixtures.
-- [ ] T020 [P] Create `src-tauri/tests/common/mod.rs`: `temp_dir()`, `copy_fixture(name) -> PathBuf`, `sha256(path)`, `dump(path) -> String` (a `.dump`-equivalent via rusqlite for before/after comparison), `table_counts(path) -> BTreeMap<String, i64>`, `credentials()`
-- [ ] T021 Set up binding generation:
+- [X] T020 [P] Create `src-tauri/tests/common/mod.rs`: `temp_dir()`, `copy_fixture(name) -> PathBuf`, `sha256(path)`, `dump(path) -> String` (a `.dump`-equivalent via rusqlite for before/after comparison), `table_counts(path) -> BTreeMap<String, i64>`, `credentials()`
+- [X] T021 Set up binding generation:
   - In `src-tauri/src/lib.rs`, a `tauri_specta::Builder` with an (initially empty) `collect_commands![]`.
   - `src-tauri/tests/bindings.rs` exports TypeScript to `src/lib/bindings.ts`; debug builds also export on startup.
   - Commit the generated `src/lib/bindings.ts` (research R11).

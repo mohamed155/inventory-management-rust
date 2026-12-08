@@ -32,3 +32,6 @@ Thumbs.db
 *.swp
 *.tmp
 *.log
+
+# Parallel agent worktrees
+.worktrees/

@@ -11,6 +11,7 @@ export default defineConfig([
     'generated/**',
     'src-tauri/**',
     'target-*/**',
+    '.worktrees/**',
     'coverage/**',
     'data-table.tsx',
     'translate.ts',
