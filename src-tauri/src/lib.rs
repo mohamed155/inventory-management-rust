@@ -4,12 +4,33 @@ use tauri::Manager;
 
 pub mod db;
 pub mod error;
+pub mod inventories;
+pub mod shell;
 pub mod startup;
 pub mod time;
+pub mod users;
 
 /// Builds the typed IPC exporter and command handler.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
-    tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![])
+    tauri_specta::Builder::<tauri::Wry>::new().commands(tauri_specta::collect_commands![
+        users::commands::sign_in,
+        users::commands::get_users_count,
+        users::commands::get_user_by_id,
+        users::commands::get_user_by_username,
+        users::commands::create_user,
+        users::commands::get_users,
+        users::commands::update_user,
+        users::commands::delete_user,
+        inventories::commands::get_all_inventories,
+        inventories::commands::create_inventory,
+        inventories::commands::get_inventory_by_id,
+        inventories::commands::get_inventories_count,
+        inventories::commands::update_inventory,
+        inventories::commands::delete_inventory,
+        shell::platform,
+        shell::is_maximized,
+        shell::restore_window,
+    ])
 }
 
 /// Starts the application.
@@ -34,7 +55,13 @@ pub fn run() {
             }
         }))
         .plugin(tauri_plugin_dialog::init())
+        .manage(shell::MaximizedState::default())
         .invoke_handler(builder.invoke_handler())
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Resized(_)) {
+                shell::handle_resize(window);
+            }
+        })
         .setup(|app| {
             let handle = app.handle().clone();
             std::thread::Builder::new()

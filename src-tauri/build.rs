@@ -37,6 +37,27 @@ fn main() -> io::Result<()> {
         generated,
     )?;
 
-    tauri_build::build();
+    tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
+        tauri_build::AppManifest::new().commands(&[
+            "sign_in",
+            "get_users_count",
+            "get_user_by_id",
+            "get_user_by_username",
+            "create_user",
+            "get_users",
+            "update_user",
+            "delete_user",
+            "get_all_inventories",
+            "create_inventory",
+            "get_inventory_by_id",
+            "get_inventories_count",
+            "update_inventory",
+            "delete_inventory",
+            "platform",
+            "is_maximized",
+            "restore_window",
+        ]),
+    ))
+    .map_err(io::Error::other)?;
     Ok(())
 }

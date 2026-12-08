@@ -202,12 +202,12 @@ adoption backup, the marker exists, and every fixture user's password verifies.
   - A random-bytes file gives `DB_OPEN_FAILED`; its SHA-256 is unchanged and no other database is created.
   - A file held by a second connection inside `BEGIN EXCLUSIVE` gives `DB_BUSY` after 5–6 s, with the file unchanged.
   - A read-only folder with a pending migration gives `DB_BACKUP_FAILED`: no partial backup remains, the database is unchanged, and the log is written to the fallback location and that path is returned.
-- [ ] T039 [P] [US1] In `src-tauri/tests/users.rs`, test passwords: every fixture user's stored bcryptjs hash verifies with its `credentials.json` password, including the 80-byte Arabic one. A hash made by `password::hash` verifies with bcryptjs semantics: `$2b$`, cost 10, truncated at 72 bytes (research R10)
+- [X] T039 [P] [US1] In `src-tauri/tests/users.rs`, test passwords: every fixture user's stored bcryptjs hash verifies with its `credentials.json` password, including the 80-byte Arabic one. A hash made by `password::hash` verifies with bcryptjs semantics: `$2b$`, cost 10, truncated at 72 bytes (research R10)
 
 ### Implementation for User Story 1
 
 - [X] T040 [P] [US1] Implement `src-tauri/src/startup/backup.rs` (research R6; data-model.md "Sidecar files"): `backup(conn, kind) -> PathBuf` using the rusqlite online backup API; UTC millisecond names with a `-N` suffix on collision; the partial file removed on error; `prune_premigration(dir, keep = 3)` that never matches adoption backups
-- [ ] T041 [P] [US1] Implement `src-tauri/src/users/password.rs`: `hash(pw)` (cost 10, truncating variant), `verify(pw, hash)`, and a `DUMMY_HASH` computed once with `std::sync::OnceLock` (research R10; data-model.md User.password)
+- [X] T041 [P] [US1] Implement `src-tauri/src/users/password.rs`: `hash(pw)` (cost 10, truncating variant), `verify(pw, hash)`, and a `DUMMY_HASH` computed once with `std::sync::OnceLock` (research R10; data-model.md User.password)
 - [X] T042 [US1] Complete `src-tauri/src/startup/mod.rs` with the full state machine in data-model.md. On an existing file, run in this order:
   1. Open without `CREATE`.
   2. Read-only `pending()`.
@@ -236,7 +236,7 @@ so this story delivers those two inventory commands. US6 delivers the rest.
 
 ### Tests for User Story 3 (write first, must fail) ⚠️
 
-- [ ] T045 [P] [US3] In `src-tauri/tests/users.rs`, translate every case of the current app's `tests/unit/prisma-actions/users.test.ts`:
+- [X] T045 [P] [US3] In `src-tauri/tests/users.rs`, translate every case of the current app's `tests/unit/prisma-actions/users.test.ts`:
   - `createUser` hashes the password and returns no password; the user can be retrieved by username.
   - `signIn` returns the user, or null for a wrong password or an unknown username.
   - `getUsersCount` is 0, then 1.
@@ -248,8 +248,8 @@ so this story delivers those two inventory commands. US6 delivers the rest.
   - The serialized `SafeUser` has no `password` key (data-model.md User.password).
   - `createdAt`/`updatedAt` are written in Prisma's format (data-model.md User.createdAt, User.updatedAt).
   - Ids are lowercase v4 UUIDs (data-model.md User.id).
-- [ ] T046 [P] [US3] In `src-tauri/tests/users.rs`, add the `#[ignore]` test `sign_in_timing`: 50 attempts each with an unknown username and with a wrong password; assert the mean durations are within 10% (SC-007, FR-012)
-- [ ] T047 [P] [US3] In `src-tauri/tests/inventories.rs`, test list and create:
+- [X] T046 [P] [US3] In `src-tauri/tests/users.rs`, add the `#[ignore]` test `sign_in_timing`: 50 attempts each with an unknown username and with a wrong password; assert the mean durations are within 10% (SC-007, FR-012)
+- [X] T047 [P] [US3] In `src-tauri/tests/inventories.rs`, test list and create:
   - On `electron-latest.db`, `get_all` returns rows in SQL `ORDER BY "createdAt" ASC` text order, including the `default` row in `YYYY-MM-DD HH:MM:SS` format, with bridge dates as `…Z`.
   - `create` writes a v4 id and Prisma-format `createdAt`/`updatedAt` (data-model.md Inventory.id, Inventory.createdAt, Inventory.updatedAt).
 - [X] T048 [P] [US3] Update `tests/unit/services/auth.test.ts` and add `tests/unit/services/inventory.test.ts`: the services call `backend` with the same arguments and return the unwrapped data, with `createdAt`/`updatedAt` turned into `Date` (FR-029)
@@ -260,12 +260,12 @@ so this story delivers those two inventory commands. US6 delivers the rest.
 
 ### Implementation for User Story 3
 
-- [ ] T050 [US3] Implement `src-tauri/src/users/repo.rs`, `create`, `sign_in`, `count`, `get_by_id` and `get_by_username`, with `SafeUser` (serde + specta) selecting every column except the password (data-model.md User.id, User.firstname, User.lastname, User.username, User.password, User.role, User.createdAt, User.updatedAt):
+- [X] T050 [US3] Implement `src-tauri/src/users/repo.rs`, `create`, `sign_in`, `count`, `get_by_id` and `get_by_username`, with `SafeUser` (serde + specta) selecting every column except the password (data-model.md User.id, User.firstname, User.lastname, User.username, User.password, User.role, User.createdAt, User.updatedAt):
   - Omitting `role` omits the column so the default applies.
   - A unique-index error on `User.username` maps to `USERNAME_TAKEN`.
   - `sign_in` runs exactly one bcrypt verification (against `DUMMY_HASH` when the user is unknown) and returns `Option<SafeUser>`.
-- [ ] T051 [US3] Implement `src-tauri/src/users/commands.rs`: `sign_in`, `get_users_count`, `get_user_by_id`, `get_user_by_username` and `create_user` (contracts/ipc-commands.md "Users and auth"), each through `Db::run`. Register them in `src-tauri/src/lib.rs` `collect_commands!` and regenerate `src/lib/bindings.ts`
-- [ ] T052 [US3] Implement `src-tauri/src/inventories/repo.rs` `get_all` and `create`, and `src-tauri/src/inventories/commands.rs` `get_all_inventories` and `create_inventory` (data-model.md Inventory.id, Inventory.name, Inventory.createdAt, Inventory.updatedAt). Register them and regenerate the bindings
+- [X] T051 [US3] Implement `src-tauri/src/users/commands.rs`: `sign_in`, `get_users_count`, `get_user_by_id`, `get_user_by_username` and `create_user` (contracts/ipc-commands.md "Users and auth"), each through `Db::run`. Register them in `src-tauri/src/lib.rs` `collect_commands!` and regenerate `src/lib/bindings.ts`
+- [X] T052 [US3] Implement `src-tauri/src/inventories/repo.rs` `get_all` and `create`, and `src-tauri/src/inventories/commands.rs` `get_all_inventories` and `create_inventory` (data-model.md Inventory.id, Inventory.name, Inventory.createdAt, Inventory.updatedAt). Register them and regenerate the bindings
 - [ ] T053 [US3] In `src/lib/backend.ts`, implement `signIn`, `getUsersCount`, `getUserById`, `getUserByUsername`, `createUser`, `getAllInventories` and `createInventory`. Convert dates in `src/services/auth.ts` and `src/services/inventory.ts`. Switch `src/models/user.ts` and `src/models/inventory.ts` to the generated types from `src/lib/bindings.ts` (with `Date` fields after conversion)
 - [X] T054 [US3] In `src/pages/signup.tsx`, replace `error.message.includes('username')` with `error instanceof BackendError && error.code === 'USERNAME_TAKEN'`, keeping the same field message (research R12; spec D5)
 - [ ] T055 [US3] Manually check quickstart.md scenarios 2, 3 and 9, plus a restart while signed in, and record the results in `specs/001-tauri-foundation/validation.md`
@@ -283,13 +283,13 @@ user-with-records rules.
 
 ### Tests for User Story 4 (write first, must fail) ⚠️
 
-- [ ] T056 [P] [US4] In `src-tauri/tests/users.rs`, test updates (data-model.md User rules "Update"; FR-016, FR-018):
+- [X] T056 [P] [US4] In `src-tauri/tests/users.rs`, test updates (data-model.md User rules "Update"; FR-016, FR-018):
   - A partial update changes only the given fields and moves `updatedAt`.
   - An empty or missing password keeps the hash; a new password is re-hashed.
   - Renaming to a taken username gives `USERNAME_TAKEN`.
   - A missing id gives `NOT_FOUND`.
   - Demoting the only admin gives `LAST_ADMIN_DEMOTE` with the row unchanged; demoting one of two admins succeeds.
-- [ ] T057 [P] [US4] In `src-tauri/tests/users.rs`, test deletes and the list (FR-018, FR-018a; research R17):
+- [X] T057 [P] [US4] In `src-tauri/tests/users.rs`, test deletes and the list (FR-018, FR-018a; research R17):
   - Deleting the only admin gives `LAST_ADMIN_DELETE`.
   - Deleting the fixture assistant who has purchases and sales gives `USER_HAS_RECORDS`, with the user, purchases and sales unchanged.
   - A missing id gives `NOT_FOUND`.
@@ -299,10 +299,10 @@ user-with-records rules.
 
 ### Implementation for User Story 4
 
-- [ ] T059 [US4] In `src-tauri/src/users/repo.rs`, add `get_all`, `update` and `delete` (data-model.md User.username, User.password, User.role, User.updatedAt):
+- [X] T059 [US4] In `src-tauri/src/users/repo.rs`, add `get_all`, `update` and `delete` (data-model.md User.username, User.password, User.role, User.updatedAt):
   - Each check and the write it guards run in one `BEGIN IMMEDIATE` transaction, using the exact last-admin conditions in data-model.md.
   - A foreign-key error on `DELETE FROM "User"` maps to `USER_HAS_RECORDS`; zero affected rows maps to `NOT_FOUND`.
-- [ ] T060 [US4] In `src-tauri/src/users/commands.rs`, add `get_users`, `update_user` and `delete_user` (contracts/ipc-commands.md). Register them and regenerate `src/lib/bindings.ts`
+- [X] T060 [US4] In `src-tauri/src/users/commands.rs`, add `get_users`, `update_user` and `delete_user` (contracts/ipc-commands.md). Register them and regenerate `src/lib/bindings.ts`
 - [ ] T061 [US4] In `src/lib/backend.ts`, implement `getUsers`, `updateUser` and `deleteUser`. In `src/components/settings/user-management/user-form-dialog.tsx`, replace the `error.message.includes('username')` check with `error.code === 'USERNAME_TAKEN'`. Leave `src/components/settings/user-management/user-list.tsx` unchanged (its `toast(error.message)` is now translated)
 - [ ] T062 [US4] Manually check quickstart.md scenario 10, and record the result in `specs/001-tauri-foundation/validation.md`
 
@@ -319,7 +319,7 @@ update no-ops, single instance.
 
 ### Tests for User Story 5 (write first, must fail) ⚠️
 
-- [ ] T063 [P] [US5] Add `#[cfg(test)]` tests in `src-tauri/src/shell.rs`: platform mapping (`windows` → `win32`, `macos` → `darwin`, `linux` → `linux`) and the change-only maximized emitter logic (a pure function `next_emit(last, now) -> Option<bool>`)
+- [X] T063 [P] [US5] Add `#[cfg(test)]` tests in `src-tauri/src/shell.rs`: platform mapping (`windows` → `win32`, `macos` → `darwin`, `linux` → `linux`) and the change-only maximized emitter logic (a pure function `next_emit(last, now) -> Option<bool>`)
 - [ ] T064 [P] [US5] Extend `tests/unit/lib/backend.test.ts`:
   - `onWindowMaximized` subscribes to `window-maximized`.
   - `minimizeWindow`, `maximizeWindow` and `closeWindow` call the Tauri window API.
@@ -329,7 +329,7 @@ update no-ops, single instance.
 
 ### Implementation for User Story 5
 
-- [ ] T065 [US5] Implement `src-tauri/src/shell.rs` (research R13):
+- [X] T065 [US5] Implement `src-tauri/src/shell.rs` (research R13):
   - Commands `platform`, `is_maximized` and `restore_window` (un-maximize if maximized, else un-minimize).
   - A `WindowEvent::Resized` handler on `main` that emits `window-maximized` only when the state changes.
   - Register the commands and regenerate `src/lib/bindings.ts`.
@@ -352,7 +352,7 @@ cascade.
 
 ### Tests for User Story 6 (write first, must fail) ⚠️
 
-- [ ] T071 [P] [US6] In `src-tauri/tests/inventories.rs`, test the remaining operations (data-model.md Inventory rules; FR-019–FR-021):
+- [X] T071 [P] [US6] In `src-tauri/tests/inventories.rs`, test the remaining operations (data-model.md Inventory rules; FR-019–FR-021):
   - `get_by_id` for known and unknown ids; `count`.
   - Rename changes `name` and `updatedAt` (data-model.md Inventory.name, Inventory.updatedAt); a missing id gives `NOT_FOUND`.
   - Deleting the last inventory gives `LAST_INVENTORY` with no change; a missing id with two or more inventories gives `NOT_FOUND`.
@@ -361,8 +361,8 @@ cascade.
 
 ### Implementation for User Story 6
 
-- [ ] T073 [US6] In `src-tauri/src/inventories/repo.rs`, add `get_by_id`, `count`, `update` and `delete` (data-model.md Inventory.id, Inventory.name, Inventory.updatedAt). `delete` runs the count check, then deletes the inventory's sales, its purchases and the inventory itself in one `BEGIN IMMEDIATE` transaction; the rest follows by foreign-key cascades (`foreign_keys=ON` from T018; FR-020, D16)
-- [ ] T074 [US6] In `src-tauri/src/inventories/commands.rs`, add `get_inventory_by_id`, `get_inventories_count`, `update_inventory` and `delete_inventory` (contracts/ipc-commands.md "Inventories"). Register them and regenerate `src/lib/bindings.ts`
+- [X] T073 [US6] In `src-tauri/src/inventories/repo.rs`, add `get_by_id`, `count`, `update` and `delete` (data-model.md Inventory.id, Inventory.name, Inventory.updatedAt). `delete` runs the count check, then deletes the inventory's sales, its purchases and the inventory itself in one `BEGIN IMMEDIATE` transaction; the rest follows by foreign-key cascades (`foreign_keys=ON` from T018; FR-020, D16)
+- [X] T074 [US6] In `src-tauri/src/inventories/commands.rs`, add `get_inventory_by_id`, `get_inventories_count`, `update_inventory` and `delete_inventory` (contracts/ipc-commands.md "Inventories"). Register them and regenerate `src/lib/bindings.ts`
 - [ ] T075 [US6] In `src/lib/backend.ts`, implement `getInventoryById`, `getInventoriesCount`, `updateInventory` and `deleteInventory`. Confirm that `src/components/dialogs/manage-inventories-dialog.tsx` needs no change (its toast now shows the translated `LAST_INVENTORY` message)
 - [ ] T076 [US6] Manually check quickstart.md scenario 11, and record the result in `specs/001-tauri-foundation/validation.md`
 
