@@ -1,0 +1,34 @@
+# Build output
+target/
+target-*/
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+src-tauri/gen/
+
+# Prisma types (dev-only type generator, research R14)
+/generated/
+
+# Secrets and local environment
+.env*
+!.env.example
+
+# Local databases and sidecar files. Golden fixtures are committed.
+*.db
+*.db.*
+*.db-journal
+*.db-wal
+*.db-shm
+!src-tauri/tests/fixtures/*.db
+inventory-management.log*
+
+# Tooling and OS files
+.claude/settings.local.json
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+*.swp
+*.tmp
+*.log
