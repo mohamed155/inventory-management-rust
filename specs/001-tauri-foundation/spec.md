@@ -196,7 +196,7 @@ the platform value the frontend receives; trigger the update hooks the UI alread
 ### User Story 6 - Inventories (Priority: P3)
 
 A signed-in user can list, create, rename and delete inventories, and select the active inventory,
-with the same rules and cascade behavior as today.
+with the same rules as today, except that deleting an inventory with history now works (D16).
 
 **Why this priority**: existing databases already contain inventories; managing them is less
 frequent than the flows above, but all later domain specs depend on inventory scoping.
@@ -212,9 +212,9 @@ contains data in every domain and check that exactly that data is gone.
 3. **Given** the remembered active inventory no longer exists, **When** the main screen loads,
    **Then** the oldest inventory becomes active.
 4. **Given** more than one inventory, **When** one is deleted, **Then** it and all its products,
-   batches, customers, providers, purchases, sales and their items are removed exactly as the
-   current schema's cascade rules define, and data in other inventories is untouched; if it was
-   active, another inventory becomes active.
+   batches, customers, providers, purchases, sales and their items are removed in one step, and
+   users and data in other inventories are untouched; if it was active, another inventory becomes
+   active.
 5. **Given** only one inventory, **When** the user tries to delete it, **Then** the attempt fails with
    a translated message and nothing changes.
 
@@ -318,8 +318,9 @@ contains data in every domain and check that exactly that data is gone.
 
 - **FR-019**: Signed-in users MUST be able to list (oldest first), create, rename, delete and select
   inventories.
-- **FR-020**: Deleting an inventory MUST remove exactly the data the current schema's cascade rules
-  remove, and nothing in other inventories.
+- **FR-020**: Deleting an inventory MUST remove that inventory and all its data, including its
+  purchases and sales and their items, in one atomic step, and nothing in other inventories and no
+  users. If any part fails, nothing is removed (D16).
 - **FR-021**: Deleting the last remaining inventory MUST fail with a translated message and change
   nothing.
 - **FR-022**: When no inventory exists, or the remembered active inventory no longer exists, the app
@@ -382,6 +383,7 @@ Per Constitution Principle II, each difference from the current behavior is list
 | D13 | Frontend error reporting is always on, with a DSN written into the code. | On only when a DSN is supplied at build time. | Constitution Secrets rule; error reporting itself is a later spec. |
 | D14 | Migrations have no rollback condition. | A migration that adds new foreign-key violations is rolled back (`DB_MIGRATION_FAILED`). | Part of making migrations atomic safely (D1, research R1); existing violations never block startup. |
 | D15 | The window title is always the English "Inventory Management System". | The title follows the selected language (FR-024a). | Required by Constitution Principle VII (native surfaces respect the selected language). |
+| D16 | Deleting an inventory that has any purchase or sale fails with a raw database error, although the confirmation says all its data will be deleted. | The inventory and all its data are deleted atomically (FR-020). | A bug, found during implementation on 2026-12-08. The user chose to fix it in both apps; the current app has the same fix on its branch `fix/delete-inventory-with-history`. |
 
 Known behavior kept as it is:
 
@@ -401,7 +403,7 @@ Known behavior kept as it is:
 - **Session**: the signed-in user kept on the device between restarts, together with the active
   inventory.
 - **Inventory**: name and created/updated timestamps. Owns products (and their batches), customers,
-  providers, purchases and sales; deleting it cascades to them as the schema defines.
+  providers, purchases and sales; deleting it removes all of them (FR-020).
 
 ## Success Criteria *(mandatory)*
 

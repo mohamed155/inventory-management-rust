@@ -149,7 +149,9 @@ defines.
 - **Count**: integer.
 - **Rename**: a missing id → `NOT_FOUND`.
 - **Delete**: in one `BEGIN IMMEDIATE` transaction, count inventories; if ≤ 1 → `LAST_INVENTORY`;
-  otherwise delete the row and let the cascades remove its data. A missing id (with count > 1) →
+  otherwise delete the inventory's `Sale` rows, then its `Purchase` rows (their items cascade), then
+  the inventory row, whose cascades remove the rest. Sales and purchases go first because they
+  restrict the deletion of their customers and providers (FR-020, D16). A missing id (with count > 1) →
   `NOT_FOUND`.
 - **Default inventory**: when none exists, the frontend router creates "المخزن الرئيسي" and selects
   the oldest inventory when the remembered one is gone. That logic stays in the frontend (FR-022).

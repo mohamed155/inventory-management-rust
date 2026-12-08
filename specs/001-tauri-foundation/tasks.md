@@ -361,7 +361,7 @@ cascade.
 
 ### Implementation for User Story 6
 
-- [ ] T073 [US6] In `src-tauri/src/inventories/repo.rs`, add `get_by_id`, `count`, `update` and `delete` (data-model.md Inventory.id, Inventory.name, Inventory.updatedAt). `delete` runs the count check and the delete in one `BEGIN IMMEDIATE` transaction and relies on foreign-key cascades (`foreign_keys=ON` from T018)
+- [ ] T073 [US6] In `src-tauri/src/inventories/repo.rs`, add `get_by_id`, `count`, `update` and `delete` (data-model.md Inventory.id, Inventory.name, Inventory.updatedAt). `delete` runs the count check, then deletes the inventory's sales, its purchases and the inventory itself in one `BEGIN IMMEDIATE` transaction; the rest follows by foreign-key cascades (`foreign_keys=ON` from T018; FR-020, D16)
 - [ ] T074 [US6] In `src-tauri/src/inventories/commands.rs`, add `get_inventory_by_id`, `get_inventories_count`, `update_inventory` and `delete_inventory` (contracts/ipc-commands.md "Inventories"). Register them and regenerate `src/lib/bindings.ts`
 - [ ] T075 [US6] In `src/lib/backend.ts`, implement `getInventoryById`, `getInventoriesCount`, `updateInventory` and `deleteInventory`. Confirm that `src/components/dialogs/manage-inventories-dialog.tsx` needs no change (its toast now shows the translated `LAST_INVENTORY` message)
 - [ ] T076 [US6] Manually check quickstart.md scenario 11, and record the result in `specs/001-tauri-foundation/validation.md`
