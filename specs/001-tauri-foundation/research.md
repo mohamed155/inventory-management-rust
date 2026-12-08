@@ -147,7 +147,7 @@ including before the recovery-rule `DELETE` and before `CREATE TABLE IF NOT EXIS
   database itself has not been written at that point.
 
 **Rejected**: a raw file copy (unsafe if another process holds the file mid-write, and misses any
-journal contents); `VACUUM INTO` (rewrites the file, so the backup is not page-identical).
+journal contents); `VACUUM INTO` (rewrites and compacts the file; the online backup API takes a consistent snapshot without that, though neither promises equal bytes).
 
 ## R7. Startup errors and log file
 
