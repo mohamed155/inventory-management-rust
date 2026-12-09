@@ -7,19 +7,29 @@ import '@/i18n/i18n.ts';
 const isNotImplemented = (error: unknown) =>
   error instanceof BackendError && error.code === 'NOT_IMPLEMENTED';
 
-const onRequestError = (error: Error) => {
+const showDatabaseError = (error: Error) => {
+  toast.error(i18n.t('Database error'), { description: error.message });
+};
+
+/** A page that is not ported yet opens with empty widgets: loading it is not an error to report. */
+const onQueryError = (error: Error) => {
+  if (isNotImplemented(error)) return;
+  showDatabaseError(error);
+};
+
+/** An action on a feature that is not ported yet gets one notice, however many times it is tried. */
+const onMutationError = (error: Error) => {
   if (isNotImplemented(error)) {
     toast.info(error.message, { id: 'backend-not-implemented' });
     return;
   }
-
-  toast.error(i18n.t('Database error'), { description: error.message });
+  showDatabaseError(error);
 };
 
 export const createAppQueryClient = () =>
   new QueryClient({
-    mutationCache: new MutationCache({ onError: onRequestError }),
-    queryCache: new QueryCache({ onError: onRequestError }),
+    mutationCache: new MutationCache({ onError: onMutationError }),
+    queryCache: new QueryCache({ onError: onQueryError }),
     defaultOptions: {
       queries: {
         retry: (failureCount, error) =>

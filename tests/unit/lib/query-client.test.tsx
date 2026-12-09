@@ -1,5 +1,9 @@
 // @vitest-environment jsdom
-import { QueryClientProvider, useQuery } from '@tanstack/react-query';
+import {
+  MutationObserver,
+  QueryClientProvider,
+  useQuery,
+} from '@tanstack/react-query';
 import { render, waitFor } from '@testing-library/react';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -54,6 +58,54 @@ describe('app query client error handling', () => {
       description: new BackendError('DATABASE').message,
     });
     expect(toast.info).not.toHaveBeenCalled();
+    queryClient.clear();
+  });
+
+  it('shows no notice when a page query is not supported yet, and does not retry it', async () => {
+    const queryClient = createAppQueryClient();
+    const unsupported = vi.fn(() =>
+      Promise.reject(new BackendError('NOT_IMPLEMENTED')),
+    );
+    function UnsupportedQuery() {
+      useQuery({ queryKey: ['unsupported'], queryFn: unsupported });
+      return null;
+    }
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <UnsupportedQuery />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(['unsupported'])?.status).toBe('error'),
+    );
+    expect(unsupported).toHaveBeenCalledOnce();
+    expect(toast.info).not.toHaveBeenCalled();
+    expect(toast.error).not.toHaveBeenCalled();
+    queryClient.clear();
+  });
+
+  it('shows one translated notice when an action is not supported yet', async () => {
+    const queryClient = createAppQueryClient();
+    const unsupportedAction = new MutationObserver(queryClient, {
+      mutationFn: () => Promise.reject(new BackendError('NOT_IMPLEMENTED')),
+    });
+
+    await Promise.allSettled([
+      unsupportedAction.mutate(),
+      unsupportedAction.mutate(),
+    ]);
+
+    expect(toast.info).toHaveBeenCalled();
+    expect(
+      toast.info.mock.calls.every(
+        ([message, options]) =>
+          message === 'This feature is not available yet' &&
+          options?.id === 'backend-not-implemented',
+      ),
+    ).toBe(true);
+    expect(toast.error).not.toHaveBeenCalled();
     queryClient.clear();
   });
 });

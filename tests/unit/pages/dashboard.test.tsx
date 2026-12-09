@@ -31,7 +31,7 @@ const rejectedMethod = () =>
   Promise.reject(new BackendError('NOT_IMPLEMENTED'));
 
 describe('Dashboard', () => {
-  it('shows the translated unsupported-feature notice without a database error', async () => {
+  it('opens with empty widgets and no notice when its queries are not supported yet', async () => {
     const methods = Object.fromEntries(
       dashboardMethods.map((method) => [method, vi.fn(rejectedMethod)]),
     );
@@ -47,15 +47,14 @@ describe('Dashboard', () => {
     );
 
     await waitFor(() => {
-      expect(methods.getExpiringProducts).toHaveBeenCalledOnce();
-      expect(toast.info).toHaveBeenCalledTimes(dashboardMethods.length);
+      const queries = queryClient.getQueryCache().getAll();
+      expect(queries).toHaveLength(dashboardMethods.length);
+      expect(queries.every((query) => query.state.status === 'error')).toBe(
+        true,
+      );
     });
-    expect(new Set(toast.info.mock.calls.map(([, options]) => options?.id))).toEqual(
-      new Set(['backend-not-implemented']),
-    );
-    expect(toast.info.mock.calls.every(([message]) => message === 'This feature is not available yet')).toBe(true);
+    expect(toast.info).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
-    expect(toast.info.mock.calls.some(([message]) => message === 'Database error')).toBe(false);
     for (const method of dashboardMethods) {
       expect(methods[method]).toHaveBeenCalledOnce();
     }
