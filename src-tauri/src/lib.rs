@@ -2,9 +2,12 @@
 
 use tauri::Manager;
 
+pub mod contacts;
+pub mod customers;
 pub mod db;
 pub mod error;
 pub mod inventories;
+pub mod providers;
 pub mod shell;
 pub mod startup;
 pub mod time;
@@ -27,6 +30,18 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         inventories::commands::get_inventories_count,
         inventories::commands::update_inventory,
         inventories::commands::delete_inventory,
+        customers::commands::get_customers_paginated,
+        customers::commands::get_customers,
+        customers::commands::get_customer_by_id,
+        customers::commands::create_customer,
+        customers::commands::update_customer,
+        customers::commands::delete_customer,
+        providers::commands::get_providers_paginated,
+        providers::commands::get_providers,
+        providers::commands::get_provider_by_id,
+        providers::commands::create_provider,
+        providers::commands::update_provider,
+        providers::commands::delete_provider,
         shell::platform,
         shell::is_maximized,
         shell::restore_window,

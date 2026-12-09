@@ -19,6 +19,18 @@ export const commands = {
 	getInventoriesCount: (options?: InvokeOptions) => __TAURI_INVOKE<number>("get_inventories_count", undefined, options),
 	updateInventory: (id: string, name: string, options?: InvokeOptions) => __TAURI_INVOKE<Inventory>("update_inventory", { id, name }, options),
 	deleteInventory: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_inventory", { id }, options),
+	getCustomersPaginated: (inventoryId: string, params: CustomerListParams_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Page<Customer_Serialize>>("get_customers_paginated", { inventoryId, params }, options),
+	getCustomers: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<CustomerPick[]>("get_customers", { inventoryId }, options),
+	getCustomerById: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Customer_Serialize | null>("get_customer_by_id", { id }, options),
+	createCustomer: (inventoryId: string, input: CustomerInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Customer_Serialize>("create_customer", { inventoryId, input }, options),
+	updateCustomer: (id: string, input: CustomerInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Customer_Serialize>("update_customer", { id, input }, options),
+	deleteCustomer: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Customer_Serialize>("delete_customer", { id }, options),
+	getProvidersPaginated: (inventoryId: string, params: ProviderListParams_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Page<Provider_Serialize>>("get_providers_paginated", { inventoryId, params }, options),
+	getProviders: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderPick[]>("get_providers", { inventoryId }, options),
+	getProviderById: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Provider_Serialize | null>("get_provider_by_id", { id }, options),
+	createProvider: (inventoryId: string, input: ProviderInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Provider_Serialize>("create_provider", { inventoryId, input }, options),
+	updateProvider: (id: string, input: ProviderInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Provider_Serialize>("update_provider", { id, input }, options),
+	deleteProvider: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Provider_Serialize>("delete_provider", { id }, options),
 	platform: (options?: InvokeOptions) => __TAURI_INVOKE<PlatformValue>("platform", undefined, options),
 	isMaximized: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_maximized", undefined, options),
 	restoreWindow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_window", undefined, options),
@@ -40,8 +52,102 @@ export type AppError_Serialize = {
 	detail: string | null,
 };
 
+/**  Customer contact fields returned across the IPC boundary. */
+export type Customer = Customer_Serialize | Customer_Deserialize;
+
+/**  Closed customer filter set. */
+export type CustomerFilter = CustomerFilter_Serialize | CustomerFilter_Deserialize;
+
+/**  Closed customer filter set. */
+export type CustomerFilter_Deserialize = {
+	firstname?: string | null,
+	lastname?: string | null,
+	phone?: string | null,
+	address?: string | null,
+};
+
+/**  Closed customer filter set. */
+export type CustomerFilter_Serialize = {
+	firstname: string | null,
+	lastname: string | null,
+	phone: string | null,
+	address: string | null,
+};
+
+/**  Customer fields accepted by create and update commands. */
+export type CustomerInput = CustomerInput_Serialize | CustomerInput_Deserialize;
+
+/**  Customer fields accepted by create and update commands. */
+export type CustomerInput_Deserialize = {
+	firstname: string,
+	lastname: string,
+	phone?: string | null,
+	address?: string | null,
+};
+
+/**  Customer fields accepted by create and update commands. */
+export type CustomerInput_Serialize = {
+	firstname: string,
+	lastname: string,
+	phone: string | null,
+	address: string | null,
+};
+
+/**  Closed customer list request. */
+export type CustomerListParams = CustomerListParams_Serialize | CustomerListParams_Deserialize;
+
+/**  Closed customer list request. */
+export type CustomerListParams_Deserialize = {
+	page: number,
+	sort?: CustomerSort | null,
+	direction?: SortDirection | null,
+	filter: CustomerFilter_Deserialize,
+};
+
+/**  Closed customer list request. */
+export type CustomerListParams_Serialize = {
+	page: number,
+	sort: CustomerSort | null,
+	direction: SortDirection | null,
+	filter: CustomerFilter_Serialize,
+};
+
+/**  Customer fields used in selection lists. */
+export type CustomerPick = {
+	id: string,
+	firstname: string,
+	lastname: string,
+};
+
+/**  Allowed customer sort columns. */
+export type CustomerSort = "firstname" | "lastname" | "phone" | "address";
+
+/**  Customer contact fields returned across the IPC boundary. */
+export type Customer_Deserialize = {
+	id: string,
+	firstname: string,
+	lastname: string,
+	phone?: string | null,
+	address?: string | null,
+	inventoryId: string,
+	createdAt: string,
+	updatedAt: string,
+};
+
+/**  Customer contact fields returned across the IPC boundary. */
+export type Customer_Serialize = {
+	id: string,
+	firstname: string,
+	lastname: string,
+	phone: string | null,
+	address: string | null,
+	inventoryId: string,
+	createdAt: string,
+	updatedAt: string,
+};
+
 /**  Stable error codes returned across the backend boundary. */
-export type ErrorCode = "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "DB_BUSY" | "DATABASE" | "INTERNAL";
+export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "DB_BUSY" | "DATABASE" | "INTERNAL";
 
 /**  An inventory returned across the IPC boundary. */
 export type Inventory = {
@@ -72,7 +178,100 @@ export type NewUser_Serialize = {
 	role: string | null,
 };
 
+/**  A page of results and its total count. */
+export type Page<T> = {
+	data: T[],
+	total: number,
+};
+
 export type PlatformValue = "win32" | "darwin" | "linux";
+
+/**  Provider contact fields returned across the IPC boundary. */
+export type Provider = Provider_Serialize | Provider_Deserialize;
+
+/**  Closed provider filter set. */
+export type ProviderFilter = ProviderFilter_Serialize | ProviderFilter_Deserialize;
+
+/**  Closed provider filter set. */
+export type ProviderFilter_Deserialize = {
+	name?: string | null,
+	phone?: string | null,
+	address?: string | null,
+};
+
+/**  Closed provider filter set. */
+export type ProviderFilter_Serialize = {
+	name: string | null,
+	phone: string | null,
+	address: string | null,
+};
+
+/**  Provider fields accepted by create and update commands. */
+export type ProviderInput = ProviderInput_Serialize | ProviderInput_Deserialize;
+
+/**  Provider fields accepted by create and update commands. */
+export type ProviderInput_Deserialize = {
+	name: string,
+	phone?: string | null,
+	address?: string | null,
+};
+
+/**  Provider fields accepted by create and update commands. */
+export type ProviderInput_Serialize = {
+	name: string,
+	phone: string | null,
+	address: string | null,
+};
+
+/**  Closed provider list request. */
+export type ProviderListParams = ProviderListParams_Serialize | ProviderListParams_Deserialize;
+
+/**  Closed provider list request. */
+export type ProviderListParams_Deserialize = {
+	page: number,
+	sort?: ProviderSort | null,
+	direction?: SortDirection | null,
+	filter: ProviderFilter_Deserialize,
+};
+
+/**  Closed provider list request. */
+export type ProviderListParams_Serialize = {
+	page: number,
+	sort: ProviderSort | null,
+	direction: SortDirection | null,
+	filter: ProviderFilter_Serialize,
+};
+
+/**  Provider fields used in selection lists. */
+export type ProviderPick = {
+	id: string,
+	name: string,
+};
+
+/**  Allowed provider sort columns. */
+export type ProviderSort = "name" | "phone" | "address";
+
+/**  Provider contact fields returned across the IPC boundary. */
+export type Provider_Deserialize = {
+	id: string,
+	name: string,
+	phone?: string | null,
+	address?: string | null,
+	inventoryId: string,
+	createdAt: string,
+	updatedAt: string,
+};
+
+/**  Provider contact fields returned across the IPC boundary. */
+export type Provider_Serialize = {
+	id: string,
+	name: string,
+	phone: string | null,
+	address: string | null,
+	inventoryId: string,
+	createdAt: string,
+	updatedAt: string,
+};
 
 /**  User fields safe to return to the frontend. */
 export type SafeUser = {
@@ -84,6 +283,9 @@ export type SafeUser = {
 	createdAt: string,
 	updatedAt: string,
 };
+
+/**  Direction used by the closed customer and provider sort enums. */
+export type SortDirection = "asc" | "desc";
 
 /**  User fields accepted by a partial update. */
 export type UserUpdate = UserUpdate_Serialize | UserUpdate_Deserialize;

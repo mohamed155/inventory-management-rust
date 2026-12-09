@@ -183,6 +183,8 @@ export default {
   'Stock alerts': 'تنبيهات المخزون',
   Submit: 'إرسال',
   'This feature will be available soon!': 'هذه الميزة ستكون متاحة قريبًا!',
+  'Cannot delete a customer who has sales': 'لا يمكن حذف عميل لديه مبيعات',
+  'Cannot delete a provider who has purchases': 'لا يمكن حذف مورد لديه مشتريات',
   'This phone number is already registered': 'رقم الهاتف مسجل بالفعل',
   'Top 5 Providers About to Get Paid': 'أقرب 5 موردين للاستحقاق',
   'Top 5 customers about to pay': 'أقرب 5 عملاء للدفع',

@@ -6,6 +6,9 @@ use specta::Type;
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Type)]
 #[serde(rename_all = "SCREAMING_SNAKE_CASE")]
 pub enum ErrorCode {
+    PhoneConflict,
+    CustomerHasSales,
+    ProviderHasPurchases,
     UsernameTaken,
     LastAdminDemote,
     LastAdminDelete,

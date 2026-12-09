@@ -184,6 +184,10 @@ export default {
   Submit: 'Submit',
   'This feature will be available soon!':
     'This feature will be available soon!',
+  'Cannot delete a customer who has sales':
+    'Cannot delete a customer who has sales',
+  'Cannot delete a provider who has purchases':
+    'Cannot delete a provider who has purchases',
   'This phone number is already registered':
     'This phone number is already registered',
   'Top 5 Providers About to Get Paid': 'Top 5 Providers About to Get Paid',

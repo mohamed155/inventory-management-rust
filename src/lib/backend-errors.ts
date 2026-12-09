@@ -4,6 +4,9 @@ import type { ErrorCode } from './backend.ts';
 export type BackendErrorCode = ErrorCode;
 
 const errorKeys: Record<BackendErrorCode, string> = {
+  PHONE_CONFLICT: 'This phone number is already registered',
+  CUSTOMER_HAS_SALES: 'Cannot delete a customer who has sales',
+  PROVIDER_HAS_PURCHASES: 'Cannot delete a provider who has purchases',
   USERNAME_TAKEN: 'Username is already taken, please use another username',
   LAST_ADMIN_DEMOTE: 'Cannot remove the last admin',
   LAST_ADMIN_DELETE: 'Cannot delete the last admin',
