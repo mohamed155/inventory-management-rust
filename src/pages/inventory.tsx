@@ -9,6 +9,7 @@ import { endOfDay, startOfDay } from 'date-fns';
 import { Edit, Funnel, FunnelX, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { toast } from 'sonner';
 import DataTable from '@/components/data-table.tsx';
 import InventoryDialog from '@/components/dialogs/inventory-dialog.tsx';
 import { Badge } from '@/components/ui/badge.tsx';
@@ -25,6 +26,10 @@ import { useCurrentSettings } from '@/store/settings.store.ts';
 import type { Product, ProductBatch } from '../../generated/prisma/browser.ts';
 import type { ProductWhereInput } from '../../generated/prisma/models/Product.ts';
 import type { ProductBatchWhereInput } from '../../generated/prisma/models/ProductBatch.ts';
+
+const notifyMutationError = (error: unknown) => {
+  toast.error(error instanceof Error ? error.message : String(error));
+};
 
 function Inventory() {
   const { t } = useTranslation();
@@ -114,9 +119,12 @@ function Inventory() {
         variant: 'destructive',
       });
       if (confirmDelete) {
-        deleteProductBatch(id).then(() => {
-          refetchProducts();
-        });
+        void deleteProductBatch(id)
+          .then(() => refetchProducts())
+          .catch((error: unknown) => {
+            notifyMutationError(error);
+            void refetchProducts();
+          });
       }
     },
     [refetchProducts, confirm, t],
@@ -249,14 +257,22 @@ function Inventory() {
   ) => {
     if (productBatch) {
       if (productBatch?.id) {
-        updateProductBatch(
+        void updateProductBatch(
           productBatch.id,
           productBatch as Product & ProductBatch,
-        ).then(() => refetchProducts());
+        )
+          .then(() => refetchProducts())
+          .catch((error: unknown) => {
+            notifyMutationError(error);
+            void refetchProducts();
+          });
       } else {
-        createProductBatch(productBatch as Product & ProductBatch).then(() =>
-          refetchProducts(),
-        );
+        void createProductBatch(productBatch as Product & ProductBatch)
+          .then(() => refetchProducts())
+          .catch((error: unknown) => {
+            notifyMutationError(error);
+            void refetchProducts();
+          });
       }
     }
     setDialogOpen(false);

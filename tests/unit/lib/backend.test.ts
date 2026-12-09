@@ -119,17 +119,11 @@ const outOfScopeMethods = [
   'getTopUpcomingPayingProviders',
   'getMonthlyChartData',
   'getAllProductsPaginated',
-  'getAllProducts',
   'getProductById',
+  'getProductBatchById',
   'createProduct',
   'updateProduct',
   'deleteProduct',
-  'getAllProductBatchesPaginated',
-  'getAllProductBatches',
-  'getProductBatchById',
-  'createProductBatch',
-  'updateProductBatch',
-  'deleteProductBatch',
   'getAllPurchasesPaginated',
   'getAllPurchases',
   'getPurchaseById',
@@ -210,6 +204,12 @@ describe('backend adapter', () => {
   });
 
   it.each([
+    ['getAllProductBatchesPaginated', 'get_product_batches_paginated', ['inventory-1', { page: 2, sort: 'quantity', direction: 'desc', filter: { quantity: 0 } }], { inventoryId: 'inventory-1', params: { page: 2, sort: 'quantity', direction: 'desc', filter: { quantity: 0 } } }],
+    ['getAllProductBatches', 'get_product_batches', ['inventory-1'], { inventoryId: 'inventory-1' }],
+    ['getAllProducts', 'get_products', ['inventory-1'], { inventoryId: 'inventory-1' }],
+    ['createProductBatch', 'create_product_batch', ['inventory-1', { quantity: 4, productId: 'p1' }], { inventoryId: 'inventory-1', input: { quantity: 4, productId: 'p1' } }],
+    ['updateProductBatch', 'update_product_batch', ['batch-1', { quantity: 4, id: 'batch-1' }], { id: 'batch-1', input: { quantity: 4, id: 'batch-1' } }],
+    ['deleteProductBatch', 'delete_product_batch', ['batch-1'], { id: 'batch-1' }],
     ['getAllCustomersPaginated', 'get_customers_paginated', ['inventory-1', { page: 2, sort: 'phone', direction: 'desc', filter: { phone: '010' } }], { inventoryId: 'inventory-1', params: { page: 2, sort: 'phone', direction: 'desc', filter: { phone: '010' } } }],
     ['getAllCustomers', 'get_customers', ['inventory-1'], { inventoryId: 'inventory-1' }],
     ['getCustomerById', 'get_customer_by_id', ['customer-1'], { id: 'customer-1' }],
@@ -266,6 +266,9 @@ describe('backend adapter', () => {
       getCustomers: 'getAllCustomers',
       getProvidersPaginated: 'getAllProvidersPaginated',
       getProviders: 'getAllProviders',
+      getProductBatchesPaginated: 'getAllProductBatchesPaginated',
+      getProductBatches: 'getAllProductBatches',
+      getProducts: 'getAllProducts',
     };
     for (const name of methodNames) {
       tauri.invoke.mockResolvedValueOnce(null);

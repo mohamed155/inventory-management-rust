@@ -5,15 +5,21 @@ import type {
   CustomerListParams_Deserialize as CustomerListParams,
   CustomerPick,
   Customer_Serialize as CustomerDto,
+  BatchWithProduct_Serialize as BatchWithProductDto,
   Inventory as InventoryBinding,
   NewUser,
   Page as IpcPage,
+  ProductBatchInput_Deserialize as ProductBatchInput,
+  ProductBatchListParams_Deserialize as ProductBatchListParams,
+  ProductBatch_Serialize as ProductBatchDto,
+  ProductPick,
   PlatformValue,
   ProviderInput_Deserialize as ProviderInput,
   ProviderListParams_Deserialize as ProviderListParams,
   ProviderPick,
   Provider_Serialize as ProviderDto,
   SafeUser,
+  StockRow_Serialize as StockRowDto,
   UserUpdate,
 } from './bindings.ts';
 export type {
@@ -22,16 +28,22 @@ export type {
   CustomerListParams_Deserialize as CustomerListParams,
   CustomerPick,
   Customer_Serialize as CustomerDto,
+  BatchWithProduct_Serialize as BatchWithProductDto,
   ErrorCode,
   Inventory as InventoryDto,
   NewUser,
   Page as IpcPage,
+  ProductBatchInput_Deserialize as ProductBatchInput,
+  ProductBatchListParams_Deserialize as ProductBatchListParams,
+  ProductBatch_Serialize as ProductBatchDto,
+  ProductPick,
   PlatformValue,
   ProviderInput_Deserialize as ProviderInput,
   ProviderListParams_Deserialize as ProviderListParams,
   ProviderPick,
   Provider_Serialize as ProviderDto,
   SafeUser,
+  StockRow_Serialize as StockRowDto,
   UserUpdate,
 } from './bindings.ts';
 export type Inventory = Omit<InventoryBinding, 'createdAt' | 'updatedAt'> & {
@@ -55,7 +67,6 @@ import type {
   SaleItem,
 } from '../../generated/prisma/browser.ts';
 import type { ProductWhereInput } from '../../generated/prisma/models/Product.ts';
-import type { ProductBatchWhereInput } from '../../generated/prisma/models/ProductBatch.ts';
 import type { PurchaseWhereInput } from '../../generated/prisma/models/Purchase.ts';
 import type { SaleWhereInput } from '../../generated/prisma/models/Sale.ts';
 
@@ -161,7 +172,7 @@ export interface BackendApi {
   ) => Promise<IpcResponse<{ data: Product[]; total: number }>>;
   getAllProducts: (
     inventoryId: string,
-  ) => Promise<IpcResponse<Pick<Product, 'id' | 'name' | 'isExpirable'>[]>>;
+  ) => Promise<IpcResponse<ProductPick[]>>;
   getProductById: (id: string) => Promise<IpcResponse<Product | null>>;
   createProduct: (
     inventoryId: string,
@@ -176,30 +187,25 @@ export interface BackendApi {
   // product batches actions
   getAllProductBatchesPaginated: (
     inventoryId: string,
-    params: DataParams<
-      Product & ProductBatch,
-      ProductBatchWhereInput & { product: ProductWhereInput }
-    >,
-  ) => Promise<
-    IpcResponse<{ data: (Product & ProductBatch)[]; total: number }>
-  >;
+    params: ProductBatchListParams,
+  ) => Promise<IpcResponse<IpcPage<StockRowDto>>>;
   getAllProductBatches: (
     inventoryId: string,
-  ) => Promise<IpcResponse<(Product & ProductBatch)[]>>;
+  ) => Promise<IpcResponse<BatchWithProductDto[]>>;
   getProductBatchById: (
     id: string,
   ) => Promise<IpcResponse<(Product & ProductBatch) | null>>;
   createProductBatch: (
     inventoryId: string,
-    product: Product,
-  ) => Promise<IpcResponse<Product & ProductBatch>>;
+    input: ProductBatchInput,
+  ) => Promise<IpcResponse<ProductBatchDto>>;
   updateProductBatch: (
     id: string,
-    product: Product & ProductBatch,
-  ) => Promise<IpcResponse<Product & ProductBatch>>;
+    input: ProductBatchInput,
+  ) => Promise<IpcResponse<ProductBatchDto>>;
   deleteProductBatch: (
     id: string,
-  ) => Promise<IpcResponse<Product & ProductBatch>>;
+  ) => Promise<IpcResponse<ProductBatchDto>>;
 
   // customer actions
   getAllCustomersPaginated: (
@@ -424,17 +430,23 @@ export const backend: BackendApi = {
   updateUser: (id, data) => wrapCommandResult(commands.updateUser(id, data)),
   deleteUser: (id) => wrapCommandResult(commands.deleteUser(id)),
   getAllProductsPaginated: rejectNotImplemented,
-  getAllProducts: rejectNotImplemented,
+  getAllProducts: (inventoryId) =>
+    wrapCommandResult(commands.getProducts(inventoryId)),
   getProductById: rejectNotImplemented,
   createProduct: rejectNotImplemented,
   updateProduct: rejectNotImplemented,
   deleteProduct: rejectNotImplemented,
-  getAllProductBatchesPaginated: rejectNotImplemented,
-  getAllProductBatches: rejectNotImplemented,
+  getAllProductBatchesPaginated: (inventoryId, params) =>
+    wrapCommandResult(commands.getProductBatchesPaginated(inventoryId, params)),
+  getAllProductBatches: (inventoryId) =>
+    wrapCommandResult(commands.getProductBatches(inventoryId)),
   getProductBatchById: rejectNotImplemented,
-  createProductBatch: rejectNotImplemented,
-  updateProductBatch: rejectNotImplemented,
-  deleteProductBatch: rejectNotImplemented,
+  createProductBatch: (inventoryId, input) =>
+    wrapCommandResult(commands.createProductBatch(inventoryId, input)),
+  updateProductBatch: (id, input) =>
+    wrapCommandResult(commands.updateProductBatch(id, input)),
+  deleteProductBatch: (id) =>
+    wrapCommandResult(commands.deleteProductBatch(id)),
   getAllCustomersPaginated: (inventoryId, params) =>
     wrapCommandResult(commands.getCustomersPaginated(inventoryId, params)),
   getAllCustomers: (inventoryId) =>
