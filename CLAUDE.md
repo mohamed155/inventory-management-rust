@@ -7,11 +7,12 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
 - `src-tauri/src/`:
   - `lib.rs`: plugins, startup thread and the `collect_commands!` list.
   - `startup/`: database folder, backups, migrations, startup log and error dialog.
-  - `users/`, `inventories/`: `repo.rs` (SQL and rules) and `commands.rs` (IPC).
+  - `users/`, `inventories/`, `products/`: `repo.rs` (SQL and rules) and `commands.rs` (IPC).
   - `shell.rs` (window commands), `db.rs`, `error.rs`, `time.rs`.
 - `src-tauri/migrations/`: byte-identical copies of the current app's migrations (`CHECKSUMS` pins them).
 - `src-tauri/tests/`: backend parity tests and golden fixtures from the current app, including
-  `fixtures/electron-contacts.db` and `fixtures/contacts-golden.json` for customers/providers.
+  `fixtures/electron-contacts.db` and `fixtures/contacts-golden.json` for customers/providers, and
+  `fixtures/electron-products.db` and `fixtures/products-golden.json` for products/batches.
 - `src-tauri/src/contacts.rs`, `customers/`, `providers/`: shared customer/provider rules and their
   domain repositories and commands.
 - `src/`: React frontend copied from the current app; backend calls pass through `src/services/*` and `src/lib/backend.ts`.
@@ -23,6 +24,7 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
 - Regenerate `src/lib/bindings.ts`: `cargo test --manifest-path src-tauri/Cargo.toml --test bindings`.
 - Regenerate the golden fixtures: `bun run scripts/make-fixtures.ts`. It runs the current app's own code and overwrites the committed fixtures, so do it only on purpose.
 - Regenerate the customers/providers fixtures: `bun run scripts/make-contacts-fixtures.ts`. It runs the current app's own actions and overwrites only `electron-contacts.db` and `contacts-golden.json`; run it only on purpose.
+- Regenerate the products/batches fixtures: `bun run scripts/make-products-fixtures.ts`. It runs the current app's own actions and overwrites only `electron-products.db` and `products-golden.json`; run it only on purpose.
 - A new command needs three entries: `collect_commands!` in `lib.rs`, `AppManifest` in `build.rs` and `allow-<command>` in `capabilities/main.json` (`tests/commands_acl.rs` checks this).
 
 Only `src/lib/backend.ts` may import `@tauri-apps/api` or `src/lib/bindings.ts`.

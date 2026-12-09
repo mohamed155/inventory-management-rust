@@ -8,6 +8,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use rusqlite::Connection;
 use serde::Deserialize;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use inventory_management::db::Db;
@@ -72,6 +73,109 @@ pub struct ContactsGoldenPicker {
 pub struct ContactsGoldenLookup {
     pub id: String,
     pub expected_id: Option<String>,
+}
+
+// products-golden.json schema: inventories (id/name); cases (inventoryId, closed `params` JSON,
+// ordered expectedRows with id/totalQuantity, total); per-inventory pickers (ordered productIds and
+// batchIds); and dateText containing the exact stored productionDate, expirationDate and createdAt
+// text for every batch. Params remain JSON values so product domain tests define their own IPC types.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductsGolden {
+    pub inventories: Vec<ProductsGoldenInventory>,
+    pub cases: Vec<ProductsGoldenCase>,
+    pub pickers: Vec<ProductsGoldenPicker>,
+    pub date_text: Vec<ProductsGoldenDateText>,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ProductsGoldenInventory {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductsGoldenCase {
+    pub inventory_id: String,
+    pub params: Value,
+    pub expected_rows: Vec<ProductsGoldenRow>,
+    pub total: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductsGoldenRow {
+    pub id: String,
+    pub total_quantity: i64,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductsGoldenPicker {
+    pub inventory_id: String,
+    pub product_ids: Vec<String>,
+    pub batch_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ProductsGoldenDateText {
+    pub id: String,
+    pub production_date: Option<String>,
+    pub expiration_date: Option<String>,
+    pub created_at: String,
+}
+
+#[derive(Clone, Copy)]
+pub enum ProductFixtureTable {
+    Product,
+    ProductBatch,
+}
+
+#[derive(Clone, Copy)]
+pub enum ProductFixtureWrite {
+    Insert,
+    Update,
+}
+
+pub fn products_fixture() -> Result<(PathBuf, Db), String> {
+    let path = copy_fixture("electron-products.db").map_err(|error| error.to_string())?;
+    let db = Db::open_existing(&path).map_err(|error| format!("{error:?}"))?;
+    Ok((path, db))
+}
+
+pub fn products_golden() -> io::Result<ProductsGolden> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("products-golden.json");
+    let contents = fs::read(path)?;
+    serde_json::from_slice(&contents).map_err(io::Error::other)
+}
+
+pub fn install_products_failure_trigger(
+    connection: &Connection,
+    table: ProductFixtureTable,
+    operation: ProductFixtureWrite,
+) -> rusqlite::Result<()> {
+    let (table_name, operation_name, trigger_name) = match (table, operation) {
+        (ProductFixtureTable::Product, ProductFixtureWrite::Insert) => {
+            ("Product", "INSERT", "fail_product_insert")
+        }
+        (ProductFixtureTable::Product, ProductFixtureWrite::Update) => {
+            ("Product", "UPDATE", "fail_product_update")
+        }
+        (ProductFixtureTable::ProductBatch, ProductFixtureWrite::Insert) => {
+            ("ProductBatch", "INSERT", "fail_batch_insert")
+        }
+        (ProductFixtureTable::ProductBatch, ProductFixtureWrite::Update) => {
+            ("ProductBatch", "UPDATE", "fail_batch_update")
+        }
+    };
+    connection.execute_batch(&format!(
+        "CREATE TEMP TRIGGER {trigger_name} BEFORE {operation_name} ON {table_name} BEGIN SELECT RAISE(ABORT, 'forced fixture failure'); END;"
+    ))
 }
 
 pub fn contacts_fixture() -> Result<(PathBuf, Db), String> {
