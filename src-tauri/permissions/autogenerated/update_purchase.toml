@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-purchase"
+description = "Enables the update_purchase command without any pre-configured scope."
+commands.allow = ["update_purchase"]
+
+[[permission]]
+identifier = "deny-update-purchase"
+description = "Denies the update_purchase command without any pre-configured scope."
+commands.deny = ["update_purchase"]

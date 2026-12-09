@@ -37,6 +37,13 @@ export const commands = {
 	createProductBatch: (inventoryId: string, input: ProductBatchInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProductBatch_Serialize>("create_product_batch", { inventoryId, input }, options),
 	updateProductBatch: (id: string, input: ProductBatchInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProductBatch_Serialize>("update_product_batch", { id, input }, options),
 	deleteProductBatch: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<ProductBatch_Serialize>("delete_product_batch", { id }, options),
+	getPurchasesPaginated: (inventoryId: string, params: PurchaseListParams_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Page<PurchaseRow>>("get_purchases_paginated", { inventoryId, params }, options),
+	createPurchase: (inventoryId: string, input: PurchaseInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Purchase>("create_purchase", { inventoryId, input }, options),
+	updatePurchaseWithItems: (inventoryId: string, id: string, input: PurchaseInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Purchase>("update_purchase_with_items", { inventoryId, id, input }, options),
+	updatePurchase: (id: string, input: PurchasePaymentInput, options?: InvokeOptions) => __TAURI_INVOKE<Purchase>("update_purchase", { id, input }, options),
+	deletePurchase: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Purchase>("delete_purchase", { id }, options),
+	getPurchaseItems: (purchaseId: string, options?: InvokeOptions) => __TAURI_INVOKE<PurchaseItemRow_Serialize[]>("get_purchase_items", { purchaseId }, options),
+	getProviderPurchases: (inventoryId: string, providerId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderPurchase[]>("get_provider_purchases", { inventoryId, providerId }, options),
 	platform: (options?: InvokeOptions) => __TAURI_INVOKE<PlatformValue>("platform", undefined, options),
 	isMaximized: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_maximized", undefined, options),
 	restoreWindow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_window", undefined, options),
@@ -184,7 +191,7 @@ export type DayRange = {
 };
 
 /**  Stable error codes returned across the backend boundary. */
-export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "DB_BUSY" | "DATABASE" | "INTERNAL";
+export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "DB_BUSY" | "DATABASE" | "INTERNAL";
 
 /**  An inventory returned across the IPC boundary. */
 export type Inventory = {
@@ -414,6 +421,24 @@ export type ProviderPick = {
 	name: string,
 };
 
+/**  A purchase summary shown in provider history. */
+export type ProviderPurchase = {
+	id: string,
+	date: string,
+	payDueDate: string,
+	totalCost: number | null,
+	paidAmount: number | null,
+	remainingCost: number | null,
+	status: PurchaseStatus,
+	items: ProviderPurchaseItem[],
+};
+
+/**  Product name and quantity in provider history. */
+export type ProviderPurchaseItem = {
+	name: string,
+	quantity: number,
+};
+
 /**  Allowed provider sort columns. */
 export type ProviderSort = "name" | "phone" | "address";
 
@@ -438,6 +463,191 @@ export type Provider_Serialize = {
 	createdAt: string,
 	updatedAt: string,
 };
+
+/**  Purchase header fields returned over IPC. */
+export type Purchase = {
+	id: string,
+	userId: string,
+	providerId: string,
+	inventoryId: string,
+	paidAmount: number | null,
+	discount: number | null,
+	date: string,
+	payDueDate: string,
+	createdAt: string,
+	updatedAt: string,
+};
+
+/**  Closed filter set for the purchase list. */
+export type PurchaseFilter = PurchaseFilter_Serialize | PurchaseFilter_Deserialize;
+
+/**  Closed filter set for the purchase list. */
+export type PurchaseFilter_Deserialize = {
+	date?: DayRange | null,
+	providerName?: string | null,
+	itemsCount?: number | null,
+	totalCost?: number | null,
+	paidAmount?: number | null,
+	remainingCost?: number | null,
+	status?: PurchaseStatus | null,
+};
+
+/**  Closed filter set for the purchase list. */
+export type PurchaseFilter_Serialize = {
+	date: DayRange | null,
+	providerName: string | null,
+	itemsCount: number | null,
+	totalCost: number | null,
+	paidAmount: number | null,
+	remainingCost: number | null,
+	status: PurchaseStatus | null,
+};
+
+/**  Purchase header and lines submitted to create or edit a purchase. */
+export type PurchaseInput = PurchaseInput_Serialize | PurchaseInput_Deserialize;
+
+/**  Purchase header and lines submitted to create or edit a purchase. */
+export type PurchaseInput_Deserialize = {
+	userId: string,
+	paidAmount: number | null,
+	discount?: number | null,
+	date: string,
+	payDueDate: string,
+	providerId?: string | null,
+	providerName?: string | null,
+	providerPhone?: string | null,
+	providerAddress?: string | null,
+	products: PurchaseLineInput_Deserialize[],
+};
+
+/**  Purchase header and lines submitted to create or edit a purchase. */
+export type PurchaseInput_Serialize = {
+	userId: string,
+	paidAmount: number | null,
+	discount: number | null,
+	date: string,
+	payDueDate: string,
+	providerId: string | null,
+	providerName: string | null,
+	providerPhone: string | null,
+	providerAddress: string | null,
+	products: PurchaseLineInput_Serialize[],
+};
+
+/**  Purchase item merged with its product and batch fields. */
+export type PurchaseItemRow = PurchaseItemRow_Serialize | PurchaseItemRow_Deserialize;
+
+/**  Purchase item merged with its product and batch fields. */
+export type PurchaseItemRow_Deserialize = {
+	id: string,
+	purchaseId: string,
+	productId: string,
+	batchId: string,
+	quantity: number,
+	unitPrice: number | null,
+	name: string,
+	description?: string | null,
+	isExpirable: boolean,
+	inventoryId: string,
+	updatedAt: string,
+	productionDate?: string | null,
+	expirationDate?: string | null,
+	createdAt: string,
+};
+
+/**  Purchase item merged with its product and batch fields. */
+export type PurchaseItemRow_Serialize = {
+	id: string,
+	purchaseId: string,
+	productId: string,
+	batchId: string,
+	quantity: number,
+	unitPrice: number | null,
+	name: string,
+	description: string | null,
+	isExpirable: boolean,
+	inventoryId: string,
+	updatedAt: string,
+	productionDate: string | null,
+	expirationDate: string | null,
+	createdAt: string,
+};
+
+/**  One product line submitted when creating or editing a purchase. */
+export type PurchaseLineInput = PurchaseLineInput_Serialize | PurchaseLineInput_Deserialize;
+
+/**  One product line submitted when creating or editing a purchase. */
+export type PurchaseLineInput_Deserialize = {
+	id?: string | null,
+	name?: string | null,
+	isExpirable?: boolean | null,
+	quantity: number,
+	unitPrice: number | null,
+	productionDate?: string | null,
+	expirationDate?: string | null,
+};
+
+/**  One product line submitted when creating or editing a purchase. */
+export type PurchaseLineInput_Serialize = {
+	id: string | null,
+	name: string | null,
+	isExpirable: boolean | null,
+	quantity: number,
+	unitPrice: number | null,
+	productionDate: string | null,
+	expirationDate: string | null,
+};
+
+/**  Closed request for one page of purchases. */
+export type PurchaseListParams = PurchaseListParams_Serialize | PurchaseListParams_Deserialize;
+
+/**  Closed request for one page of purchases. */
+export type PurchaseListParams_Deserialize = {
+	page: number,
+	sort?: PurchaseSort | null,
+	direction?: SortDirection | null,
+	filter: PurchaseFilter_Deserialize,
+};
+
+/**  Closed request for one page of purchases. */
+export type PurchaseListParams_Serialize = {
+	page: number,
+	sort: PurchaseSort | null,
+	direction: SortDirection | null,
+	filter: PurchaseFilter_Serialize,
+};
+
+/**  Payment amount and new due date. */
+export type PurchasePaymentInput = {
+	amount: number | null,
+	payDueDate: string,
+};
+
+/**  Purchase row displayed in the purchases page. */
+export type PurchaseRow = {
+	id: string,
+	userId: string,
+	providerId: string,
+	inventoryId: string,
+	paidAmount: number | null,
+	discount: number | null,
+	date: string,
+	payDueDate: string,
+	createdAt: string,
+	updatedAt: string,
+	purchasedBy: string,
+	providerName: string,
+	itemsCount: number,
+	totalCost: number | null,
+	remainingCost: number | null,
+	status: PurchaseStatus,
+};
+
+/**  Allowed purchase list sort columns. */
+export type PurchaseSort = "date" | "payDueDate" | "paidAmount" | "discount" | "createdAt" | "providerName" | "purchasedBy" | "itemsCount" | "totalCost" | "remainingCost";
+
+/**  Payment state derived from a purchase's remaining amount. */
+export type PurchaseStatus = "paid" | "partial";
 
 /**  User fields safe to return to the frontend. */
 export type SafeUser = {

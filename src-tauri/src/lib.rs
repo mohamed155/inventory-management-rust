@@ -9,6 +9,7 @@ pub mod error;
 pub mod inventories;
 pub mod products;
 pub mod providers;
+pub mod purchases;
 pub mod shell;
 pub mod startup;
 pub mod time;
@@ -49,6 +50,13 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         products::commands::create_product_batch,
         products::commands::update_product_batch,
         products::commands::delete_product_batch,
+        purchases::commands::get_purchases_paginated,
+        purchases::commands::create_purchase,
+        purchases::commands::update_purchase_with_items,
+        purchases::commands::update_purchase,
+        purchases::commands::delete_purchase,
+        purchases::commands::get_purchase_items,
+        purchases::commands::get_provider_purchases,
         shell::platform,
         shell::is_maximized,
         shell::restore_window,

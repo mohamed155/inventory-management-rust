@@ -44,6 +44,13 @@
     "allow-create-product-batch",
     "allow-update-product-batch",
     "allow-delete-product-batch",
+    "allow-get-purchases-paginated",
+    "allow-create-purchase",
+    "allow-update-purchase-with-items",
+    "allow-update-purchase",
+    "allow-delete-purchase",
+    "allow-get-purchase-items",
+    "allow-get-provider-purchases",
     "allow-platform",
     "allow-is-maximized",
     "allow-restore-window"

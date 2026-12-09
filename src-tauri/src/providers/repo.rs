@@ -201,16 +201,15 @@ fn map_write_error(error: rusqlite::Error, foreign_key_code: ErrorCode) -> AppEr
     }
 }
 
-/// Creates a provider with the current app's phone normalization and conflict rules.
-pub fn create(
-    connection: &Connection,
+/// Inserts a provider using the caller's transaction and current phone conflict rules.
+pub(crate) fn create_in_transaction(
+    transaction: &Transaction<'_>,
     inventory_id: &str,
     input: &ProviderInput,
 ) -> Result<Provider, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
     let phone = contacts::normalize_phone(input.phone.as_deref());
     if let Some(phone) = phone.as_deref() {
-        if has_phone_conflict(&transaction, inventory_id, phone, None)? {
+        if has_phone_conflict(transaction, inventory_id, phone, None)? {
             return Err(AppError::new(ErrorCode::PhoneConflict));
         }
     }
@@ -233,7 +232,18 @@ pub fn create(
         return Err(map_write_error(error, ErrorCode::NotFound));
     }
     let provider =
-        get_record(&transaction, &id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+        get_record(transaction, &id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    Ok(provider)
+}
+
+/// Creates a provider with the current app's phone normalization and conflict rules.
+pub fn create(
+    connection: &Connection,
+    inventory_id: &str,
+    input: &ProviderInput,
+) -> Result<Provider, AppError> {
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let provider = create_in_transaction(&transaction, inventory_id, input)?;
     transaction.commit()?;
     Ok(provider)
 }

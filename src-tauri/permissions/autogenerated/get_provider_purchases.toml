@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-provider-purchases"
+description = "Enables the get_provider_purchases command without any pre-configured scope."
+commands.allow = ["get_provider_purchases"]
+
+[[permission]]
+identifier = "deny-get-provider-purchases"
+description = "Denies the get_provider_purchases command without any pre-configured scope."
+commands.deny = ["get_provider_purchases"]

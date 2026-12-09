@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-purchases-paginated"
+description = "Enables the get_purchases_paginated command without any pre-configured scope."
+commands.allow = ["get_purchases_paginated"]
+
+[[permission]]
+identifier = "deny-get-purchases-paginated"
+description = "Denies the get_purchases_paginated command without any pre-configured scope."
+commands.deny = ["get_purchases_paginated"]
