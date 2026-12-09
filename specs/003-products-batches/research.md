@@ -125,6 +125,11 @@ Rust (needs a tz database crate and could differ from `date-fns` near DST change
   `updatedAt`) then batch update (`quantity`, `productionDate ?? null`, `expirationDate ?? null`), one
   transaction. A missing product or batch gives P2025 and rolls back (verified: the product name
   stayed unchanged when the batch was missing).
+- Edit passes `description: undefined` straight to Prisma, which leaves the stored description
+  unchanged; an explicit `null` clears it. The Rust input cannot tell an omitted field from `null`
+  without a custom serde type, so an edit that omits `description` clears it. **Accepted difference**:
+  the dialog always sends a string for `description` (its form schema requires one), so no screen path
+  differs. `name` omitted keeps the stored name (`COALESCE`), as Prisma does.
 - Edit does not check that the batch belongs to the sent product, nor the inventory (C8-style parity
   from spec 2).
 - Delete: `DELETE … RETURNING`; P2025 when missing. `PurchaseItem.batchId` and `SaleItem.batchId`

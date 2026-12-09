@@ -231,3 +231,9 @@ methods disappear story by story.
 - Never modify the current app's repository. The fixture script only reads it.
 - Do not regenerate spec 1's or spec 2's fixtures.
 - Never run anything against `dev.db`, `app.db.adopted` or a real user database; use copies.
+
+---
+
+## Phase 9: Convergence
+
+- [X] T033 Align `update` in `src-tauri/src/products/repo.rs` with the current app's treatment of an omitted description, or record the difference: today `updateProductBatch` passes `description: undefined` straight to Prisma, which leaves the stored description unchanged, while the Rust update always writes `description = ?2` and so clears it to NULL when the input omits it. The dialog always sends a description, so no screen path differs; either make an omitted description keep the stored value (with a red test in `src-tauri/tests/products.rs` first) or add the accepted difference to research P4 per FR-011 and Constitution II (partial) Resolved by recording the accepted difference in research P4 (the dialog always sends a description).
