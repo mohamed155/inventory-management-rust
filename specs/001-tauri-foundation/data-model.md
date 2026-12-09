@@ -19,7 +19,7 @@ formats are defined in [research.md R8](./research.md#r8-dates).
 | `app.db.adopted` | Adoption launch (after the backup), or a fresh install right after the file is created | Never by the app |
 | `app.db.backup-adoption-YYYYMMDD-HHMMSS-mmm` | Adoption launch, before any write | Never by the app |
 | `app.db.backup-premigration-YYYYMMDD-HHMMSS-mmm` | Non-adoption launch with ≥1 pending migration, before any write | All but the newest 3 are deleted after each new one |
-| `inventory-management.log` (+ `.log.1`) | First startup error/warning, or a runtime `DATABASE`/`INTERNAL` error | Rotated at 1 MB. Falls back to the app log folder, then the temp folder, if this folder is not writable (research R7) |
+| `inventory-management.log` (+ `.log.1`) | First startup error/warning, a runtime `DATABASE`/`INTERNAL` error, or journal mode on each successful startup | Rotated at 1 MB. Falls back to the app log folder, then the temp folder, if this folder is not writable (research R7) |
 
 ### Startup state machine
 

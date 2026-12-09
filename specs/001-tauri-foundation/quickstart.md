@@ -63,11 +63,11 @@ bun run tauri dev        # uses <repo>/dev.db
 |---|---------------------------|-------|----------|
 | 1 | Fresh install (US2-1, SC-003) | Delete `dev.db` and its sidecars, then launch | Splash, then the sign-up screen; `app.db.adopted` exists; no backup files; 14 records in `_applied_migrations` |
 | 2 | First account (US3-1) | Sign up | Lands on the dashboard; the user's role is `admin`; the inventory "المخزن الرئيسي" exists and is selected |
-| 3 | Dashboard with unported domains (FR-032) | Look at the dashboard after sign-up | The page renders with empty widgets and translated "not available yet" toasts or empty states; no blank screen, no crash |
+| 3 | Dashboard with unported domains (FR-032) | Look at the dashboard after sign-up | Out-of-scope pages show one translated "not available yet" notice; no "Database error", blank screen or crash |
 | 4 | Adoption (US1-1, US1-2) | Copy `electron-latest.db` to `dev.db` with no marker, then launch | One `app.db.backup-adoption-*` file; marker written; every fixture user signs in with the passwords in `credentials.json`; the inventory list matches the fixture |
 | 5 | Repeat launch (US1-4, SC-004) | Launch again | No new backup; `_applied_migrations` and the database's data unchanged (compare a `sqlite3 .dump` before and after) |
 | 6 | Pre-migration backup (US1-5, FR-002a) | 4 times: copy `electron-pre-multi-inventory.db` to `dev.db`, keep an existing `app.db.adopted` marker and the earlier backups in place, then launch | Each launch applies the real pending migrations and adds one `backup-premigration-*`; at most 3 remain; an adoption backup made earlier is still there |
-| 7 | Startup failures (US1-3, FR-007/7a/7b, SC-006) | (a) Overwrite `dev.db` with random bytes; (b) open it in `sqlite3` and run `BEGIN EXCLUSIVE;`, then launch; (c) make the folder read-only with a migration pending; (d) use the fault-injection build feature that appends a failing statement to the last migration | Bilingual dialog with `DB_OPEN_FAILED` / `DB_BUSY` (after about 5 s) / `DB_BACKUP_FAILED` / `DB_MIGRATION_FAILED` and the path of the log actually written (in (c), the fallback app-log folder, because the database folder is read-only); the database file's SHA-256 is unchanged; no new database created; the log file at the shown path has the details; the splash keeps painting during a long migration and is hidden before the dialog |
+| 7 | Startup failures (US1-3, FR-007/7a/7b, SC-006) | (a) Overwrite `dev.db` with random bytes; (b) open it in `sqlite3` and run `BEGIN EXCLUSIVE;`, then launch; (c) make the folder read-only with a migration pending; (d) copy `electron-pre-multi-inventory.db` to `dev.db`, ensure `app.db.adopted` exists beside it, then run `INVENTORY_FAULT_INJECTION=1 bun run tauri dev -f fault-injection` (PowerShell: `$env:INVENTORY_FAULT_INJECTION = '1'; bun run tauri dev -f fault-injection`) | Bilingual dialog with `DB_OPEN_FAILED` / `DB_BUSY` (after about 5 s) / `DB_BACKUP_FAILED` / `DB_MIGRATION_FAILED` and the path of the log actually written (in (c), the fallback app-log folder, because the database folder is read-only); in (d), injection fails the first pending migration and writes a `backup-premigration-*`; the database file's SHA-256 is unchanged; no new database created; the log file at the shown path has the details; the splash keeps painting during a long migration and is hidden before the dialog |
 | 8 | Single instance (FR-026a) | Launch a second time while running, including with the window minimized | The existing window comes to the front; no second window; the log shows no second database open |
 | 9 | Sign-in failures (US3-4, SC-007) | Wrong password for an existing user; unknown username | The same translated toast. The timing test (`cargo test sign_in_timing -- --ignored`, 50 attempts each) shows mean durations within 10% |
 | 10 | User management (US4) | As admin: create, rename to a taken username, edit with an empty password, demote the only admin, delete the only admin, delete a user who has sales (fixture); then sign in as an assistant | Created; "already taken" on the username field; old password still works; translated last-admin messages and no change; "Cannot delete a user who has purchases or sales" and no change; Settings hides user management for the assistant |
@@ -77,12 +77,23 @@ bun run tauri dev        # uses <repo>/dev.db
 
 ## 5. Real-data check (SC-001), before the cutover gate
 
-1. Copy a production-sized `app.db` from the current app into a scratch folder.
-2. Point a release build at it with the `INVENTORY_DB_PATH` override, which exists only in builds
-   made with the `verify-db` feature.
+1. Copy a production-sized `app.db` from the current app into a scratch folder as `original-app.db`;
+   make a working copy named `app.db` for the run.
+2. Point a release build at the working copy with the `INVENTORY_DB_PATH` override, which exists only
+   in builds made with the `verify-db` feature.
 3. Launch once. Compare user and inventory counts with `sqlite3`. Sign in as each user, using
    passwords supplied by the owner.
-4. Check that the original copy's SHA-256 matches the adoption backup.
+4. From the scratch folder, compare the schema and rows in the original copy and adoption backup,
+   then check the backup's integrity. Substitute the adoption backup's full filename below:
+
+   ```bash
+   sqlite3 original-app.db ".dump" > original.sql
+   sqlite3 app.db.backup-adoption-YYYYMMDD-HHMMSS-mmm ".dump" > backup.sql
+   diff -u original.sql backup.sql
+   sqlite3 app.db.backup-adoption-YYYYMMDD-HHMMSS-mmm "PRAGMA integrity_check;"
+   ```
+
+   No `diff` output means the schema and rows match; the integrity check should print `ok`.
 
 ## 6. Folder-name check (research R4), before the cutover gate
 
