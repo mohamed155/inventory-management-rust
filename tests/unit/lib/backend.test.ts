@@ -311,6 +311,8 @@ describe('backend adapter', () => {
     ) as { permissions: string[] };
     expect(capability.permissions).toEqual(
       expect.arrayContaining([
+        'core:window:allow-start-dragging',
+        'core:window:allow-internal-toggle-maximize',
         'core:window:allow-minimize',
         'core:window:allow-maximize',
         'core:window:allow-close',
