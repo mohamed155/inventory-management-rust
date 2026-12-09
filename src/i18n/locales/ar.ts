@@ -61,6 +61,7 @@ export default {
   'Expire Date': 'تاريخ انتهاء الصلاحية',
   Expired: 'منتهي الصلاحية',
   Expires: 'ينتهي',
+  'Failed to delete purchase': 'فشل حذف المشتريات',
   'Failed to load purchase': 'فشل تحميل المشتريات',
   'Failed to load sale': 'فشل تحميل المبيعة',
   'Failed to save customer': 'فشل حفظ العميل',

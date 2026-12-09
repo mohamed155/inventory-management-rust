@@ -24,4 +24,16 @@ describe('i18n translation key coverage', () => {
 
     expect(missingKeys).toEqual([]);
   });
+
+  it.each([
+    'Failed to delete purchase',
+    'Failed to load purchase',
+    'Failed to update purchase',
+  ])('has a translated "%s" message in both locales', (key) => {
+    const english = (en as Record<string, unknown>)[key];
+    const arabic = (ar as Record<string, unknown>)[key];
+    expect(typeof english).toBe('string');
+    expect(typeof arabic).toBe('string');
+    expect(arabic).not.toBe(english);
+  });
 });

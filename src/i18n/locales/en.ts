@@ -61,6 +61,7 @@ export default {
   'Expire Date': 'Expire Date',
   Expired: 'Expired',
   Expires: 'Expires',
+  'Failed to delete purchase': 'Failed to delete purchase',
   'Failed to load purchase': 'Failed to load purchase',
   'Failed to load sale': 'Failed to load sale',
   'Failed to save customer': 'Failed to save customer',

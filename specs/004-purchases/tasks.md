@@ -279,3 +279,7 @@ dependencies) so the edit dialog can load in manual checks.
 - Never modify the current app's repository. The fixture script only reads it.
 - Do not regenerate the fixtures of specs 1–3.
 - Never run anything against `dev.db`, `app.db.adopted` or a real user database; use copies.
+
+## Phase 11: Convergence
+
+- [X] T042 Add the missing "Failed to delete purchase" message key to `src/i18n/locales/en.ts` and `src/i18n/locales/ar.ts` (the fallback toast in `src/pages/purchases.tsx` `performDeletePurchase` has no translation; the sibling keys "Failed to update purchase" and "Failed to load purchase" exist) and extend the locale parity or purchases page test so the key is checked in both languages per FR-008, FR-012 (partial)
