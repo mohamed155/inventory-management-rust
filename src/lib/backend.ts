@@ -1,18 +1,36 @@
 import type { IpcResponse } from './ipc.ts';
 import { commands } from './bindings.ts';
 import type {
+  CustomerInput_Deserialize as CustomerInput,
+  CustomerListParams_Deserialize as CustomerListParams,
+  CustomerPick,
+  Customer_Serialize as CustomerDto,
   Inventory as InventoryBinding,
   NewUser,
+  Page as IpcPage,
   PlatformValue,
+  ProviderInput_Deserialize as ProviderInput,
+  ProviderListParams_Deserialize as ProviderListParams,
+  ProviderPick,
+  Provider_Serialize as ProviderDto,
   SafeUser,
   UserUpdate,
 } from './bindings.ts';
 export type {
   AppError,
+  CustomerInput_Deserialize as CustomerInput,
+  CustomerListParams_Deserialize as CustomerListParams,
+  CustomerPick,
+  Customer_Serialize as CustomerDto,
   ErrorCode,
   Inventory as InventoryDto,
   NewUser,
+  Page as IpcPage,
   PlatformValue,
+  ProviderInput_Deserialize as ProviderInput,
+  ProviderListParams_Deserialize as ProviderListParams,
+  ProviderPick,
+  Provider_Serialize as ProviderDto,
   SafeUser,
   UserUpdate,
 } from './bindings.ts';
@@ -29,19 +47,15 @@ import type { PurchasesListResult } from '@/models/purchases-list-result.ts';
 import type { SaleFormData } from '@/models/sales-form.ts';
 import type { SalesListResult } from '@/models/sales-list-result.ts';
 import type {
-  Customer,
   Product,
   ProductBatch,
-  Provider,
   Purchase,
   PurchaseItem,
   Sale,
   SaleItem,
 } from '../../generated/prisma/browser.ts';
-import type { CustomerWhereInput } from '../../generated/prisma/models/Customer.ts';
 import type { ProductWhereInput } from '../../generated/prisma/models/Product.ts';
 import type { ProductBatchWhereInput } from '../../generated/prisma/models/ProductBatch.ts';
-import type { ProviderWhereInput } from '../../generated/prisma/models/Provider.ts';
 import type { PurchaseWhereInput } from '../../generated/prisma/models/Purchase.ts';
 import type { SaleWhereInput } from '../../generated/prisma/models/Sale.ts';
 
@@ -190,40 +204,36 @@ export interface BackendApi {
   // customer actions
   getAllCustomersPaginated: (
     inventoryId: string,
-    params: DataParams<Customer, CustomerWhereInput>,
-  ) => Promise<IpcResponse<{ data: Customer[]; total: number }>>;
-  getAllCustomers: (
-    inventoryId: string,
-  ) => Promise<IpcResponse<Pick<Customer, 'id' | 'firstname' | 'lastname'>[]>>;
-  getCustomerById: (id: string) => Promise<IpcResponse<Customer | null>>;
+    params: CustomerListParams,
+  ) => Promise<IpcResponse<IpcPage<CustomerDto>>>;
+  getAllCustomers: (inventoryId: string) => Promise<IpcResponse<CustomerPick[]>>;
+  getCustomerById: (id: string) => Promise<IpcResponse<CustomerDto | null>>;
   createCustomer: (
     inventoryId: string,
-    customer: Customer,
-  ) => Promise<IpcResponse<Customer>>;
+    customer: CustomerInput,
+  ) => Promise<IpcResponse<CustomerDto>>;
   updateCustomer: (
     id: string,
-    customer: Customer,
-  ) => Promise<IpcResponse<Customer>>;
-  deleteCustomer: (id: string) => Promise<IpcResponse<Customer>>;
+    customer: CustomerInput,
+  ) => Promise<IpcResponse<CustomerDto>>;
+  deleteCustomer: (id: string) => Promise<IpcResponse<CustomerDto>>;
 
   // provider actions
   getAllProvidersPaginated: (
     inventoryId: string,
-    params: DataParams<Provider, ProviderWhereInput>,
-  ) => Promise<IpcResponse<{ data: Provider[]; total: number }>>;
-  getAllProviders: (
-    inventoryId: string,
-  ) => Promise<IpcResponse<Pick<Provider, 'id' | 'name'>[]>>;
-  getProviderById: (id: string) => Promise<IpcResponse<Provider | null>>;
+    params: ProviderListParams,
+  ) => Promise<IpcResponse<IpcPage<ProviderDto>>>;
+  getAllProviders: (inventoryId: string) => Promise<IpcResponse<ProviderPick[]>>;
+  getProviderById: (id: string) => Promise<IpcResponse<ProviderDto | null>>;
   createProvider: (
     inventoryId: string,
-    provider: Provider,
-  ) => Promise<IpcResponse<Provider>>;
+    provider: ProviderInput,
+  ) => Promise<IpcResponse<ProviderDto>>;
   updateProvider: (
     id: string,
-    provider: Provider,
-  ) => Promise<IpcResponse<Provider>>;
-  deleteProvider: (id: string) => Promise<IpcResponse<Provider>>;
+    provider: ProviderInput,
+  ) => Promise<IpcResponse<ProviderDto>>;
+  deleteProvider: (id: string) => Promise<IpcResponse<ProviderDto>>;
 
   // purchase actions
   getAllPurchasesPaginated: (
@@ -425,18 +435,27 @@ export const backend: BackendApi = {
   createProductBatch: rejectNotImplemented,
   updateProductBatch: rejectNotImplemented,
   deleteProductBatch: rejectNotImplemented,
-  getAllCustomersPaginated: rejectNotImplemented,
-  getAllCustomers: rejectNotImplemented,
-  getCustomerById: rejectNotImplemented,
-  createCustomer: rejectNotImplemented,
-  updateCustomer: rejectNotImplemented,
-  deleteCustomer: rejectNotImplemented,
-  getAllProvidersPaginated: rejectNotImplemented,
-  getAllProviders: rejectNotImplemented,
-  getProviderById: rejectNotImplemented,
-  createProvider: rejectNotImplemented,
-  updateProvider: rejectNotImplemented,
-  deleteProvider: rejectNotImplemented,
+  getAllCustomersPaginated: (inventoryId, params) =>
+    wrapCommandResult(commands.getCustomersPaginated(inventoryId, params)),
+  getAllCustomers: (inventoryId) =>
+    wrapCommandResult(commands.getCustomers(inventoryId)),
+  getCustomerById: (id) =>
+    wrapCommandResult(commands.getCustomerById(id)),
+  createCustomer: (inventoryId, customer) =>
+    wrapCommandResult(commands.createCustomer(inventoryId, customer)),
+  updateCustomer: (id, customer) =>
+    wrapCommandResult(commands.updateCustomer(id, customer)),
+  deleteCustomer: (id) => wrapCommandResult(commands.deleteCustomer(id)),
+  getAllProvidersPaginated: (inventoryId, params) =>
+    wrapCommandResult(commands.getProvidersPaginated(inventoryId, params)),
+  getAllProviders: (inventoryId) =>
+    wrapCommandResult(commands.getProviders(inventoryId)),
+  getProviderById: (id) => wrapCommandResult(commands.getProviderById(id)),
+  createProvider: (inventoryId, provider) =>
+    wrapCommandResult(commands.createProvider(inventoryId, provider)),
+  updateProvider: (id, provider) =>
+    wrapCommandResult(commands.updateProvider(id, provider)),
+  deleteProvider: (id) => wrapCommandResult(commands.deleteProvider(id)),
   getAllPurchasesPaginated: rejectNotImplemented,
   getAllPurchases: rejectNotImplemented,
   getPurchaseById: rejectNotImplemented,

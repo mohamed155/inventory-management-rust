@@ -56,12 +56,6 @@ const bridgeMethods = [
   'createProduct',
   'updateProduct',
   'deleteProduct',
-  'getAllProductBatchesPaginated',
-  'getAllProductBatches',
-  'getProductBatchById',
-  'createProductBatch',
-  'updateProductBatch',
-  'deleteProductBatch',
   'getAllCustomersPaginated',
   'getAllCustomers',
   'getCustomerById',
@@ -74,6 +68,12 @@ const bridgeMethods = [
   'createProvider',
   'updateProvider',
   'deleteProvider',
+  'getAllProductBatchesPaginated',
+  'getAllProductBatches',
+  'getProductBatchById',
+  'createProductBatch',
+  'updateProductBatch',
+  'deleteProductBatch',
   'getAllPurchasesPaginated',
   'getAllPurchases',
   'getPurchaseById',
@@ -130,18 +130,6 @@ const outOfScopeMethods = [
   'createProductBatch',
   'updateProductBatch',
   'deleteProductBatch',
-  'getAllCustomersPaginated',
-  'getAllCustomers',
-  'getCustomerById',
-  'createCustomer',
-  'updateCustomer',
-  'deleteCustomer',
-  'getAllProvidersPaginated',
-  'getAllProviders',
-  'getProviderById',
-  'createProvider',
-  'updateProvider',
-  'deleteProvider',
   'getAllPurchasesPaginated',
   'getAllPurchases',
   'getPurchaseById',
@@ -221,6 +209,47 @@ describe('backend adapter', () => {
     });
   });
 
+  it.each([
+    ['getAllCustomersPaginated', 'get_customers_paginated', ['inventory-1', { page: 2, sort: 'phone', direction: 'desc', filter: { phone: '010' } }], { inventoryId: 'inventory-1', params: { page: 2, sort: 'phone', direction: 'desc', filter: { phone: '010' } } }],
+    ['getAllCustomers', 'get_customers', ['inventory-1'], { inventoryId: 'inventory-1' }],
+    ['getCustomerById', 'get_customer_by_id', ['customer-1'], { id: 'customer-1' }],
+    ['createCustomer', 'create_customer', ['inventory-1', { firstname: 'Ada', lastname: 'Lovelace', phone: '0100', address: 'London' }], { inventoryId: 'inventory-1', input: { firstname: 'Ada', lastname: 'Lovelace', phone: '0100', address: 'London' } }],
+    ['updateCustomer', 'update_customer', ['customer-1', { firstname: 'Ada', lastname: 'Lovelace', phone: '0100', address: 'London' }], { id: 'customer-1', input: { firstname: 'Ada', lastname: 'Lovelace', phone: '0100', address: 'London' } }],
+    ['deleteCustomer', 'delete_customer', ['customer-1'], { id: 'customer-1' }],
+    ['getAllProvidersPaginated', 'get_providers_paginated', ['inventory-1', { page: 2, sort: 'phone', direction: 'asc', filter: { phone: '010' } }], { inventoryId: 'inventory-1', params: { page: 2, sort: 'phone', direction: 'asc', filter: { phone: '010' } } }],
+    ['getAllProviders', 'get_providers', ['inventory-1'], { inventoryId: 'inventory-1' }],
+    ['getProviderById', 'get_provider_by_id', ['provider-1'], { id: 'provider-1' }],
+    ['createProvider', 'create_provider', ['inventory-1', { name: 'Supplier', phone: '0100', address: 'Cairo' }], { inventoryId: 'inventory-1', input: { name: 'Supplier', phone: '0100', address: 'Cairo' } }],
+    ['updateProvider', 'update_provider', ['provider-1', { name: 'Supplier', phone: '0100', address: 'Cairo' }], { id: 'provider-1', input: { name: 'Supplier', phone: '0100', address: 'Cairo' } }],
+    ['deleteProvider', 'delete_provider', ['provider-1'], { id: 'provider-1' }],
+  ] as const)(
+    '%s invokes %s with the contract arguments',
+    async (method, command, args, payload) => {
+      tauri.invoke.mockResolvedValueOnce('result');
+      const invokeMethod = backend[method] as (...args: unknown[]) => Promise<unknown>;
+
+      await expect(invokeMethod(...args)).resolves.toEqual({
+        success: true,
+        data: 'result',
+      });
+      expect(tauri.invoke).toHaveBeenCalledWith(command, payload, undefined);
+    },
+  );
+
+  it('maps PHONE_CONFLICT from customer and provider commands to BackendError', async () => {
+    tauri.invoke.mockRejectedValueOnce({ code: 'PHONE_CONFLICT', detail: null });
+
+    await expect(
+      backend.createCustomer('inventory-1', {
+        firstname: 'Ada',
+        lastname: 'Lovelace',
+      }),
+    ).rejects.toMatchObject({
+      code: 'PHONE_CONFLICT',
+      message: new BackendError('PHONE_CONFLICT').message,
+    });
+  });
+
   it('routes every generated command through the backend adapter', async () => {
     const source = readFileSync(
       new URL('../../../src/lib/bindings.ts', import.meta.url),
@@ -232,9 +261,16 @@ describe('backend adapter', () => {
       ...commandsBlock.matchAll(/^\s*([A-Za-z][A-Za-z0-9]*):/gm),
     ].map((match) => match[1]);
     expect(methodNames.length).toBeGreaterThan(0);
+    const adapterNames: Record<string, string> = {
+      getCustomersPaginated: 'getAllCustomersPaginated',
+      getCustomers: 'getAllCustomers',
+      getProvidersPaginated: 'getAllProvidersPaginated',
+      getProviders: 'getAllProviders',
+    };
     for (const name of methodNames) {
       tauri.invoke.mockResolvedValueOnce(null);
-      const method = backend[name as keyof typeof backend] as (
+      const adapterName = adapterNames[name] ?? name;
+      const method = backend[adapterName as keyof typeof backend] as (
         ...args: never[]
       ) => unknown;
       const result = method();

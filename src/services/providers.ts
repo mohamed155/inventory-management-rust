@@ -1,8 +1,14 @@
 import { unwrap } from '@/lib/ipc.ts';
 import { backend } from '@/lib/backend.ts';
+import type {
+  ProviderInput,
+  ProviderListParams,
+  ProviderPick,
+} from '@/lib/backend.ts';
 import type { DataParams } from '@/models/params.ts';
+import { hydrateDates } from '@/util/hydrate-dates.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
-import type { Provider } from '../../generated/prisma/browser.ts';
+import type { Provider as PrismaProvider } from '../../generated/prisma/browser.ts';
 import type { ProviderWhereInput } from '../../generated/prisma/models/Provider.ts';
 
 const getInventoryId = () =>
@@ -14,21 +20,76 @@ export const providerKeys = {
     ['providers', inventoryId, params] as const,
 };
 
-export const getAllProvidersPaginated = (
-  params: DataParams<Provider, ProviderWhereInput>,
-) => backend.getAllProvidersPaginated(getInventoryId(), params).then(unwrap);
+const readContains = (filter: unknown): string | undefined => {
+  if (typeof filter !== 'object' || filter === null || !('contains' in filter)) {
+    return undefined;
+  }
+  const value = filter.contains;
+  return typeof value === 'string' && value !== '' ? value : undefined;
+};
 
-export const getAllProviders = () =>
+const toListParams = (
+  params: DataParams<PrismaProvider, ProviderWhereInput>,
+): ProviderListParams => {
+  const sortColumns: readonly NonNullable<ProviderListParams['sort']>[] = [
+    'name',
+    'phone',
+    'address',
+  ];
+  const sort = sortColumns.find(
+    (column) => column === params.orderProperty,
+  );
+  const sourceFilter = params.filter;
+  const filter: ProviderListParams['filter'] = {};
+  const name = readContains(sourceFilter?.name);
+  const phone = readContains(sourceFilter?.phone);
+  const address = readContains(sourceFilter?.address);
+  if (name !== undefined) filter.name = name;
+  if (phone !== undefined) filter.phone = phone;
+  if (address !== undefined) filter.address = address;
+
+  return {
+    page: params.page,
+    ...(sort ? { sort } : {}),
+    ...(params.orderDirection ? { direction: params.orderDirection } : {}),
+    filter,
+  };
+};
+
+const toProviderInput = (
+  provider: Pick<PrismaProvider, 'name'> &
+    Partial<Pick<PrismaProvider, 'phone' | 'address'>>,
+): ProviderInput => ({
+  name: provider.name,
+  phone: provider.phone,
+  address: provider.address,
+});
+
+export const getAllProvidersPaginated = (
+  params: DataParams<PrismaProvider, ProviderWhereInput>,
+) =>
+  backend
+    .getAllProvidersPaginated(getInventoryId(), toListParams(params))
+    .then(unwrap)
+    .then((page) => ({ ...page, data: hydrateDates(page.data) }));
+
+export const getAllProviders = (): Promise<ProviderPick[]> =>
   backend.getAllProviders(getInventoryId()).then(unwrap);
 
 export const getProviderById = (id: string) =>
-  backend.getProviderById(id).then(unwrap);
+  backend.getProviderById(id).then(unwrap).then(hydrateDates);
 
-export const createProvider = (provider: Provider) =>
-  backend.createProvider(getInventoryId(), provider).then(unwrap);
+export const createProvider = (provider: PrismaProvider) =>
+  backend
+    .createProvider(getInventoryId(), toProviderInput(provider))
+    .then(unwrap)
+    .then(hydrateDates);
 
-export const updateProvider = (id: string, provider: Provider) =>
-  backend.updateProvider(id, provider).then(unwrap);
+export const updateProvider = (id: string, provider: PrismaProvider) =>
+  backend
+    .updateProvider(id, toProviderInput(provider))
+    .then(unwrap)
+    .then(hydrateDates);
 
 export const deleteProvider = (id: string) =>
-  backend.deleteProvider(id).then(unwrap);
+  backend.deleteProvider(id).then(unwrap).then(hydrateDates);
