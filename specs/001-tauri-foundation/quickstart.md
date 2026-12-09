@@ -63,7 +63,7 @@ bun run tauri dev        # uses <repo>/dev.db
 |---|---------------------------|-------|----------|
 | 1 | Fresh install (US2-1, SC-003) | Delete `dev.db` and its sidecars, then launch | Splash, then the sign-up screen; `app.db.adopted` exists; no backup files; 14 records in `_applied_migrations` |
 | 2 | First account (US3-1) | Sign up | Lands on the dashboard; the user's role is `admin`; the inventory "المخزن الرئيسي" exists and is selected |
-| 3 | Dashboard with unported domains (FR-032) | Look at the dashboard after sign-up | Out-of-scope pages show one translated "not available yet" notice; no "Database error", blank screen or crash |
+| 3 | Dashboard with unported domains (FR-032) | Look at the dashboard after sign-up | Out-of-scope pages open with empty widgets and no notice, "Database error", blank screen or crash; clicking an action on an out-of-scope feature (for example saving a customer) shows one translated "not available yet" notice |
 | 4 | Adoption (US1-1, US1-2) | Copy `electron-latest.db` to `dev.db` with no marker, then launch | One `app.db.backup-adoption-*` file; marker written; every fixture user signs in with the passwords in `credentials.json`; the inventory list matches the fixture |
 | 5 | Repeat launch (US1-4, SC-004) | Launch again | No new backup; `_applied_migrations` and the database's data unchanged (compare a `sqlite3 .dump` before and after) |
 | 6 | Pre-migration backup (US1-5, FR-002a) | 4 times: copy `electron-pre-multi-inventory.db` to `dev.db`, keep an existing `app.db.adopted` marker and the earlier backups in place, then launch | Each launch applies the real pending migrations and adds one `backup-premigration-*`; at most 3 remain; an adoption backup made earlier is still there |

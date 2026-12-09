@@ -358,8 +358,8 @@ contains data in every domain and check that exactly that data is gone.
   or changed layout MUST work right-to-left.
 - **FR-032**: Methods of the current bridge outside this spec's scope (customers, providers, products,
   batches, purchases, sales, dashboard) MAY stay unimplemented. Calling one MUST return a typed
-  "not implemented yet" error that the screen shows as a translated message, never a crash or a
-  blank screen.
+  "not implemented yet" error. A page that only loads data opens empty without a notice; an action the
+  user triggers shows the error as a translated message. Never a crash or a blank screen.
 
 ### Deliberate Differences From the Current App
 
@@ -378,7 +378,7 @@ Per Constitution Principle II, each difference from the current behavior is list
 
 | D9 | Deleting a user who has purchases or sales fails with Prisma's raw English foreign-key error. | Still refused, with a translated message (FR-018a). | Constitution Principles IV and VII; found while planning. |
 | D10 | Other backend failures (record not found, other database errors) show Prisma's raw English text. | A translated generic message with a stable code; details go to the log file (FR-007c, FR-028). | Constitution Principle IV. |
-| D11 | Calls for unported domains work (they are implemented). | During this spec only, they show a translated "not available yet" message (FR-032). | Scope of this spec; each later domain spec restores them. Never shipped to users (constitution cutover gate). |
+| D11 | Calls for unported domains work (they are implemented). | During this spec only, pages that load them open empty and actions on them show a translated "not available yet" message (FR-032). | Scope of this spec; each later domain spec restores them. Never shipped to users (constitution cutover gate). |
 | D12 | The app looks for its data only in the folder Electron's own name rules give. | Probes `Inventory Management` then `inventory-management` until the real folder name is confirmed on an installed copy. | Guards Principle I against the uncertainty in research R4. |
 | D13 | Frontend error reporting is always on, with a DSN written into the code. | On only when a DSN is supplied at build time. | Constitution Secrets rule; error reporting itself is a later spec. |
 | D14 | Migrations have no rollback condition. | A migration that adds new foreign-key violations is rolled back (`DB_MIGRATION_FAILED`). | Part of making migrations atomic safely (D1, research R1); existing violations never block startup. |

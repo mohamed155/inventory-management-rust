@@ -270,9 +270,10 @@ adapter).
   - `signup.tsx` and `user-form-dialog.tsx`: `error.code === 'USERNAME_TAKEN'` replaces the message
     check.
   - `types.d.ts`: the `Window.electronAPI` declaration is removed.
-  - `src/App.tsx` and a small query-client module under `src/lib/`: handle unsupported page-query
-    failures centrally so the page shows one translated "not available yet" notice instead of a
-    generic "Database error".
+  - `src/App.tsx` and a small query-client module under `src/lib/`: handle unsupported
+    failures centrally: a page query that is not supported yet shows nothing and is not retried (the
+    page renders empty), while an action that is not supported yet shows one translated "not available
+    yet" notice. Neither shows a generic "Database error".
 - Out-of-scope methods: the adapter implements them as functions that reject with
   `BackendError('NOT_IMPLEMENTED')`. That is translated through one new key pair: "This feature is not
   available yet" / "هذه الميزة غير متاحة بعد".
