@@ -1,6 +1,6 @@
 use tauri::State;
 
-use crate::db::Db;
+use crate::db::{ipc_count, Db};
 use crate::error::AppError;
 
 use super::repo;
@@ -14,7 +14,12 @@ pub async fn get_providers_paginated(
     params: ProviderListParams,
 ) -> Result<Page<Provider>, AppError> {
     db.run("get_providers_paginated", move |connection| {
-        repo::list_paginated(connection, &inventory_id, &params)
+        let page = repo::list_paginated(connection, &inventory_id, &params)?;
+        let total = ipc_count(i64::from(page.total))?;
+        Ok(Page {
+            data: page.data,
+            total,
+        })
     })
     .await
 }

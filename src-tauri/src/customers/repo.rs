@@ -1,44 +1,258 @@
-use rusqlite::Connection;
+use rusqlite::{params_from_iter, types::Value, Connection, OptionalExtension, Row};
 
+use crate::contacts::{
+    build_filter_clause, classify_constraint, normalize_phone, page_offset, ConstraintKind, Page,
+    SortDirection,
+};
 use crate::error::{AppError, ErrorCode};
+use crate::time;
 
-use super::{Customer, CustomerInput, CustomerListParams, CustomerPick, Page};
+use super::{Customer, CustomerInput, CustomerListParams, CustomerPick, CustomerSort};
 
 pub fn list_paginated(
-    _connection: &Connection,
-    _inventory_id: &str,
-    _params: &CustomerListParams,
+    connection: &Connection,
+    inventory_id: &str,
+    params: &CustomerListParams,
 ) -> Result<Page<Customer>, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+    let offset = page_offset(params.page)?;
+    let filter = build_filter_clause(
+        inventory_id,
+        &[
+            ("firstname", params.filter.firstname.as_deref()),
+            ("lastname", params.filter.lastname.as_deref()),
+            ("phone", params.filter.phone.as_deref()),
+            ("address", params.filter.address.as_deref()),
+        ],
+    );
+    let (sort_column, direction) = match (params.sort, params.direction) {
+        (Some(CustomerSort::Firstname), direction) => ("firstname", direction),
+        (Some(CustomerSort::Lastname), direction) => ("lastname", direction),
+        (Some(CustomerSort::Phone), direction) => ("phone", direction),
+        (Some(CustomerSort::Address), direction) => ("address", direction),
+        (None, _) => ("id", Some(SortDirection::Asc)),
+    };
+    let direction = match direction {
+        Some(SortDirection::Desc) => "DESC",
+        Some(SortDirection::Asc) | None => "ASC",
+    };
+
+    let sql = format!(
+        "SELECT id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt FROM Customer WHERE {} ORDER BY {sort_column} {direction} LIMIT 10 OFFSET ?",
+        filter.sql
+    );
+    let mut parameters: Vec<Value> = filter.params.iter().cloned().map(Value::Text).collect();
+    parameters.push(Value::Integer(i64::from(offset)));
+    let mut statement = connection.prepare(&sql)?;
+    let data = statement
+        .query_map(params_from_iter(parameters.iter()), row_to_customer)?
+        .collect::<rusqlite::Result<Vec<_>>>()?
+        .into_iter()
+        .map(parse_customer_dates)
+        .collect::<Result<Vec<_>, _>>()?;
+
+    let count_sql = format!(
+        "SELECT COUNT(*) FROM (SELECT id FROM Customer WHERE {} LIMIT -1 OFFSET 0)",
+        filter.sql
+    );
+    let total =
+        connection.query_row(&count_sql, params_from_iter(filter.params.iter()), |row| {
+            row.get::<_, i64>(0)
+        })?;
+    let total = i32::try_from(total)
+        .map_err(|_| AppError::internal("customer count exceeds IPC number range"))?;
+
+    Ok(Page { data, total })
+}
+
+fn row_to_customer(row: &Row<'_>) -> rusqlite::Result<Customer> {
+    Ok(Customer {
+        id: row.get(0)?,
+        firstname: row.get(1)?,
+        lastname: row.get(2)?,
+        phone: row.get(3)?,
+        address: row.get(4)?,
+        inventory_id: row.get(5)?,
+        created_at: row.get(6)?,
+        updated_at: row.get(7)?,
+    })
+}
+
+fn parse_customer_dates(mut customer: Customer) -> Result<Customer, AppError> {
+    customer.created_at = parse_date(&customer.created_at)?;
+    customer.updated_at = parse_date(&customer.updated_at)?;
+    Ok(customer)
+}
+
+fn parse_date(value: &str) -> Result<String, AppError> {
+    time::parse_db(&Value::Text(value.to_owned()))
+        .map(time::to_bridge)
+        .map_err(|error| AppError::internal(error.to_string()))
+}
+
+fn fetch_by_id(connection: &Connection, id: &str) -> Result<Option<Customer>, AppError> {
+    connection
+        .query_row(
+            "SELECT id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt FROM Customer WHERE id = ?",
+            [id],
+            row_to_customer,
+        )
+        .optional()?
+        .map(parse_customer_dates)
+        .transpose()
 }
 
 pub fn list_all(
-    _connection: &Connection,
-    _inventory_id: &str,
+    connection: &Connection,
+    inventory_id: &str,
 ) -> Result<Vec<CustomerPick>, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+    let mut statement = connection.prepare(
+        "SELECT id, firstname, lastname FROM Customer WHERE inventoryId = ? LIMIT -1 OFFSET 0",
+    )?;
+    let rows = statement.query_map([inventory_id], |row| {
+        Ok(CustomerPick {
+            id: row.get(0)?,
+            firstname: row.get(1)?,
+            lastname: row.get(2)?,
+        })
+    })?;
+    rows.collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(Into::into)
 }
 
-pub fn get_by_id(_connection: &Connection, _id: &str) -> Result<Option<Customer>, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+pub fn get_by_id(connection: &Connection, id: &str) -> Result<Option<Customer>, AppError> {
+    fetch_by_id(connection, id)
 }
 
 pub fn create(
-    _connection: &Connection,
-    _inventory_id: &str,
-    _input: &CustomerInput,
+    connection: &Connection,
+    inventory_id: &str,
+    input: &CustomerInput,
 ) -> Result<Customer, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+    with_immediate_transaction(connection, map_create_error, || {
+        let phone = normalize_phone(input.phone.as_deref());
+        if let Some(phone) = phone.as_deref() {
+            let exists: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM Customer WHERE inventoryId = ? AND phone = ?)",
+                (inventory_id, phone),
+                |row| row.get(0),
+            )?;
+            if exists {
+                return Err(AppError::new(ErrorCode::PhoneConflict));
+            }
+        }
+
+        let id = uuid::Uuid::new_v4().to_string();
+        let now = time::current_db_time();
+        let result = connection.execute(
+            "INSERT INTO Customer (id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (&id, &input.firstname, &input.lastname, phone, &input.address, inventory_id, &now, &now),
+        );
+        if let Err(error) = result {
+            return Err(map_create_error(error));
+        }
+        fetch_by_id(connection, &id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))
+    })
 }
 
 pub fn update(
-    _connection: &Connection,
-    _id: &str,
-    _input: &CustomerInput,
+    connection: &Connection,
+    id: &str,
+    input: &CustomerInput,
 ) -> Result<Customer, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+    with_immediate_transaction(connection, map_write_error, || {
+        let existing = connection
+            .query_row(
+                "SELECT inventoryId FROM Customer WHERE id = ?",
+                [id],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        let inventory_id = existing.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+        let phone = normalize_phone(input.phone.as_deref());
+        if let Some(phone) = phone.as_deref() {
+            let exists: bool = connection.query_row(
+                "SELECT EXISTS(SELECT 1 FROM Customer WHERE inventoryId = ? AND phone = ? AND id <> ?)",
+                (&inventory_id, phone, id),
+                |row| row.get(0),
+            )?;
+            if exists {
+                return Err(AppError::new(ErrorCode::PhoneConflict));
+            }
+        }
+
+        let now = time::current_db_time();
+        let result = connection.execute(
+            "UPDATE Customer SET firstname = ?, lastname = ?, phone = ?, address = ?, updatedAt = ? WHERE id = ?",
+            (&input.firstname, &input.lastname, phone, &input.address, &now, id),
+        );
+        if let Err(error) = result {
+            return Err(map_write_error(error));
+        }
+        fetch_by_id(connection, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))
+    })
 }
 
-pub fn delete(_connection: &Connection, _id: &str) -> Result<Customer, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+fn with_immediate_transaction<T>(
+    connection: &Connection,
+    map_commit_error: fn(rusqlite::Error) -> AppError,
+    operation: impl FnOnce() -> Result<T, AppError>,
+) -> Result<T, AppError> {
+    connection.execute_batch("BEGIN IMMEDIATE")?;
+    match operation() {
+        Ok(value) => match connection.execute_batch("COMMIT") {
+            Ok(()) => Ok(value),
+            Err(error) => {
+                let _ = connection.execute_batch("ROLLBACK");
+                Err(map_commit_error(error))
+            }
+        },
+        Err(error) => {
+            let _ = connection.execute_batch("ROLLBACK");
+            Err(error)
+        }
+    }
+}
+
+fn map_create_error(error: rusqlite::Error) -> AppError {
+    match classify_constraint(&error) {
+        Some(ConstraintKind::Unique) => AppError::new(ErrorCode::PhoneConflict),
+        Some(ConstraintKind::ForeignKey) => AppError::new(ErrorCode::NotFound),
+        None => error.into(),
+    }
+}
+
+fn map_write_error(error: rusqlite::Error) -> AppError {
+    match classify_constraint(&error) {
+        Some(ConstraintKind::Unique) => AppError::new(ErrorCode::PhoneConflict),
+        Some(ConstraintKind::ForeignKey) => AppError::new(ErrorCode::CustomerHasSales),
+        None if error.to_string() == "FOREIGN KEY constraint failed" => {
+            AppError::new(ErrorCode::CustomerHasSales)
+        }
+        None => error.into(),
+    }
+}
+
+pub fn delete(connection: &Connection, id: &str) -> Result<Customer, AppError> {
+    with_immediate_transaction(connection, map_write_error, || {
+        if fetch_by_id(connection, id)?.is_none() {
+            return Err(AppError::new(ErrorCode::NotFound));
+        }
+        let has_sales: bool = connection.query_row(
+            "SELECT EXISTS (SELECT 1 FROM Sale WHERE customerId = ?)",
+            [id],
+            |row| row.get(0),
+        )?;
+        if has_sales {
+            return Err(AppError::new(ErrorCode::CustomerHasSales));
+        }
+
+        let deleted = connection.query_row(
+            "DELETE FROM Customer WHERE id = ? RETURNING id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt",
+            [id],
+            row_to_customer,
+        );
+        deleted
+            .map_err(map_write_error)
+            .and_then(parse_customer_dates)
+    })
 }

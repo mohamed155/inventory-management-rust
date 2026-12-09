@@ -1,44 +1,312 @@
-use rusqlite::Connection;
+use rusqlite::types::Value;
+use rusqlite::{
+    params, params_from_iter, Connection, OptionalExtension, Row, Transaction, TransactionBehavior,
+};
+use uuid::Uuid;
 
+use crate::contacts::{self, ConstraintKind, FilterClause, Page};
 use crate::error::{AppError, ErrorCode};
+use crate::time;
 
-use super::{Page, Provider, ProviderInput, ProviderListParams, ProviderPick};
+use super::{
+    Provider, ProviderFilter, ProviderInput, ProviderListParams, ProviderPick, ProviderSort,
+};
 
+struct ProviderRecord {
+    id: String,
+    name: String,
+    phone: Option<String>,
+    address: Option<String>,
+    inventory_id: String,
+    created_at: String,
+    updated_at: String,
+}
+
+fn read_record(row: &Row<'_>) -> rusqlite::Result<ProviderRecord> {
+    Ok(ProviderRecord {
+        id: row.get(0)?,
+        name: row.get(1)?,
+        phone: row.get(2)?,
+        address: row.get(3)?,
+        inventory_id: row.get(4)?,
+        created_at: row.get(5)?,
+        updated_at: row.get(6)?,
+    })
+}
+
+fn bridge_record(record: ProviderRecord) -> Result<Provider, AppError> {
+    let created_at = time::parse_db(&Value::Text(record.created_at))
+        .map(time::to_bridge)
+        .map_err(|error| AppError::with_detail(ErrorCode::Database, error.to_string()))?;
+    let updated_at = time::parse_db(&Value::Text(record.updated_at))
+        .map(time::to_bridge)
+        .map_err(|error| AppError::with_detail(ErrorCode::Database, error.to_string()))?;
+    Ok(Provider {
+        id: record.id,
+        name: record.name,
+        phone: record.phone,
+        address: record.address,
+        inventory_id: record.inventory_id,
+        created_at,
+        updated_at,
+    })
+}
+
+fn get_record(connection: &Connection, id: &str) -> Result<Option<Provider>, AppError> {
+    connection
+        .query_row(
+            "SELECT id, name, phone, address, inventoryId, createdAt, updatedAt \
+             FROM Provider WHERE id = ?1",
+            [id],
+            read_record,
+        )
+        .optional()?
+        .map(bridge_record)
+        .transpose()
+}
+
+fn filter_clause(inventory_id: &str, filter: &ProviderFilter) -> FilterClause {
+    contacts::build_filter_clause(
+        inventory_id,
+        &[
+            ("name", filter.name.as_deref()),
+            ("phone", filter.phone.as_deref()),
+            ("address", filter.address.as_deref()),
+        ],
+    )
+}
+
+fn sort_clause(sort: Option<ProviderSort>, direction: Option<contacts::SortDirection>) -> String {
+    let column = match sort {
+        Some(ProviderSort::Name) => Some("name"),
+        Some(ProviderSort::Phone) => Some("phone"),
+        Some(ProviderSort::Address) => Some("address"),
+        None => None,
+    };
+    let direction = match direction {
+        Some(contacts::SortDirection::Asc) => Some("ASC"),
+        Some(contacts::SortDirection::Desc) => Some("DESC"),
+        None => None,
+    };
+    match (column, direction) {
+        (Some(column), Some(direction)) => format!("{column} {direction}"),
+        _ => "id ASC".to_owned(),
+    }
+}
+
+fn filter_values(clause: &FilterClause) -> Vec<Value> {
+    clause.params.iter().cloned().map(Value::Text).collect()
+}
+
+/// Returns one inventory-scoped provider page and the matching total count.
 pub fn list_paginated(
-    _connection: &Connection,
-    _inventory_id: &str,
-    _params: &ProviderListParams,
+    connection: &Connection,
+    inventory_id: &str,
+    params: &ProviderListParams,
 ) -> Result<Page<Provider>, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+    let offset = contacts::page_offset(params.page)?;
+    let clause = filter_clause(inventory_id, &params.filter);
+    let sort = sort_clause(params.sort, params.direction);
+    let offset_parameter = clause.params.len() + 1;
+    let sql = format!(
+        "SELECT id, name, phone, address, inventoryId, createdAt, updatedAt \
+         FROM Provider WHERE {} ORDER BY {sort} LIMIT 10 OFFSET ?{offset_parameter}",
+        clause.sql
+    );
+    let mut values = filter_values(&clause);
+    values.push(Value::Integer(i64::from(offset)));
+    let mut statement = connection.prepare(&sql)?;
+    let records = statement
+        .query_map(params_from_iter(values.iter()), read_record)?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let count_sql = format!(
+        "SELECT COUNT(*) FROM (SELECT id FROM Provider WHERE {} LIMIT -1 OFFSET 0)",
+        clause.sql
+    );
+    let total: i64 =
+        connection.query_row(&count_sql, params_from_iter(clause.params.iter()), |row| {
+            row.get(0)
+        })?;
+    let total = i32::try_from(total)
+        .map_err(|_| AppError::internal("provider count exceeds IPC number range"))?;
+
+    Ok(Page {
+        data: records
+            .into_iter()
+            .map(bridge_record)
+            .collect::<Result<Vec<_>, _>>()?,
+        total,
+    })
 }
 
+/// Lists the provider picker rows in the inventory index's natural row order.
 pub fn list_all(
-    _connection: &Connection,
-    _inventory_id: &str,
+    connection: &Connection,
+    inventory_id: &str,
 ) -> Result<Vec<ProviderPick>, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+    let mut statement = connection
+        .prepare("SELECT id, name FROM Provider WHERE inventoryId = ?1 LIMIT -1 OFFSET 0")?;
+    let rows = statement
+        .query_map([inventory_id], |row| {
+            Ok(ProviderPick {
+                id: row.get(0)?,
+                name: row.get(1)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(rows)
 }
 
-pub fn get_by_id(_connection: &Connection, _id: &str) -> Result<Option<Provider>, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+/// Looks up a provider by id without inventory scoping, matching the current app.
+pub fn get_by_id(connection: &Connection, id: &str) -> Result<Option<Provider>, AppError> {
+    get_record(connection, id)
 }
 
+fn has_phone_conflict(
+    connection: &Connection,
+    inventory_id: &str,
+    phone: &str,
+    except_id: Option<&str>,
+) -> Result<bool, AppError> {
+    let found = if let Some(except_id) = except_id {
+        connection
+            .query_row(
+                "SELECT 1 FROM Provider WHERE inventoryId = ?1 AND phone = ?2 AND id <> ?3 LIMIT 1",
+                params![inventory_id, phone, except_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some()
+    } else {
+        connection
+            .query_row(
+                "SELECT 1 FROM Provider WHERE inventoryId = ?1 AND phone = ?2 LIMIT 1",
+                params![inventory_id, phone],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some()
+    };
+    Ok(found)
+}
+
+fn map_write_error(error: rusqlite::Error, foreign_key_code: ErrorCode) -> AppError {
+    let foreign_key_message = error.to_string() == "FOREIGN KEY constraint failed";
+    match contacts::classify_constraint(&error) {
+        Some(ConstraintKind::Unique) => AppError::new(ErrorCode::PhoneConflict),
+        Some(ConstraintKind::ForeignKey) => AppError::new(foreign_key_code),
+        None if foreign_key_message => AppError::new(foreign_key_code),
+        None => AppError::from(error),
+    }
+}
+
+/// Creates a provider with the current app's phone normalization and conflict rules.
 pub fn create(
-    _connection: &Connection,
-    _inventory_id: &str,
-    _input: &ProviderInput,
+    connection: &Connection,
+    inventory_id: &str,
+    input: &ProviderInput,
 ) -> Result<Provider, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let phone = contacts::normalize_phone(input.phone.as_deref());
+    if let Some(phone) = phone.as_deref() {
+        if has_phone_conflict(&transaction, inventory_id, phone, None)? {
+            return Err(AppError::new(ErrorCode::PhoneConflict));
+        }
+    }
+    let id = Uuid::new_v4().to_string();
+    let created_at = time::current_db_time();
+    let updated_at = created_at.clone();
+    if let Err(error) = transaction.execute(
+        "INSERT INTO Provider (id, name, phone, address, inventoryId, createdAt, updatedAt) \
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+        params![
+            id,
+            input.name,
+            phone,
+            input.address,
+            inventory_id,
+            created_at,
+            updated_at
+        ],
+    ) {
+        return Err(map_write_error(error, ErrorCode::NotFound));
+    }
+    let provider =
+        get_record(&transaction, &id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    transaction.commit()?;
+    Ok(provider)
 }
 
+/// Updates a provider while preserving its inventory and created timestamp.
 pub fn update(
-    _connection: &Connection,
-    _id: &str,
-    _input: &ProviderInput,
+    connection: &Connection,
+    id: &str,
+    input: &ProviderInput,
 ) -> Result<Provider, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let inventory_id: Option<String> = transaction
+        .query_row(
+            "SELECT inventoryId FROM Provider WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    let inventory_id = inventory_id.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    let phone = contacts::normalize_phone(input.phone.as_deref());
+    if let Some(phone) = phone.as_deref() {
+        if has_phone_conflict(&transaction, &inventory_id, phone, Some(id))? {
+            return Err(AppError::new(ErrorCode::PhoneConflict));
+        }
+    }
+    let updated_at = time::current_db_time();
+    if let Err(error) = transaction.execute(
+        "UPDATE Provider SET name = ?1, phone = ?2, address = ?3, updatedAt = ?4 WHERE id = ?5",
+        params![input.name, phone, input.address, updated_at, id],
+    ) {
+        return Err(map_write_error(error, ErrorCode::Database));
+    }
+    let provider =
+        get_record(&transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    transaction.commit()?;
+    Ok(provider)
 }
 
-pub fn delete(_connection: &Connection, _id: &str) -> Result<Provider, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+/// Deletes an unreferenced provider and returns its deleted row.
+pub fn delete(connection: &Connection, id: &str) -> Result<Provider, AppError> {
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    if get_record(&transaction, id)?.is_none() {
+        return Err(AppError::new(ErrorCode::NotFound));
+    }
+    let has_purchases: bool = transaction.query_row(
+        "SELECT EXISTS (SELECT 1 FROM Purchase WHERE providerId = ?1)",
+        [id],
+        |row| row.get(0),
+    )?;
+    if has_purchases {
+        return Err(AppError::new(ErrorCode::ProviderHasPurchases));
+    }
+
+    let records = {
+        let mut statement = transaction.prepare(
+            "DELETE FROM Provider WHERE id = ?1 \
+             RETURNING id, name, phone, address, inventoryId, createdAt, updatedAt",
+        )?;
+        let query_result = statement.query_map([id], read_record);
+        match query_result {
+            Ok(records) => records.collect::<rusqlite::Result<Vec<_>>>(),
+            Err(error) => Err(error),
+        }
+    };
+    let record = match records {
+        Ok(mut records) => records
+            .pop()
+            .ok_or_else(|| AppError::new(ErrorCode::NotFound))?,
+        Err(error) => return Err(map_write_error(error, ErrorCode::ProviderHasPurchases)),
+    };
+    let deleted = bridge_record(record)?;
+    transaction
+        .commit()
+        .map_err(|error| map_write_error(error, ErrorCode::ProviderHasPurchases))?;
+    Ok(deleted)
 }
