@@ -665,3 +665,69 @@ fn provider_history_query_uses_inventory_provider_filters_and_date_order() {
         ]
     );
 }
+
+/// SC-004: the table row, the provider history entry and the sum of the items give the same
+/// total cost, remaining and status for every purchase of the fixture.
+#[test]
+fn list_row_provider_history_and_item_sum_agree_for_every_purchase() {
+    let (_path, db, golden) = fixture();
+    let connection = db.0.lock().unwrap();
+    let mut checked = 0;
+    for inventory in &golden.inventories {
+        let mut rows = Vec::new();
+        for page in 1..=10 {
+            let result = list::list_paginated(
+                &connection,
+                &inventory.id,
+                &params_with(PurchaseFilter::default(), None, None, page),
+            )
+            .unwrap();
+            rows.extend(result.data);
+            if rows.len() >= result.total as usize {
+                break;
+            }
+        }
+        let mut history = HashMap::new();
+        for provider_id in rows
+            .iter()
+            .map(|row| row.provider_id.clone())
+            .collect::<std::collections::BTreeSet<_>>()
+        {
+            for entry in
+                list::get_provider_purchases(&connection, &inventory.id, &provider_id).unwrap()
+            {
+                history.insert(entry.id.clone(), entry);
+            }
+        }
+        for row in &rows {
+            let items = list::get_purchase_items(&connection, &row.id).unwrap();
+            let item_total: f64 = items
+                .iter()
+                .map(|item| item.unit_price * f64::from(item.quantity))
+                .sum();
+            let item_remaining = item_total - row.discount - row.paid_amount;
+            let item_status = if item_remaining < 0.005 {
+                PurchaseStatus::Paid
+            } else {
+                PurchaseStatus::Partial
+            };
+            let entry = history
+                .get(&row.id)
+                .unwrap_or_else(|| panic!("purchase {} missing from provider history", row.id));
+            assert_close(row.total_cost, item_total, &row.id);
+            assert_close(entry.total_cost, row.total_cost, &row.id);
+            assert_close(row.remaining_cost, item_remaining, &row.id);
+            assert_close(entry.remaining_cost, row.remaining_cost, &row.id);
+            assert_eq!(row.status, item_status, "row status {}", row.id);
+            assert_eq!(entry.status, row.status, "history status {}", row.id);
+            assert_eq!(
+                items.len() as i32,
+                row.items_count,
+                "items count {}",
+                row.id
+            );
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 35);
+}

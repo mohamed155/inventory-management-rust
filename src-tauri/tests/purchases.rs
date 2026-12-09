@@ -18,7 +18,8 @@
  * - "decreases batch stock..." -> update_decreases_batch_stock_when_quantity_is_reduced_within_headroom
  * - "allows a reduction down to exactly..." -> update_allows_a_reduction_to_the_already_sold_floor
  * - "rejects a reduction below..." -> update_rejects_reduction_below_sold_floor_with_detail_and_rolls_back
- * - "reports the reduction floor..." -> update_reduction_to_eight_leaves_one_unit_after_seven_were_sold
+ * - "reports the reduction floor..." -> update_reports_the_reduction_floor_not_remaining_stock
+ * - (spec US2 scenario 3, extra) -> update_reduction_to_eight_leaves_one_unit_after_seven_were_sold
  * - "moves stock between batches..." -> update_moves_stock_between_batches_when_line_dates_change
  * - "updates the purchase scalar fields" and "replaces purchase items..." -> update_replaces_items_and_updates_header_fields
  * - "creates a brand new product added during an edit" -> update_creates_inline_product_and_provider_in_the_same_operation
@@ -28,8 +29,14 @@
  * - "does not delete ... stock has already been sold" -> delete_rejects_when_shared_batch_stock_is_less_than_purchase_lines
  * Extra write tests cover inventory scoping, rollback at each SQL write, date/storage parity,
  * concurrent sale reconciliation, legacy batch keys, input shape, and golden operation replay.
- * TODO: read-lane tests map getAllPurchasesPaginated, getAllPurchaseItems, and
- * getProviderPurchases (handled in purchases_list.rs).
+ * getAllPurchaseItems:
+ * - "returns joined product and batch data..." -> purchases_list.rs
+ *   purchase_items_replay_every_golden_case_as_flat_merged_rows
+ * getAllPurchasesPaginated:
+ * - "returns page 1 of 10 with correct total" -> purchases_list.rs
+ *   paginated_purchase_list_replays_every_golden_case_and_computed_row (first page size and total)
+ * The payment test is translated to the add semantics of D7 (research R9): the entered amount is
+ * added to the paid amount instead of replacing it. 24 of 24 tests are mapped.
  */
 
 mod common;
@@ -1053,6 +1060,50 @@ fn update_rejects_reduction_below_sold_floor_with_detail_and_rolls_back() {
     .unwrap_err();
     assert_eq!(error.code, ErrorCode::InsufficientStock);
     assert_eq!(error.detail.as_deref(), Some("purchases-product-main:7"));
+    assert_eq!(common::purchases_snapshot(&connection).unwrap(), before);
+}
+
+#[test]
+fn update_reports_the_reduction_floor_not_remaining_stock() {
+    let (_path, db) = common::purchases_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let purchase = seed_purchase(
+        &connection,
+        PRODUCT_MAIN,
+        100,
+        Some(TEST_PRODUCTION_DATE),
+        Some(TEST_EXPIRATION_DATE),
+    );
+    connection
+        .execute(
+            "UPDATE ProductBatch SET quantity = 30 WHERE productId=?1 AND productionDate=?2 AND expirationDate=?3",
+            params![PRODUCT_MAIN, TEST_PRODUCTION_STORAGE, TEST_EXPIRATION_STORAGE],
+        )
+        .unwrap();
+    let before = common::purchases_snapshot(&connection).unwrap();
+    let error = purchases::write::update_with_items(
+        &connection,
+        INVENTORY_A,
+        &purchase.id,
+        &edit_input(
+            &purchase,
+            Some(PROVIDER_A),
+            100.0,
+            Some(0.0),
+            vec![line(
+                Some(PRODUCT_MAIN),
+                None,
+                None,
+                50,
+                10.0,
+                Some(TEST_PRODUCTION_DATE),
+                Some(TEST_EXPIRATION_DATE),
+            )],
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::InsufficientStock);
+    assert_eq!(error.detail.as_deref(), Some("purchases-product-main:70"));
     assert_eq!(common::purchases_snapshot(&connection).unwrap(), before);
 }
 
