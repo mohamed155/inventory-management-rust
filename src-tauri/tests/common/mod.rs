@@ -10,6 +10,8 @@ use rusqlite::Connection;
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 
+use inventory_management::db::Db;
+
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Debug, Deserialize)]
@@ -17,6 +19,74 @@ pub struct Credential {
     pub username: String,
     pub password: String,
     pub role: String,
+}
+
+// contacts-golden.json schema: inventoryA/inventoryB, then customers/providers with list `cases`
+// (inventoryId, closed params {page, sort, direction, filter}, ordered expectedIds, total),
+// per-inventory `pickers` (ordered ids), and existing/missing `lookups`. Params and expectations
+// deserialize only to plain strings, numbers, arrays and nulls for use by later domain tests.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactsGolden {
+    pub inventory_a: String,
+    pub inventory_b: String,
+    pub customers: ContactsGoldenDomain,
+    pub providers: ContactsGoldenDomain,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactsGoldenDomain {
+    pub cases: Vec<ContactsGoldenCase>,
+    pub pickers: Vec<ContactsGoldenPicker>,
+    pub lookups: Vec<ContactsGoldenLookup>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactsGoldenCase {
+    pub inventory_id: String,
+    pub params: ContactsGoldenParams,
+    pub expected_ids: Vec<String>,
+    pub total: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactsGoldenParams {
+    pub page: u32,
+    pub sort: Option<String>,
+    pub direction: Option<String>,
+    pub filter: BTreeMap<String, Option<String>>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactsGoldenPicker {
+    pub inventory_id: String,
+    pub expected_ids: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactsGoldenLookup {
+    pub id: String,
+    pub expected_id: Option<String>,
+}
+
+pub fn contacts_fixture() -> Result<(PathBuf, Db), String> {
+    let path = copy_fixture("electron-contacts.db").map_err(|error| error.to_string())?;
+    let db = Db::open_existing(&path).map_err(|error| format!("{error:?}"))?;
+    Ok((path, db))
+}
+
+pub fn contacts_golden() -> io::Result<ContactsGolden> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("contacts-golden.json");
+    let contents = fs::read(path)?;
+    serde_json::from_slice(&contents).map_err(io::Error::other)
 }
 
 pub fn temp_dir() -> io::Result<PathBuf> {
