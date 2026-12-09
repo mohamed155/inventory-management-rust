@@ -9,6 +9,13 @@ import type {
   Inventory as InventoryBinding,
   NewUser,
   Page as IpcPage,
+  PurchaseInput_Deserialize as PurchaseInput,
+  PurchaseListParams_Deserialize as PurchaseListParams,
+  PurchaseRow as PurchaseRowDto,
+  PurchasePaymentInput as PurchasePaymentInput,
+  Purchase as PurchaseDto,
+  PurchaseItemRow_Serialize as PurchaseItemRowDto,
+  ProviderPurchase as ProviderPurchaseDto,
   ProductBatchInput_Deserialize as ProductBatchInput,
   ProductBatchListParams_Deserialize as ProductBatchListParams,
   ProductBatch_Serialize as ProductBatchDto,
@@ -33,6 +40,14 @@ export type {
   Inventory as InventoryDto,
   NewUser,
   Page as IpcPage,
+  PurchaseInput_Deserialize as PurchaseInput,
+  PurchaseListParams_Deserialize as PurchaseListParams,
+  PurchaseRow as PurchaseRowDto,
+  PurchaseStatus,
+  PurchasePaymentInput as PurchasePaymentInput,
+  Purchase as PurchaseDto,
+  PurchaseItemRow_Serialize as PurchaseItemRowDto,
+  ProviderPurchase as ProviderPurchaseDto,
   ProductBatchInput_Deserialize as ProductBatchInput,
   ProductBatchListParams_Deserialize as ProductBatchListParams,
   ProductBatch_Serialize as ProductBatchDto,
@@ -54,20 +69,16 @@ import { listen } from '@tauri-apps/api/event';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { BackendError, isBackendErrorCode } from './backend-errors.ts';
 import type { DataParams } from '@/models/params.ts';
-import type { PurchaseFormData } from '@/models/purchase-form.ts';
-import type { PurchasesListResult } from '@/models/purchases-list-result.ts';
+import type { Purchase as LegacyPurchase } from '../../generated/prisma/browser.ts';
 import type { SaleFormData } from '@/models/sales-form.ts';
 import type { SalesListResult } from '@/models/sales-list-result.ts';
 import type {
   Product,
   ProductBatch,
-  Purchase,
-  PurchaseItem,
   Sale,
   SaleItem,
 } from '../../generated/prisma/browser.ts';
 import type { ProductWhereInput } from '../../generated/prisma/models/Product.ts';
-import type { PurchaseWhereInput } from '../../generated/prisma/models/Purchase.ts';
 import type { SaleWhereInput } from '../../generated/prisma/models/Sale.ts';
 
 export interface BackendApi {
@@ -244,52 +255,33 @@ export interface BackendApi {
   // purchase actions
   getAllPurchasesPaginated: (
     inventoryId: string,
-    params: DataParams<
-      Purchase,
-      PurchaseWhereInput & {
-        itemsCount?: number;
-        totalCost?: number;
-        remainingCost?: number;
-      }
-    >,
-  ) => Promise<IpcResponse<{ data: PurchasesListResult[]; total: number }>>;
+    params: PurchaseListParams,
+  ) => Promise<IpcResponse<IpcPage<PurchaseRowDto>>>;
   getAllPurchases: (
     inventoryId: string,
-  ) => Promise<IpcResponse<Pick<Purchase, 'id' | 'name'>[]>>;
-  getPurchaseById: (id: string) => Promise<IpcResponse<Purchase | null>>;
+  ) => Promise<IpcResponse<Pick<LegacyPurchase, 'id' | 'name'>[]>>;
+  getPurchaseById: (id: string) => Promise<IpcResponse<LegacyPurchase | null>>;
   createPurchase: (
     inventoryId: string,
-    purchase: PurchaseFormData,
-  ) => Promise<IpcResponse<Purchase>>;
+    purchase: PurchaseInput,
+  ) => Promise<IpcResponse<PurchaseDto>>;
   updatePurchase: (
     id: string,
-    purchase: Partial<Purchase>,
-  ) => Promise<IpcResponse<Purchase>>;
+    payment: PurchasePaymentInput,
+  ) => Promise<IpcResponse<PurchaseDto>>;
   updatePurchaseWithItems: (
     inventoryId: string,
     id: string,
-    purchase: PurchaseFormData,
-  ) => Promise<IpcResponse<Purchase>>;
-  deletePurchase: (id: string) => Promise<IpcResponse<Purchase>>;
+    purchase: PurchaseInput,
+  ) => Promise<IpcResponse<PurchaseDto>>;
+  deletePurchase: (id: string) => Promise<IpcResponse<PurchaseDto>>;
   getAllPurchaseItems: (
     purchaseId: string,
-  ) => Promise<IpcResponse<(PurchaseItem & Product & ProductBatch)[]>>;
+  ) => Promise<IpcResponse<PurchaseItemRowDto[]>>;
   getPurchasesByProviderId: (
     inventoryId: string,
     providerId: string,
-  ) => Promise<
-    IpcResponse<
-      {
-        id: string;
-        date: Date;
-        payDueDate: Date;
-        totalCost: number;
-        paidAmount: number;
-        remainingCost: number;
-        items: { name: string; quantity: number }[];
-      }[]
-    >
-  >;
+  ) => Promise<IpcResponse<ProviderPurchaseDto[]>>;
 
   // sales actions
   getAllSalesPaginated: (
@@ -340,6 +332,11 @@ export interface BackendApi {
 }
 
 const toBackendError = (error: unknown): BackendError => {
+  const detail =
+    typeof error === 'object' && error !== null && 'detail' in error &&
+    typeof error.detail === 'string'
+      ? error.detail
+      : undefined;
   const code =
     typeof error === 'object' &&
     error !== null &&
@@ -348,7 +345,7 @@ const toBackendError = (error: unknown): BackendError => {
     isBackendErrorCode(error.code)
       ? error.code
       : 'INTERNAL';
-  return new BackendError(code);
+  return new BackendError(code, detail);
 };
 
 const runCommand = async <T>(command: Promise<T>): Promise<T> => {
@@ -468,31 +465,21 @@ export const backend: BackendApi = {
   updateProvider: (id, provider) =>
     wrapCommandResult(commands.updateProvider(id, provider)),
   deleteProvider: (id) => wrapCommandResult(commands.deleteProvider(id)),
-  // Temporary casts: the purchase adapter types still use Prisma shapes until each
-  // story (specs/004-purchases T011, T015, T019, T023, T027, T031, T035) moves them.
   getAllPurchasesPaginated: (inventoryId, params) =>
-    wrapCommandResult(
-      commands.getPurchasesPaginated(inventoryId, params as never),
-    ) as never,
+    wrapCommandResult(commands.getPurchasesPaginated(inventoryId, params)),
   getAllPurchases: rejectNotImplemented,
   getPurchaseById: rejectNotImplemented,
   createPurchase: (inventoryId, purchase) =>
-    wrapCommandResult(
-      commands.createPurchase(inventoryId, purchase as never),
-    ) as never,
+    wrapCommandResult(commands.createPurchase(inventoryId, purchase)),
   updatePurchase: (id, payment) =>
     wrapCommandResult(commands.updatePurchase(id, payment)),
   updatePurchaseWithItems: (inventoryId, id, purchase) =>
-    wrapCommandResult(
-      commands.updatePurchaseWithItems(inventoryId, id, purchase as never),
-    ) as never,
+    wrapCommandResult(commands.updatePurchaseWithItems(inventoryId, id, purchase)),
   deletePurchase: (id) => wrapCommandResult(commands.deletePurchase(id)),
   getAllPurchaseItems: (purchaseId) =>
     wrapCommandResult(commands.getPurchaseItems(purchaseId)),
   getPurchasesByProviderId: (inventoryId, providerId) =>
-    wrapCommandResult(
-      commands.getProviderPurchases(inventoryId, providerId),
-    ) as never,
+    wrapCommandResult(commands.getProviderPurchases(inventoryId, providerId)),
   getAllSalesPaginated: rejectNotImplemented,
   getAllSales: rejectNotImplemented,
   getSaleById: rejectNotImplemented,

@@ -37,7 +37,6 @@ import { isPhoneConflictError } from '@/util/phone.ts';
 import { toPurchaseEditData } from '@/util/purchase-edit-data.ts';
 import { parseInsufficientStockError } from '@/util/stock-error.ts';
 import type { Purchase } from '../../generated/prisma/browser.ts';
-import type { PurchaseWhereInput } from '../../generated/prisma/models/Purchase.ts';
 
 function Purchases() {
   const { t } = useTranslation();
@@ -92,20 +91,22 @@ function Purchases() {
     return {
       date: date
         ? {
-            gte: startOfDay(new Date(date as string)),
-            lte: endOfDay(new Date(date as string)),
+            from: startOfDay(new Date(date as string)),
+            to: endOfDay(new Date(date as string)),
           }
         : undefined,
-      providerName: providerName ? { contains: providerName } : undefined,
-      itemsCount: itemsCount ? { equals: Number(itemsCount) } : undefined,
-      totalCost: totalCost ? { equals: Number(totalCost) } : undefined,
-      paidAmount: paidAmount ? { equals: Number(paidAmount) } : undefined,
-      remainingCost: remainingCost
-        ? Number(remainingCost)
-        : status === t('Paid')
-          ? 0
-          : undefined,
-    } as PurchaseWhereInput;
+      providerName: providerName ? String(providerName) : undefined,
+      itemsCount: itemsCount ? String(itemsCount) : undefined,
+      totalCost: totalCost ? String(totalCost) : undefined,
+      paidAmount: paidAmount ? String(paidAmount) : undefined,
+      remainingCost: remainingCost ? String(remainingCost) : undefined,
+      status:
+        status === t('Paid')
+          ? 'paid'
+          : status === t('Partial')
+            ? 'partial'
+            : undefined,
+    };
   }, [filtering, t]);
 
   const { data, refetch: refetchPurchases } = useQuery({
@@ -120,7 +121,7 @@ function Purchases() {
       getAllPurchasesPaginated({
         page: pagination.pageIndex + 1,
         orderProperty:
-          sorting.length > 0 ? (sorting[0].id as keyof Purchase) : undefined,
+          sorting.length > 0 ? String(sorting[0].id) : undefined,
         orderDirection:
           sorting.length > 0 ? (sorting[0].desc ? 'desc' : 'asc') : undefined,
         filter,
@@ -135,9 +136,14 @@ function Purchases() {
         variant: 'destructive',
       });
       if (confirmDelete) {
-        deletePurchase(id).then(() => {
-          refetchPurchases();
-        });
+        try {
+          await deletePurchase(id);
+        } catch (error) {
+          toast.error(
+            error instanceof Error ? error.message : t('Failed to delete purchase'),
+          );
+        }
+        await refetchPurchases();
       }
     },
     [refetchPurchases, confirm, t],
@@ -217,14 +223,13 @@ function Purchases() {
       },
       {
         id: 'status',
+        accessorFn: (row) => row.status,
         header: () => t('Status'),
         cell: (info) => {
-          const { totalCost, paidAmount } = info.row.original;
+          const isPaid = info.row.original.status === 'paid';
           return (
-            <Badge
-              variant={totalCost - paidAmount > 0 ? 'secondary' : 'default'}
-            >
-              {totalCost - paidAmount > 0 ? t('Partial') : t('Paid')}
+            <Badge variant={isPaid ? 'default' : 'secondary'}>
+              {isPaid ? t('Paid') : t('Partial')}
             </Badge>
           );
         },
@@ -311,15 +316,24 @@ function Purchases() {
     }
   };
 
-  const handleUpdatePayment = (data?: {
+  const handleUpdatePayment = async (data?: {
     remainingCost: number;
     payDueDate: Date;
   }) => {
     if (data && selectedPurchase) {
-      updatePurchase(selectedPurchase?.id, {
-        payDueDate: data.payDueDate,
-        paidAmount: data.remainingCost,
-      }).then(() => refetchPurchases());
+      try {
+        await updatePurchase(selectedPurchase.id, {
+          amount: data.remainingCost,
+          payDueDate: data.payDueDate,
+        });
+        setUpdatePaymentOpen(false);
+        void refetchPurchases();
+      } catch (error) {
+        toast.error(
+          error instanceof Error ? error.message : t('Failed to update purchase'),
+        );
+      }
+      return;
     }
     setUpdatePaymentOpen(false);
   };

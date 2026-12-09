@@ -17,18 +17,14 @@ import {
 } from '@/components/ui/table.tsx';
 import { formatDate } from '@/lib/format-date.ts';
 import { BackendError } from '@/lib/backend-errors.ts';
+import type { ProviderPurchaseDto } from '@/lib/backend.ts';
 import { getPurchasesByProviderId } from '@/services/purchases.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 import type { Provider } from '../../../generated/prisma/browser.ts';
 
-type PurchaseHistoryItem = {
-  id: string;
+type PurchaseHistoryItem = Omit<ProviderPurchaseDto, 'date' | 'payDueDate'> & {
   date: Date;
   payDueDate: Date;
-  totalCost: number;
-  paidAmount: number;
-  remainingCost: number;
-  items: { name: string; quantity: number }[];
 };
 
 type ProviderDetailsDialogProps = {
@@ -108,7 +104,7 @@ function ProviderDetailsDialog({
                   </TableHeader>
                   <TableBody>
                     {purchases.map((purchase) => {
-                      const isPaid = purchase.remainingCost <= 0;
+                      const isPaid = purchase.status === 'paid';
                       return (
                         <TableRow key={purchase.id}>
                           <TableCell>

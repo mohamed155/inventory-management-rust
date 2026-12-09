@@ -112,4 +112,26 @@ describe('customer and provider details dialogs', () => {
     expect(toast.error).not.toHaveBeenCalled();
     expect(toast.info).not.toHaveBeenCalled();
   });
+
+  it('uses the returned status for provider purchase history', async () => {
+    await i18n.changeLanguage('en');
+    stubBackend({
+      getPurchasesByProviderId: vi.fn().mockResolvedValue({ success: true, data: [{
+        id: 'purchase-1', date: new Date('2026-01-01T00:00:00.000Z'),
+        payDueDate: new Date('2026-02-01T00:00:00.000Z'), totalCost: 100,
+        paidAmount: 94.999, remainingCost: 0.001, status: 'paid',
+        items: [{ name: 'Tea', quantity: 2 }],
+      }] }),
+    });
+    const queryClient = createClient();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ProviderDetailsDialog open provider={provider} close={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('Tea (×2)')).toBeTruthy();
+    expect(screen.getByText('Paid')).toBeTruthy();
+  });
 });

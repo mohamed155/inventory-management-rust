@@ -98,7 +98,13 @@ function InvoiceDialog({ open, type, data, close }: InvoiceDialogProps) {
               <div>
                 <h6>{t('Status')}</h6>
                 <Badge>
-                  {remainingCost > 0 ? t('Partial') : t('Paid')}
+                  {data.type === 'purchase'
+                    ? data.status === 'paid'
+                      ? t('Paid')
+                      : t('Partial')
+                    : remainingCost > 0
+                      ? t('Partial')
+                      : t('Paid')}
                 </Badge>
               </div>
               <div>

@@ -1,9 +1,11 @@
-import type { Purchase, User } from '../../generated/prisma/client.ts';
+import type { Purchase } from '../../generated/prisma/client.ts';
+import type { PurchaseStatus } from '@/lib/backend.ts';
 
 export type PurchasesListResult = Purchase & {
-  purchasedBy: User;
+  purchasedBy: string;
   providerName: string;
   itemsCount: number;
   totalCost: number;
   remainingCost: number;
+  status: PurchaseStatus;
 };

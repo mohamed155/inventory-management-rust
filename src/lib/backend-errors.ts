@@ -31,10 +31,12 @@ export const isBackendErrorCode = (code: string): code is BackendErrorCode =>
 
 export class BackendError extends Error {
   readonly code: BackendErrorCode;
+  readonly detail?: string;
 
-  constructor(code: BackendErrorCode) {
+  constructor(code: BackendErrorCode, detail?: string | null) {
     super(i18n.t(errorKeys[code]));
     this.name = 'BackendError';
     this.code = code;
+    if (typeof detail === 'string') this.detail = detail;
   }
 }

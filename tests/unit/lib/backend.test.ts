@@ -196,6 +196,18 @@ describe('backend adapter', () => {
     });
   });
 
+  it('preserves detail from a rejected backend command', async () => {
+    tauri.invoke.mockRejectedValueOnce({
+      code: 'INSUFFICIENT_STOCK',
+      detail: 'p1:7',
+    });
+
+    await expect(backend.signIn('ada', 'secret')).rejects.toMatchObject({
+      code: 'INSUFFICIENT_STOCK',
+      detail: 'p1:7',
+    });
+  });
+
   it.each([
     ['getAllProductBatchesPaginated', 'get_product_batches_paginated', ['inventory-1', { page: 2, sort: 'quantity', direction: 'desc', filter: { quantity: 0 } }], { inventoryId: 'inventory-1', params: { page: 2, sort: 'quantity', direction: 'desc', filter: { quantity: 0 } } }],
     ['getAllProductBatches', 'get_product_batches', ['inventory-1'], { inventoryId: 'inventory-1' }],
@@ -215,6 +227,7 @@ describe('backend adapter', () => {
     ['createProvider', 'create_provider', ['inventory-1', { name: 'Supplier', phone: '0100', address: 'Cairo' }], { inventoryId: 'inventory-1', input: { name: 'Supplier', phone: '0100', address: 'Cairo' } }],
     ['updateProvider', 'update_provider', ['provider-1', { name: 'Supplier', phone: '0100', address: 'Cairo' }], { id: 'provider-1', input: { name: 'Supplier', phone: '0100', address: 'Cairo' } }],
     ['deleteProvider', 'delete_provider', ['provider-1'], { id: 'provider-1' }],
+    ['createPurchase', 'create_purchase', ['inventory-1', { userId: 'u1', paidAmount: 0, date: '2026-01-01T00:00:00.000Z', payDueDate: '2026-01-02T00:00:00.000Z', products: [] }], { inventoryId: 'inventory-1', input: { userId: 'u1', paidAmount: 0, date: '2026-01-01T00:00:00.000Z', payDueDate: '2026-01-02T00:00:00.000Z', products: [] } }],
   ] as const)(
     '%s invokes %s with the contract arguments',
     async (method, command, args, payload) => {
