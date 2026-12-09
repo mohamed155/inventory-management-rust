@@ -147,6 +147,7 @@ export default {
   'Product is required': 'Product is required',
   'Product name': 'Product name',
   'Product name is required': 'Product name is required',
+  'Product not found in this inventory': 'Product not found in this inventory',
   'Production Date is required': 'Production Date is required',
   'Production Date': 'Production Date',
   Products: 'Products',
@@ -188,6 +189,8 @@ export default {
     'Cannot delete a customer who has sales',
   'Cannot delete a provider who has purchases':
     'Cannot delete a provider who has purchases',
+  'Cannot delete a batch used by purchases or sales':
+    'Cannot delete a batch used by purchases or sales',
   'This phone number is already registered':
     'This phone number is already registered',
   'Top 5 Providers About to Get Paid': 'Top 5 Providers About to Get Paid',

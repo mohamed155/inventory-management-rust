@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-product-batches"
+description = "Enables the get_product_batches command without any pre-configured scope."
+commands.allow = ["get_product_batches"]
+
+[[permission]]
+identifier = "deny-get-product-batches"
+description = "Denies the get_product_batches command without any pre-configured scope."
+commands.deny = ["get_product_batches"]

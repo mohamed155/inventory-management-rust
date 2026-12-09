@@ -31,6 +31,12 @@ export const commands = {
 	createProvider: (inventoryId: string, input: ProviderInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Provider_Serialize>("create_provider", { inventoryId, input }, options),
 	updateProvider: (id: string, input: ProviderInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Provider_Serialize>("update_provider", { id, input }, options),
 	deleteProvider: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Provider_Serialize>("delete_provider", { id }, options),
+	getProductBatchesPaginated: (inventoryId: string, params: ProductBatchListParams_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Page<StockRow_Serialize>>("get_product_batches_paginated", { inventoryId, params }, options),
+	getProductBatches: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<BatchWithProduct_Serialize[]>("get_product_batches", { inventoryId }, options),
+	getProducts: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProductPick[]>("get_products", { inventoryId }, options),
+	createProductBatch: (inventoryId: string, input: ProductBatchInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProductBatch_Serialize>("create_product_batch", { inventoryId, input }, options),
+	updateProductBatch: (id: string, input: ProductBatchInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProductBatch_Serialize>("update_product_batch", { id, input }, options),
+	deleteProductBatch: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<ProductBatch_Serialize>("delete_product_batch", { id }, options),
 	platform: (options?: InvokeOptions) => __TAURI_INVOKE<PlatformValue>("platform", undefined, options),
 	isMaximized: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_maximized", undefined, options),
 	restoreWindow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_window", undefined, options),
@@ -50,6 +56,31 @@ export type AppError_Deserialize = {
 export type AppError_Serialize = {
 	code: ErrorCode,
 	detail: string | null,
+};
+
+/**  A batch and its complete product for batch pickers. */
+export type BatchWithProduct = BatchWithProduct_Serialize | BatchWithProduct_Deserialize;
+
+/**  A batch and its complete product for batch pickers. */
+export type BatchWithProduct_Deserialize = {
+	id: string,
+	productId: string,
+	productionDate?: string | null,
+	expirationDate?: string | null,
+	quantity: number,
+	createdAt: string,
+	product: Product_Deserialize,
+};
+
+/**  A batch and its complete product for batch pickers. */
+export type BatchWithProduct_Serialize = {
+	id: string,
+	productId: string,
+	productionDate: string | null,
+	expirationDate: string | null,
+	quantity: number,
+	createdAt: string,
+	product: Product_Serialize,
 };
 
 /**  Customer contact fields returned across the IPC boundary. */
@@ -146,8 +177,14 @@ export type Customer_Serialize = {
 	updatedAt: string,
 };
 
+/**  Inclusive UTC instants bounding one local calendar day. */
+export type DayRange = {
+	from: string,
+	to: string,
+};
+
 /**  Stable error codes returned across the backend boundary. */
-export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "DB_BUSY" | "DATABASE" | "INTERNAL";
+export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "DB_BUSY" | "DATABASE" | "INTERNAL";
 
 /**  An inventory returned across the IPC boundary. */
 export type Inventory = {
@@ -185,6 +222,135 @@ export type Page<T> = {
 };
 
 export type PlatformValue = "win32" | "darwin" | "linux";
+
+/**  Product fields exposed on the IPC boundary. */
+export type Product = Product_Serialize | Product_Deserialize;
+
+/**  Batch fields exposed on the IPC boundary. */
+export type ProductBatch = ProductBatch_Serialize | ProductBatch_Deserialize;
+
+/**  Closed set of filters for the stock-row list. */
+export type ProductBatchFilter = ProductBatchFilter_Serialize | ProductBatchFilter_Deserialize;
+
+/**  Closed set of filters for the stock-row list. */
+export type ProductBatchFilter_Deserialize = {
+	name?: string | null,
+	description?: string | null,
+	quantity?: number | null,
+	productionDate?: DayRange | null,
+	expirationDate?: DayRange | null,
+};
+
+/**  Closed set of filters for the stock-row list. */
+export type ProductBatchFilter_Serialize = {
+	name: string | null,
+	description: string | null,
+	quantity: number | null,
+	productionDate: DayRange | null,
+	expirationDate: DayRange | null,
+};
+
+/**  Closed product and batch fields accepted by create and update. */
+export type ProductBatchInput = ProductBatchInput_Serialize | ProductBatchInput_Deserialize;
+
+/**  Closed product and batch fields accepted by create and update. */
+export type ProductBatchInput_Deserialize = {
+	id?: string | null,
+	productId?: string | null,
+	name?: string | null,
+	description?: string | null,
+	unitPrice?: number | null,
+	isExpirable?: boolean | null,
+	quantity: number,
+	productionDate?: string | null,
+	expirationDate?: string | null,
+};
+
+/**  Closed product and batch fields accepted by create and update. */
+export type ProductBatchInput_Serialize = {
+	id: string | null,
+	productId: string | null,
+	name: string | null,
+	description: string | null,
+	unitPrice: number | null,
+	isExpirable: boolean | null,
+	quantity: number,
+	productionDate: string | null,
+	expirationDate: string | null,
+};
+
+/**  Closed stock-row list request. */
+export type ProductBatchListParams = ProductBatchListParams_Serialize | ProductBatchListParams_Deserialize;
+
+/**  Closed stock-row list request. */
+export type ProductBatchListParams_Deserialize = {
+	page: number,
+	sort?: ProductBatchSort | null,
+	direction?: SortDirection | null,
+	filter: ProductBatchFilter_Deserialize,
+};
+
+/**  Closed stock-row list request. */
+export type ProductBatchListParams_Serialize = {
+	page: number,
+	sort: ProductBatchSort | null,
+	direction: SortDirection | null,
+	filter: ProductBatchFilter_Serialize,
+};
+
+/**  Allowed stock-row sort columns. */
+export type ProductBatchSort = "name" | "description" | "quantity" | "productionDate" | "expirationDate" | "createdAt";
+
+/**  Batch fields exposed on the IPC boundary. */
+export type ProductBatch_Deserialize = {
+	id: string,
+	productId: string,
+	productionDate?: string | null,
+	expirationDate?: string | null,
+	quantity: number,
+	createdAt: string,
+};
+
+/**  Batch fields exposed on the IPC boundary. */
+export type ProductBatch_Serialize = {
+	id: string,
+	productId: string,
+	productionDate: string | null,
+	expirationDate: string | null,
+	quantity: number,
+	createdAt: string,
+};
+
+/**  Minimal product fields used by product pickers. */
+export type ProductPick = {
+	id: string,
+	name: string,
+	isExpirable: boolean,
+};
+
+/**  Product fields exposed on the IPC boundary. */
+export type Product_Deserialize = {
+	id: string,
+	name: string,
+	description?: string | null,
+	unitPrice: number | null,
+	isExpirable: boolean,
+	inventoryId: string,
+	createdAt: string,
+	updatedAt: string,
+};
+
+/**  Product fields exposed on the IPC boundary. */
+export type Product_Serialize = {
+	id: string,
+	name: string,
+	description: string | null,
+	unitPrice: number | null,
+	isExpirable: boolean,
+	inventoryId: string,
+	createdAt: string,
+	updatedAt: string,
+};
 
 /**  Provider contact fields returned across the IPC boundary. */
 export type Provider = Provider_Serialize | Provider_Deserialize;
@@ -286,6 +452,43 @@ export type SafeUser = {
 
 /**  Direction used by the closed customer and provider sort enums. */
 export type SortDirection = "asc" | "desc";
+
+/**  A batch row joined with its product for the Inventory page. */
+export type StockRow = StockRow_Serialize | StockRow_Deserialize;
+
+/**  A batch row joined with its product for the Inventory page. */
+export type StockRow_Deserialize = {
+	id: string,
+	productId: string,
+	name: string,
+	description?: string | null,
+	unitPrice: number | null,
+	isExpirable: boolean,
+	inventoryId: string,
+	updatedAt: string,
+	quantity: number,
+	productionDate?: string | null,
+	expirationDate?: string | null,
+	createdAt: string,
+	totalQuantity: number,
+};
+
+/**  A batch row joined with its product for the Inventory page. */
+export type StockRow_Serialize = {
+	id: string,
+	productId: string,
+	name: string,
+	description: string | null,
+	unitPrice: number | null,
+	isExpirable: boolean,
+	inventoryId: string,
+	updatedAt: string,
+	quantity: number,
+	productionDate: string | null,
+	expirationDate: string | null,
+	createdAt: string,
+	totalQuantity: number,
+};
 
 /**  User fields accepted by a partial update. */
 export type UserUpdate = UserUpdate_Serialize | UserUpdate_Deserialize;

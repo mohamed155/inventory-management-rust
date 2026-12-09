@@ -38,6 +38,12 @@
     "allow-create-provider",
     "allow-update-provider",
     "allow-delete-provider",
+    "allow-get-product-batches-paginated",
+    "allow-get-product-batches",
+    "allow-get-products",
+    "allow-create-product-batch",
+    "allow-update-product-batch",
+    "allow-delete-product-batch",
     "allow-platform",
     "allow-is-maximized",
     "allow-restore-window"

@@ -147,6 +147,7 @@ export default {
   'Product is required': 'المنتج مطلوب',
   'Product name': 'اسم المنتج',
   'Product name is required': 'اسم المنتج مطلوب',
+  'Product not found in this inventory': 'المنتج غير موجود في هذا المخزن',
   'Production Date is required': 'تاريخ الإنتاج مطلوب',
   'Production Date': 'تاريخ الإنتاج',
   Products: 'المنتجات',
@@ -185,6 +186,8 @@ export default {
   'This feature will be available soon!': 'هذه الميزة ستكون متاحة قريبًا!',
   'Cannot delete a customer who has sales': 'لا يمكن حذف عميل لديه مبيعات',
   'Cannot delete a provider who has purchases': 'لا يمكن حذف مورد لديه مشتريات',
+  'Cannot delete a batch used by purchases or sales':
+    'لا يمكن حذف دفعة مستخدمة في مشتريات أو مبيعات',
   'This phone number is already registered': 'رقم الهاتف مسجل بالفعل',
   'Top 5 Providers About to Get Paid': 'أقرب 5 موردين للاستحقاق',
   'Top 5 customers about to pay': 'أقرب 5 عملاء للدفع',

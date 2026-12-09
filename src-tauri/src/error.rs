@@ -9,6 +9,8 @@ pub enum ErrorCode {
     PhoneConflict,
     CustomerHasSales,
     ProviderHasPurchases,
+    ProductNotInInventory,
+    BatchInUse,
     UsernameTaken,
     LastAdminDemote,
     LastAdminDelete,

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-update-product-batch"
+description = "Enables the update_product_batch command without any pre-configured scope."
+commands.allow = ["update_product_batch"]
+
+[[permission]]
+identifier = "deny-update-product-batch"
+description = "Denies the update_product_batch command without any pre-configured scope."
+commands.deny = ["update_product_batch"]

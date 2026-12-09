@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-delete-product-batch"
+description = "Enables the delete_product_batch command without any pre-configured scope."
+commands.allow = ["delete_product_batch"]
+
+[[permission]]
+identifier = "deny-delete-product-batch"
+description = "Denies the delete_product_batch command without any pre-configured scope."
+commands.deny = ["delete_product_batch"]
