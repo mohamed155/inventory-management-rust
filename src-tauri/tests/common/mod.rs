@@ -127,6 +127,147 @@ pub struct ProductsGoldenDateText {
     pub created_at: String,
 }
 
+// Purchases golden write-operation script. Read-path golden structures live with that lane.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchasesGoldenOperations {
+    pub operations: Vec<PurchasesGoldenOperation>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchasesGoldenOperation {
+    pub operation: PurchaseGoldenOperationInput,
+    pub product_batches: Vec<PurchaseGoldenBatch>,
+    pub purchase_items: Vec<PurchaseGoldenItem>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchaseGoldenOperationInput {
+    pub action: PurchaseGoldenAction,
+    pub purchase_ref: String,
+    pub input: Value,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "lowercase")]
+pub enum PurchaseGoldenAction {
+    Create,
+    Edit,
+    Delete,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchaseGoldenBatch {
+    pub id: String,
+    pub product_id: String,
+    pub production_date: Option<String>,
+    pub expiration_date: Option<String>,
+    pub quantity: i32,
+    pub created_at: String,
+}
+
+#[derive(Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct PurchaseGoldenItem {
+    pub id: String,
+    pub purchase_id: String,
+    pub product_id: String,
+    pub batch_id: String,
+    pub quantity: i32,
+    pub unit_price: f64,
+}
+
+#[derive(Debug, PartialEq)]
+pub struct PurchasesSnapshot {
+    pub providers: Vec<Vec<rusqlite::types::Value>>,
+    pub products: Vec<Vec<rusqlite::types::Value>>,
+    pub batches: Vec<Vec<rusqlite::types::Value>>,
+    pub purchases: Vec<Vec<rusqlite::types::Value>>,
+    pub items: Vec<Vec<rusqlite::types::Value>>,
+}
+
+#[derive(Clone, Copy)]
+pub enum PurchaseFixtureTable {
+    Provider,
+    Product,
+    ProductBatch,
+    Purchase,
+    PurchaseItem,
+}
+
+#[derive(Clone, Copy)]
+pub enum PurchaseFixtureWrite {
+    Insert,
+    Update,
+    Delete,
+}
+
+pub fn purchases_fixture() -> Result<(PathBuf, Db), String> {
+    let path = copy_fixture("electron-purchases.db").map_err(|error| error.to_string())?;
+    let db = Db::open_existing(&path).map_err(|error| format!("{error:?}"))?;
+    Ok((path, db))
+}
+
+pub fn purchases_golden_operations() -> io::Result<PurchasesGoldenOperations> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("purchases-golden.json");
+    let contents = fs::read(path)?;
+    serde_json::from_slice(&contents).map_err(io::Error::other)
+}
+
+fn snapshot_table(
+    connection: &Connection,
+    table: &str,
+) -> rusqlite::Result<Vec<Vec<rusqlite::types::Value>>> {
+    let mut statement = connection.prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))?;
+    let column_count = statement.column_count();
+    let rows = statement
+        .query_map([], |row| {
+            (0..column_count)
+                .map(|index| row.get(index))
+                .collect::<rusqlite::Result<Vec<_>>>()
+        })?
+        .collect();
+    rows
+}
+
+pub fn purchases_snapshot(connection: &Connection) -> rusqlite::Result<PurchasesSnapshot> {
+    Ok(PurchasesSnapshot {
+        providers: snapshot_table(connection, "Provider")?,
+        products: snapshot_table(connection, "Product")?,
+        batches: snapshot_table(connection, "ProductBatch")?,
+        purchases: snapshot_table(connection, "Purchase")?,
+        items: snapshot_table(connection, "PurchaseItem")?,
+    })
+}
+
+pub fn install_purchases_failure_trigger(
+    connection: &Connection,
+    table: PurchaseFixtureTable,
+    operation: PurchaseFixtureWrite,
+) -> rusqlite::Result<()> {
+    let (table_name, table_key) = match table {
+        PurchaseFixtureTable::Provider => ("Provider", "provider"),
+        PurchaseFixtureTable::Product => ("Product", "product"),
+        PurchaseFixtureTable::ProductBatch => ("ProductBatch", "batch"),
+        PurchaseFixtureTable::Purchase => ("Purchase", "purchase"),
+        PurchaseFixtureTable::PurchaseItem => ("PurchaseItem", "item"),
+    };
+    let (operation_name, operation_key) = match operation {
+        PurchaseFixtureWrite::Insert => ("INSERT", "insert"),
+        PurchaseFixtureWrite::Update => ("UPDATE", "update"),
+        PurchaseFixtureWrite::Delete => ("DELETE", "delete"),
+    };
+    connection.execute_batch(&format!(
+        "CREATE TEMP TRIGGER fail_{table_key}_{operation_key} BEFORE {operation_name} ON {table_name} BEGIN SELECT RAISE(ABORT, 'forced purchase fixture failure'); END;"
+    ))
+}
+
 #[derive(Clone, Copy)]
 pub enum ProductFixtureTable {
     Product,

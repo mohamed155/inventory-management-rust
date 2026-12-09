@@ -9,10 +9,8 @@ use inventory_management::products::{
     DayRange, ProductBatchFilter, ProductBatchInput, ProductBatchListParams, ProductBatchSort,
 };
 use inventory_management::purchases::{
-    self, PurchaseFilter, PurchaseInput, PurchaseLineInput, PurchaseListParams,
-    PurchasePaymentInput, PurchaseSort, PurchaseStatus,
+    PurchaseInput, PurchaseLineInput, PurchaseListParams, PurchaseSort, PurchaseStatus,
 };
-use rusqlite::Connection;
 use serde_json::Value;
 
 #[test]
@@ -139,46 +137,6 @@ fn purchase_request_types_are_closed_and_encode_the_contract_names() {
         r#"{"quantity":1,"unitPrice":1,"unexpected":true}"#
     )
     .is_err());
-}
-
-#[test]
-fn purchase_repo_stubs_return_not_implemented() {
-    let connection = Connection::open_in_memory().unwrap();
-    let params = PurchaseListParams {
-        page: 1,
-        sort: None,
-        direction: None,
-        filter: PurchaseFilter::default(),
-    };
-    let input = PurchaseInput {
-        user_id: "user".to_owned(),
-        paid_amount: 0.0,
-        discount: None,
-        date: "2026-12-09T00:00:00.000Z".to_owned(),
-        pay_due_date: "2026-12-09T00:00:00.000Z".to_owned(),
-        provider_id: None,
-        provider_name: None,
-        provider_phone: None,
-        provider_address: None,
-        products: Vec::new(),
-    };
-    let payment = PurchasePaymentInput {
-        amount: 1.0,
-        pay_due_date: "2026-12-09T00:00:00.000Z".to_owned(),
-    };
-    let errors = [
-        purchases::list::list_paginated(&connection, "inventory", &params).unwrap_err(),
-        purchases::list::get_purchase_items(&connection, "purchase").unwrap_err(),
-        purchases::list::get_provider_purchases(&connection, "inventory", "provider").unwrap_err(),
-        purchases::write::create(&connection, "inventory", &input).unwrap_err(),
-        purchases::write::update_with_items(&connection, "inventory", "purchase", &input)
-            .unwrap_err(),
-        purchases::write::update_payment(&connection, "purchase", &payment).unwrap_err(),
-        purchases::write::delete(&connection, "purchase").unwrap_err(),
-    ];
-    assert!(errors
-        .iter()
-        .all(|error| error.code == ErrorCode::NotImplemented));
 }
 
 fn quoted_names(source: &str, marker: &str, terminator: &str) -> Vec<String> {

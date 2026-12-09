@@ -1,34 +1,725 @@
-use rusqlite::Connection;
+use rusqlite::types::Value;
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
+use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode};
+use crate::providers::{self, ProviderInput};
+use crate::time;
 
-use super::{Purchase, PurchaseInput, PurchasePaymentInput};
+use super::{Purchase, PurchaseInput, PurchaseLineInput, PurchasePaymentInput};
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct PurchaseLineKey {
+    product_id: String,
+    production_millis: Option<i64>,
+    expiration_millis: Option<i64>,
+}
+
+struct OldPurchaseKey {
+    key: PurchaseLineKey,
+    batch_id: String,
+    quantity: i32,
+}
+
+struct ResolvedPurchaseLine {
+    key: PurchaseLineKey,
+    production_date: Option<String>,
+    expiration_date: Option<String>,
+    line: PurchaseLineInput,
+}
+
+struct NewPurchaseKey {
+    key: PurchaseLineKey,
+    production_date: Option<String>,
+    expiration_date: Option<String>,
+    quantity: i32,
+}
+
+fn read_purchase(row: &Row<'_>) -> rusqlite::Result<Purchase> {
+    Ok(Purchase {
+        id: row.get(0)?,
+        user_id: row.get(1)?,
+        provider_id: row.get(2)?,
+        inventory_id: row.get(3)?,
+        paid_amount: row.get(4)?,
+        discount: row.get(5)?,
+        date: row.get(6)?,
+        pay_due_date: row.get(7)?,
+        created_at: row.get(8)?,
+        updated_at: row.get(9)?,
+    })
+}
+
+fn purchase_by_id(connection: &Connection, id: &str) -> Result<Purchase, AppError> {
+    let purchase = connection
+        .query_row(
+            "SELECT id, userId, providerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt FROM Purchase WHERE id = ?1",
+            [id],
+            read_purchase,
+        )
+        .optional()?
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    bridge_purchase(purchase)
+}
+
+fn bridge_purchase(mut purchase: Purchase) -> Result<Purchase, AppError> {
+    purchase.date = bridge_date(&purchase.date)?;
+    purchase.pay_due_date = bridge_date(&purchase.pay_due_date)?;
+    purchase.created_at = bridge_date(&purchase.created_at)?;
+    purchase.updated_at = bridge_date(&purchase.updated_at)?;
+    Ok(purchase)
+}
+
+fn bridge_date(value: &str) -> Result<String, AppError> {
+    time::parse_db(&Value::Text(value.to_owned()))
+        .map(time::to_bridge)
+        .map_err(|error| AppError::with_detail(ErrorCode::Database, error.to_string()))
+}
+
+fn storage_date(value: &str) -> Result<String, AppError> {
+    time::parse_db(&Value::Text(value.to_owned()))
+        .map(time::now_db)
+        .map_err(|error| AppError::internal(error.to_string()))
+}
+
+fn map_foreign_key_error(error: rusqlite::Error) -> AppError {
+    if error.to_string() == "FOREIGN KEY constraint failed" {
+        AppError::new(ErrorCode::NotFound)
+    } else {
+        AppError::from(error)
+    }
+}
+
+fn find_batch_id(
+    connection: &Connection,
+    product_id: &str,
+    production_date: Option<&str>,
+    expiration_date: Option<&str>,
+) -> Result<Option<String>, AppError> {
+    let result = match (production_date, expiration_date) {
+        (Some(production_date), Some(expiration_date)) => connection.query_row(
+            "SELECT id FROM ProductBatch WHERE productId = ?1 AND productionDate = ?2 AND expirationDate = ?3 LIMIT 1",
+            params![product_id, production_date, expiration_date],
+            |row| row.get(0),
+        ),
+        (Some(production_date), None) => connection.query_row(
+            "SELECT id FROM ProductBatch WHERE productId = ?1 AND productionDate = ?2 AND expirationDate IS NULL LIMIT 1",
+            params![product_id, production_date],
+            |row| row.get(0),
+        ),
+        (None, Some(expiration_date)) => connection.query_row(
+            "SELECT id FROM ProductBatch WHERE productId = ?1 AND productionDate IS NULL AND expirationDate = ?2 LIMIT 1",
+            params![product_id, expiration_date],
+            |row| row.get(0),
+        ),
+        (None, None) => connection.query_row(
+            "SELECT id FROM ProductBatch WHERE productId = ?1 AND productionDate IS NULL AND expirationDate IS NULL LIMIT 1",
+            [product_id],
+            |row| row.get(0),
+        ),
+    };
+    Ok(result.optional()?)
+}
 
 pub fn create(
-    _connection: &Connection,
-    _inventory_id: &str,
-    _input: &PurchaseInput,
+    connection: &Connection,
+    inventory_id: &str,
+    input: &PurchaseInput,
 ) -> Result<Purchase, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let result = create_in_transaction(&transaction, inventory_id, input);
+    match result {
+        Ok(purchase) => {
+            transaction.commit()?;
+            Ok(purchase)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn create_in_transaction(
+    transaction: &Transaction<'_>,
+    inventory_id: &str,
+    input: &PurchaseInput,
+) -> Result<Purchase, AppError> {
+    let provider_id = match input
+        .provider_id
+        .as_deref()
+        .filter(|provider_id| !provider_id.is_empty())
+    {
+        Some(provider_id) => {
+            let belongs_to_inventory = transaction
+                .query_row(
+                    "SELECT 1 FROM Provider WHERE id = ?1 AND inventoryId = ?2",
+                    params![provider_id, inventory_id],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if !belongs_to_inventory {
+                return Err(AppError::new(ErrorCode::ProviderNotInInventory));
+            }
+            provider_id.to_owned()
+        }
+        None => {
+            let provider = providers::repo::create_in_transaction(
+                transaction,
+                inventory_id,
+                &ProviderInput {
+                    name: input.provider_name.clone().unwrap_or_default(),
+                    phone: input.provider_phone.clone(),
+                    address: input.provider_address.clone(),
+                },
+            )?;
+            provider.id
+        }
+    };
+
+    let purchase_id = Uuid::new_v4().to_string();
+    let now = time::current_db_time();
+    let date = storage_date(&input.date)?;
+    let pay_due_date = storage_date(&input.pay_due_date)?;
+    if let Err(error) = transaction.execute(
+        "INSERT INTO Purchase (id, userId, providerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            purchase_id,
+            input.user_id,
+            provider_id,
+            inventory_id,
+            input.paid_amount,
+            input.discount.unwrap_or(0.0),
+            date,
+            pay_due_date,
+            now,
+            now
+        ],
+    ) {
+        return Err(map_foreign_key_error(error));
+    }
+
+    for line in &input.products {
+        let product_id = match line.id.as_deref().filter(|id| !id.is_empty()) {
+            Some(product_id) => {
+                let belongs_to_inventory = transaction
+                    .query_row(
+                        "SELECT 1 FROM Product WHERE id = ?1 AND inventoryId = ?2",
+                        params![product_id, inventory_id],
+                        |_| Ok(()),
+                    )
+                    .optional()?
+                    .is_some();
+                if !belongs_to_inventory {
+                    return Err(AppError::new(ErrorCode::ProductNotInInventory));
+                }
+                product_id.to_owned()
+            }
+            None => {
+                let product_id = Uuid::new_v4().to_string();
+                let name = line
+                    .name
+                    .as_deref()
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or("Unnamed Product");
+                transaction
+                    .execute(
+                        "INSERT INTO Product (id, name, unitPrice, isExpirable, inventoryId, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+                        params![
+                            product_id,
+                            name,
+                            line.unit_price,
+                            line.is_expirable.unwrap_or(true),
+                            inventory_id,
+                            now
+                        ],
+                    )
+                    .map_err(map_foreign_key_error)?;
+                product_id
+            }
+        };
+
+        let production_date = line
+            .production_date
+            .as_deref()
+            .map(storage_date)
+            .transpose()?;
+        let expiration_date = line
+            .expiration_date
+            .as_deref()
+            .map(storage_date)
+            .transpose()?;
+        let existing_batch_id = find_batch_id(
+            transaction,
+            &product_id,
+            production_date.as_deref(),
+            expiration_date.as_deref(),
+        )?;
+        let batch_id = if let Some(batch_id) = existing_batch_id {
+            transaction.execute(
+                "UPDATE ProductBatch SET quantity = quantity + ?1 WHERE id = ?2",
+                params![line.quantity, batch_id],
+            )?;
+            batch_id
+        } else {
+            let batch_id = Uuid::new_v4().to_string();
+            transaction.execute(
+                "INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![batch_id, product_id, production_date, expiration_date, line.quantity, now],
+            )?;
+            batch_id
+        };
+
+        let item_id = Uuid::new_v4().to_string();
+        transaction.execute(
+            "INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![item_id, purchase_id, product_id, batch_id, line.quantity, line.unit_price],
+        )?;
+        transaction.execute(
+            "UPDATE Product SET unitPrice = ?1, isExpirable = COALESCE(?2, isExpirable), updatedAt = ?3 WHERE id = ?4",
+            params![line.unit_price, line.is_expirable, now, product_id],
+        )?;
+    }
+
+    purchase_by_id(transaction, &purchase_id)
 }
 
 pub fn update_with_items(
-    _connection: &Connection,
-    _inventory_id: &str,
-    _id: &str,
-    _input: &PurchaseInput,
+    connection: &Connection,
+    inventory_id: &str,
+    id: &str,
+    input: &PurchaseInput,
 ) -> Result<Purchase, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let result = update_with_items_in_transaction(&transaction, inventory_id, id, input);
+    match result {
+        Ok(purchase) => {
+            transaction.commit()?;
+            Ok(purchase)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn instant_millis(value: Option<&str>) -> Result<Option<i64>, AppError> {
+    value
+        .map(|value| {
+            time::parse_db(&Value::Text(value.to_owned()))
+                .map(|parsed| parsed.timestamp_millis())
+                .map_err(|error| AppError::internal(error.to_string()))
+        })
+        .transpose()
+}
+
+fn line_key(
+    product_id: &str,
+    production_date: Option<&str>,
+    expiration_date: Option<&str>,
+) -> Result<PurchaseLineKey, AppError> {
+    Ok(PurchaseLineKey {
+        product_id: product_id.to_owned(),
+        production_millis: instant_millis(production_date)?,
+        expiration_millis: instant_millis(expiration_date)?,
+    })
+}
+
+fn read_old_purchase_keys(
+    transaction: &Transaction<'_>,
+    purchase_id: &str,
+) -> Result<Vec<OldPurchaseKey>, AppError> {
+    let mut statement = transaction.prepare(
+        "SELECT i.productId, i.batchId, b.productionDate, b.expirationDate, i.quantity FROM PurchaseItem i LEFT JOIN ProductBatch b ON b.id = i.batchId WHERE i.purchaseId = ?1",
+    )?;
+    let rows = statement
+        .query_map([purchase_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<String>>(2)?,
+                row.get::<_, Option<String>>(3)?,
+                row.get::<_, i32>(4)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let mut groups: Vec<OldPurchaseKey> = Vec::new();
+    for (product_id, batch_id, production_date, expiration_date, quantity) in rows {
+        let key = line_key(
+            &product_id,
+            production_date.as_deref(),
+            expiration_date.as_deref(),
+        )?;
+        if let Some(group) = groups.iter_mut().find(|group| group.key == key) {
+            group.quantity = group
+                .quantity
+                .checked_add(quantity)
+                .ok_or_else(|| AppError::internal("purchase line quantity overflow"))?;
+        } else {
+            groups.push(OldPurchaseKey {
+                key,
+                batch_id,
+                quantity,
+            });
+        }
+    }
+    Ok(groups)
+}
+
+fn create_product_for_edit(
+    transaction: &Transaction<'_>,
+    inventory_id: &str,
+    line: &PurchaseLineInput,
+    now: &str,
+) -> Result<String, AppError> {
+    let product_id = Uuid::new_v4().to_string();
+    let name = line
+        .name
+        .as_deref()
+        .filter(|name| !name.is_empty())
+        .unwrap_or("Unnamed Product");
+    transaction
+        .execute(
+            "INSERT INTO Product (id, name, unitPrice, isExpirable, inventoryId, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?6)",
+            params![
+                product_id,
+                name,
+                line.unit_price,
+                line.is_expirable.unwrap_or(true),
+                inventory_id,
+                now
+            ],
+        )
+        .map_err(map_foreign_key_error)?;
+    Ok(product_id)
+}
+
+fn update_with_items_in_transaction(
+    transaction: &Transaction<'_>,
+    inventory_id: &str,
+    purchase_id: &str,
+    input: &PurchaseInput,
+) -> Result<Purchase, AppError> {
+    let exists = transaction
+        .query_row(
+            "SELECT 1 FROM Purchase WHERE id = ?1 AND inventoryId = ?2",
+            params![purchase_id, inventory_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !exists {
+        return Err(AppError::new(ErrorCode::PurchaseNotInInventory));
+    }
+
+    let provider_id = match input
+        .provider_id
+        .as_deref()
+        .filter(|provider_id| !provider_id.is_empty())
+    {
+        Some(provider_id) => {
+            let belongs_to_inventory = transaction
+                .query_row(
+                    "SELECT 1 FROM Provider WHERE id = ?1 AND inventoryId = ?2",
+                    params![provider_id, inventory_id],
+                    |_| Ok(()),
+                )
+                .optional()?
+                .is_some();
+            if !belongs_to_inventory {
+                return Err(AppError::new(ErrorCode::ProviderNotInInventory));
+            }
+            provider_id.to_owned()
+        }
+        None => {
+            providers::repo::create_in_transaction(
+                transaction,
+                inventory_id,
+                &ProviderInput {
+                    name: input.provider_name.clone().unwrap_or_default(),
+                    phone: input.provider_phone.clone(),
+                    address: input.provider_address.clone(),
+                },
+            )?
+            .id
+        }
+    };
+
+    let now = time::current_db_time();
+    let old_groups = read_old_purchase_keys(transaction, purchase_id)?;
+    let mut resolved_lines = Vec::with_capacity(input.products.len());
+    for line in &input.products {
+        let product_id = match line.id.as_deref().filter(|id| !id.is_empty()) {
+            Some(product_id) => {
+                let belongs_to_inventory = transaction
+                    .query_row(
+                        "SELECT 1 FROM Product WHERE id = ?1 AND inventoryId = ?2",
+                        params![product_id, inventory_id],
+                        |_| Ok(()),
+                    )
+                    .optional()?
+                    .is_some();
+                if !belongs_to_inventory {
+                    return Err(AppError::new(ErrorCode::ProductNotInInventory));
+                }
+                product_id.to_owned()
+            }
+            None => create_product_for_edit(transaction, inventory_id, line, &now)?,
+        };
+        let production_date = line
+            .production_date
+            .as_deref()
+            .map(storage_date)
+            .transpose()?;
+        let expiration_date = line
+            .expiration_date
+            .as_deref()
+            .map(storage_date)
+            .transpose()?;
+        let key = line_key(
+            &product_id,
+            production_date.as_deref(),
+            expiration_date.as_deref(),
+        )?;
+        resolved_lines.push(ResolvedPurchaseLine {
+            key,
+            production_date,
+            expiration_date,
+            line: line.clone(),
+        });
+        if let Some(resolved) = resolved_lines.last_mut() {
+            resolved.line.id = Some(product_id);
+        }
+    }
+
+    let mut new_groups: Vec<NewPurchaseKey> = Vec::new();
+    for resolved in &resolved_lines {
+        if let Some(group) = new_groups
+            .iter_mut()
+            .find(|group| group.key == resolved.key)
+        {
+            group.quantity = group
+                .quantity
+                .checked_add(resolved.line.quantity)
+                .ok_or_else(|| AppError::internal("purchase line quantity overflow"))?;
+        } else {
+            new_groups.push(NewPurchaseKey {
+                key: resolved.key.clone(),
+                production_date: resolved.production_date.clone(),
+                expiration_date: resolved.expiration_date.clone(),
+                quantity: resolved.line.quantity,
+            });
+        }
+    }
+
+    for group in &new_groups {
+        let old_quantity = old_groups
+            .iter()
+            .find(|old| old.key == group.key)
+            .map_or(0, |old| old.quantity);
+        let delta = group
+            .quantity
+            .checked_sub(old_quantity)
+            .ok_or_else(|| AppError::internal("purchase stock delta overflow"))?;
+        let existing_batch_id = find_batch_id(
+            transaction,
+            &group.key.product_id,
+            group.production_date.as_deref(),
+            group.expiration_date.as_deref(),
+        )?;
+        if let Some(batch_id) = existing_batch_id {
+            if delta == 0 {
+                continue;
+            }
+            let current_quantity: i32 = transaction.query_row(
+                "SELECT quantity FROM ProductBatch WHERE id = ?1",
+                [&batch_id],
+                |row| row.get(0),
+            )?;
+            if current_quantity
+                .checked_add(delta)
+                .is_none_or(|quantity| quantity < 0)
+            {
+                let floor = old_quantity.saturating_sub(current_quantity).max(0);
+                return Err(AppError::with_detail(
+                    ErrorCode::InsufficientStock,
+                    format!("{}:{floor}", group.key.product_id),
+                ));
+            }
+            transaction.execute(
+                "UPDATE ProductBatch SET quantity = quantity + ?1 WHERE id = ?2",
+                params![delta, batch_id],
+            )?;
+        } else {
+            transaction.execute(
+                "INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    group.key.product_id,
+                    group.production_date,
+                    group.expiration_date,
+                    delta.max(0),
+                    now
+                ],
+            )?;
+        }
+    }
+
+    for old in &old_groups {
+        if new_groups.iter().any(|group| group.key == old.key) {
+            continue;
+        }
+        let current_quantity: Option<i32> = transaction
+            .query_row(
+                "SELECT quantity FROM ProductBatch WHERE id = ?1",
+                [&old.batch_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        let Some(current_quantity) = current_quantity else {
+            continue;
+        };
+        if current_quantity < old.quantity {
+            let floor = (old.quantity - current_quantity).max(0);
+            return Err(AppError::with_detail(
+                ErrorCode::InsufficientStock,
+                format!("{}:{floor}", old.key.product_id),
+            ));
+        }
+        transaction.execute(
+            "UPDATE ProductBatch SET quantity = quantity - ?1 WHERE id = ?2",
+            params![old.quantity, old.batch_id],
+        )?;
+    }
+
+    transaction.execute(
+        "DELETE FROM PurchaseItem WHERE purchaseId = ?1",
+        [purchase_id],
+    )?;
+    for resolved in &resolved_lines {
+        let product_id = resolved
+            .line
+            .id
+            .as_deref()
+            .ok_or_else(|| AppError::internal("resolved purchase product id is missing"))?;
+        let batch_id = find_batch_id(
+            transaction,
+            product_id,
+            resolved.production_date.as_deref(),
+            resolved.expiration_date.as_deref(),
+        )?
+        .ok_or_else(|| AppError::internal("resolved purchase batch is missing"))?;
+        transaction.execute(
+            "INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                Uuid::new_v4().to_string(),
+                purchase_id,
+                product_id,
+                batch_id,
+                resolved.line.quantity,
+                resolved.line.unit_price
+            ],
+        )?;
+        transaction.execute(
+            "UPDATE Product SET unitPrice = ?1, isExpirable = COALESCE(?2, isExpirable), updatedAt = ?3 WHERE id = ?4",
+            params![
+                resolved.line.unit_price,
+                resolved.line.is_expirable,
+                now,
+                product_id
+            ],
+        )?;
+    }
+
+    let date = storage_date(&input.date)?;
+    let pay_due_date = storage_date(&input.pay_due_date)?;
+    transaction.execute(
+        "UPDATE Purchase SET paidAmount = ?1, discount = ?2, date = ?3, payDueDate = ?4, updatedAt = ?5, providerId = ?6 WHERE id = ?7",
+        params![
+            input.paid_amount,
+            input.discount.unwrap_or(0.0),
+            date,
+            pay_due_date,
+            now,
+            provider_id,
+            purchase_id
+        ],
+    )?;
+    purchase_by_id(transaction, purchase_id)
 }
 
 pub fn update_payment(
-    _connection: &Connection,
-    _id: &str,
-    _input: &PurchasePaymentInput,
+    connection: &Connection,
+    id: &str,
+    input: &PurchasePaymentInput,
 ) -> Result<Purchase, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+    let pay_due_date = storage_date(&input.pay_due_date)?;
+    let updated_at = time::current_db_time();
+    let purchase = connection
+        .query_row(
+            "UPDATE Purchase SET paidAmount = paidAmount + ?1, payDueDate = ?2, updatedAt = ?3 WHERE id = ?4 RETURNING id, userId, providerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt",
+            params![input.amount, pay_due_date, updated_at, id],
+            read_purchase,
+        )
+        .optional()?
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    bridge_purchase(purchase)
 }
 
-pub fn delete(_connection: &Connection, _id: &str) -> Result<Purchase, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+pub fn delete(connection: &Connection, id: &str) -> Result<Purchase, AppError> {
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let result = delete_in_transaction(&transaction, id);
+    match result {
+        Ok(purchase) => {
+            transaction.commit()?;
+            Ok(purchase)
+        }
+        Err(error) => Err(error),
+    }
+}
+
+fn delete_in_transaction(
+    transaction: &Transaction<'_>,
+    purchase_id: &str,
+) -> Result<Purchase, AppError> {
+    let exists = transaction
+        .query_row(
+            "SELECT 1 FROM Purchase WHERE id = ?1",
+            [purchase_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .is_some();
+    if !exists {
+        return Err(AppError::new(ErrorCode::NotFound));
+    }
+
+    let batches = transaction
+        .prepare(
+            "SELECT i.batchId, SUM(i.quantity), b.quantity FROM PurchaseItem i JOIN ProductBatch b ON b.id = i.batchId WHERE i.purchaseId = ?1 GROUP BY i.batchId, b.quantity",
+        )?
+        .query_map([purchase_id], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    for (batch_id, purchased_quantity, available_quantity) in batches {
+        if available_quantity < purchased_quantity {
+            return Err(AppError::new(ErrorCode::PurchaseStockSold));
+        }
+        transaction.execute(
+            "UPDATE ProductBatch SET quantity = quantity - ?1 WHERE id = ?2",
+            params![purchased_quantity, batch_id],
+        )?;
+    }
+
+    let purchase = transaction
+        .query_row(
+            "DELETE FROM Purchase WHERE id = ?1 RETURNING id, userId, providerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt",
+            [purchase_id],
+            read_purchase,
+        )
+        .optional()?
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    bridge_purchase(purchase)
 }
