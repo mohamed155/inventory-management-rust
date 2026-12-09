@@ -5,6 +5,14 @@ use specta::Type;
 use tauri::{Emitter, Manager, Runtime, WebviewWindow, Window};
 
 use crate::error::AppError;
+use crate::startup::report;
+
+/// Logs a shell command's private technical detail and returns a generic IPC error.
+pub fn log_shell_error(command: &str, detail: impl Into<String>) -> AppError {
+    let error = AppError::internal(detail);
+    report::log_runtime_error(command, &error);
+    error
+}
 
 /// Tracks the last maximize state emitted by the main window.
 #[derive(Default)]
@@ -71,23 +79,33 @@ pub fn platform() -> PlatformValue {
 #[tauri::command]
 #[specta::specta]
 pub fn is_maximized(window: WebviewWindow) -> Result<bool, AppError> {
-    window
-        .is_maximized()
-        .map_err(|error| AppError::internal(format!("failed to read maximize state: {error}")))
+    window.is_maximized().map_err(|error| {
+        log_shell_error(
+            "is_maximized",
+            format!("failed to read maximize state: {error}"),
+        )
+    })
 }
 
 #[tauri::command]
 #[specta::specta]
 pub fn restore_window(window: WebviewWindow) -> Result<(), AppError> {
-    let result = if window
-        .is_maximized()
-        .map_err(|error| AppError::internal(format!("failed to read maximize state: {error}")))?
-    {
+    let result = if window.is_maximized().map_err(|error| {
+        log_shell_error(
+            "restore_window",
+            format!("failed to read maximize state: {error}"),
+        )
+    })? {
         window.unmaximize()
     } else {
         window.unminimize()
     };
-    result.map_err(|error| AppError::internal(format!("failed to restore window: {error}")))
+    result.map_err(|error| {
+        log_shell_error(
+            "restore_window",
+            format!("failed to restore window: {error}"),
+        )
+    })
 }
 
 #[cfg(test)]

@@ -62,6 +62,22 @@ pub fn apply_pending_with_fault_injection(connection: &Connection) -> Result<(),
     apply_pending_inner(connection, true)
 }
 
+/// Injects a failure into the first pending migration, keeping earlier migrations unapplied.
+#[cfg(feature = "fault-injection")]
+pub fn apply_pending_with_fault_injection_first_pending(
+    connection: &Connection,
+) -> Result<(), StartupError> {
+    for (name, sql) in MIGRATIONS {
+        if pending(connection)
+            .map_err(|error| migration_error(name, error))?
+            .contains(name)
+        {
+            return apply_migration_inner(connection, name, sql, true);
+        }
+    }
+    Ok(())
+}
+
 fn apply_pending_inner(connection: &Connection, inject_failure: bool) -> Result<(), StartupError> {
     for (name, sql) in MIGRATIONS {
         if !pending(connection)
@@ -168,7 +184,7 @@ fn needs_multi_inventory_recovery(connection: &Connection) -> rusqlite::Result<b
     Ok(!columns.iter().any(|column| column == "inventoryId"))
 }
 
-fn foreign_key_violation_count(connection: &Connection) -> rusqlite::Result<usize> {
+pub(crate) fn foreign_key_violation_count(connection: &Connection) -> rusqlite::Result<usize> {
     let mut statement = connection.prepare("PRAGMA foreign_key_check")?;
     let rows = statement
         .query_map([], |_| Ok(()))?

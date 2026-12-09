@@ -43,7 +43,13 @@ pub fn run(app: &tauri::AppHandle) -> Result<Db, StartupError> {
     let database_path = paths::resolve_database_path(app)?;
     let _ = configure_runtime_logging(app, &database_path);
     let app_log_dir = app.path().app_log_dir().ok();
-    run_with_paths(&database_path, app_log_dir.as_deref())
+    #[cfg(feature = "fault-injection")]
+    let inject_startup_fault =
+        std::env::var_os("INVENTORY_FAULT_INJECTION").is_some_and(|value| !value.is_empty());
+    #[cfg(not(feature = "fault-injection"))]
+    let inject_startup_fault = false;
+
+    run_with_paths_internal(&database_path, app_log_dir.as_deref(), inject_startup_fault)
 }
 
 /// Runs startup against an explicit database path; used by integration tests.
@@ -51,7 +57,24 @@ pub fn run_with_paths(
     database_path: &Path,
     app_log_dir: Option<&Path>,
 ) -> Result<Db, StartupError> {
-    let result = run_database(database_path);
+    run_with_paths_internal(database_path, app_log_dir, false)
+}
+
+/// Runs startup with the explicit fault-injection flag used by integration tests.
+#[cfg(feature = "fault-injection")]
+pub fn run_with_paths_and_fault_injection(
+    database_path: &Path,
+    app_log_dir: Option<&Path>,
+) -> Result<Db, StartupError> {
+    run_with_paths_internal(database_path, app_log_dir, true)
+}
+
+fn run_with_paths_internal(
+    database_path: &Path,
+    app_log_dir: Option<&Path>,
+    inject_startup_fault: bool,
+) -> Result<Db, StartupError> {
+    let result = run_database(database_path, inject_startup_fault);
     result.map_err(|mut error| {
         let database_dir = database_path.parent().unwrap_or_else(|| Path::new("."));
         let entry = format!(
@@ -67,7 +90,7 @@ pub fn run_with_paths(
     })
 }
 
-fn run_database(database_path: &Path) -> Result<Db, StartupError> {
+fn run_database(database_path: &Path, inject_startup_fault: bool) -> Result<Db, StartupError> {
     let database_dir = database_path.parent().unwrap_or_else(|| Path::new("."));
     let fresh = !try_database_exists(database_path).map_err(|error| {
         StartupError::new(
@@ -138,6 +161,9 @@ fn run_database(database_path: &Path) -> Result<Db, StartupError> {
                 &connection,
             )
         })?;
+        if !pending.is_empty() {
+            log_existing_foreign_key_violations(&connection, database_dir);
+        }
         let marker_path = database_path.with_file_name("app.db.adopted");
         if !marker_path.exists() {
             backup::backup(&connection, backup::BackupKind::Adoption).map_err(|error| {
@@ -196,12 +222,48 @@ fn run_database(database_path: &Path) -> Result<Db, StartupError> {
             &connection,
         )
     })?;
-    migrate::apply_pending(&connection).map_err(|error| {
+    let migration_result = if inject_startup_fault {
+        #[cfg(feature = "fault-injection")]
+        {
+            migrate::apply_pending_with_fault_injection_first_pending(&connection)
+        }
+        #[cfg(not(feature = "fault-injection"))]
+        {
+            migrate::apply_pending(&connection)
+        }
+    } else {
+        migrate::apply_pending(&connection)
+    };
+    migration_result.map_err(|error| {
         database_startup_error(error.code, error.cause, database_path, &connection)
     })?;
 
+    if let Ok(journal_mode) =
+        connection.query_row("PRAGMA journal_mode", [], |row| row.get::<_, String>(0))
+    {
+        let entry = format!(
+            "{} [INFO] startup succeeded journal_mode={journal_mode}",
+            crate::time::to_bridge(chrono::Utc::now())
+        );
+        let _ = report::write_log(database_dir, None, &entry);
+    }
+
     drop(connection);
     Ok(db)
+}
+
+fn log_existing_foreign_key_violations(connection: &rusqlite::Connection, directory: &Path) {
+    let Ok(count) = migrate::foreign_key_violation_count(connection) else {
+        return;
+    };
+    if count == 0 {
+        return;
+    }
+    let entry = format!(
+        "{} [WARN] found {count} pre-existing foreign-key violations before migrations",
+        crate::time::to_bridge(chrono::Utc::now())
+    );
+    let _ = report::write_log(directory, None, &entry);
 }
 
 fn try_database_exists(path: &Path) -> std::io::Result<bool> {
@@ -352,7 +414,7 @@ mod database_existence_tests {
         symlink(&loop_path, &loop_path).expect("create symlink loop");
 
         assert!(try_database_exists(&loop_path).is_err());
-        let error = super::run_database(&loop_path)
+        let error = super::run_database(&loop_path, false)
             .err()
             .expect("freshness lookup error must fail startup");
         assert_eq!(error.code, "DB_OPEN_FAILED");

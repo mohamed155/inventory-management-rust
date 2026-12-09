@@ -8,6 +8,9 @@ use std::path::{Path, PathBuf};
 use inventory_management::startup::run_with_paths;
 use rusqlite::{Connection, OpenFlags};
 
+#[cfg(feature = "fault-injection")]
+use inventory_management::startup::run_with_paths_and_fault_injection;
+
 fn prefixed_files(directory: &Path, prefix: &str) -> Vec<PathBuf> {
     fs::read_dir(directory)
         .expect("read database directory")
@@ -94,6 +97,71 @@ fn adoption_backup_of_pre_multi_database_precedes_bookkeeping_and_migrations() {
         )
         .expect("Purchase inventoryId column");
     assert_eq!(purchase_has_inventory_id, 1);
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[cfg(feature = "fault-injection")]
+#[test]
+fn startup_fault_injection_rolls_back_first_pending_migration_after_backup() {
+    let directory = common::temp_dir().expect("temporary directory");
+    let database = directory.join("app.db");
+    copy_fixture_to("electron-pre-multi-inventory.db", &database);
+    fs::write(directory.join("app.db.adopted"), "already adopted").expect("adoption marker");
+    let original_hash = common::sha256(&database).expect("source hash");
+
+    let error = run_with_paths_and_fault_injection(&database, None)
+        .err()
+        .expect("explicit fault-injection flag should fail startup");
+
+    assert_eq!(error.code, "DB_MIGRATION_FAILED");
+    assert_eq!(
+        common::sha256(&database).expect("database hash after injected failure"),
+        original_hash
+    );
+    assert_eq!(
+        prefixed_files(&directory, "app.db.backup-premigration-").len(),
+        1
+    );
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn startup_warns_about_existing_foreign_key_violations_but_continues() {
+    let directory = common::temp_dir().expect("temporary directory");
+    let database = directory.join("app.db");
+    copy_fixture_to("electron-pre-multi-inventory.db", &database);
+    fs::write(directory.join("app.db.adopted"), "already adopted").expect("adoption marker");
+    let connection = Connection::open(&database).expect("open historical database");
+    connection
+        .execute_batch("PRAGMA foreign_keys=OFF")
+        .expect("disable FK enforcement");
+    connection
+        .execute(
+            "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            ("orphan-item", "missing-sale", "missing-product", "missing-batch", 1, 1.0),
+        )
+        .expect("insert orphan row");
+    drop(connection);
+
+    drop(run_with_paths(&database, None).expect("existing FK violation does not block startup"));
+
+    let log =
+        fs::read_to_string(directory.join("inventory-management.log")).expect("startup log exists");
+    assert!(log.contains("WARN"));
+    assert!(log.contains("pre-existing foreign-key violations"));
+    let _ = fs::remove_dir_all(directory);
+}
+
+#[test]
+fn successful_startup_logs_the_read_only_journal_mode() {
+    let directory = common::temp_dir().expect("temporary directory");
+    let database = directory.join("app.db");
+
+    drop(run_with_paths(&database, None).expect("fresh database startup"));
+
+    let log = fs::read_to_string(directory.join("inventory-management.log"))
+        .expect("successful startup log exists");
+    assert!(log.contains("journal_mode=delete"));
     let _ = fs::remove_dir_all(directory);
 }
 
