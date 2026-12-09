@@ -148,6 +148,10 @@ export default {
   'Product name': 'Product name',
   'Product name is required': 'Product name is required',
   'Product not found in this inventory': 'Product not found in this inventory',
+  'Provider not found in this inventory': 'Provider not found in this inventory',
+  'Purchase not found in this inventory': 'Purchase not found in this inventory',
+  'Cannot delete: some purchased stock has already been sold':
+    'Cannot delete: some purchased stock has already been sold',
   'Production Date is required': 'Production Date is required',
   'Production Date': 'Production Date',
   Products: 'Products',

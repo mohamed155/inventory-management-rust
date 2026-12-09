@@ -468,15 +468,31 @@ export const backend: BackendApi = {
   updateProvider: (id, provider) =>
     wrapCommandResult(commands.updateProvider(id, provider)),
   deleteProvider: (id) => wrapCommandResult(commands.deleteProvider(id)),
-  getAllPurchasesPaginated: rejectNotImplemented,
+  // Temporary casts: the purchase adapter types still use Prisma shapes until each
+  // story (specs/004-purchases T011, T015, T019, T023, T027, T031, T035) moves them.
+  getAllPurchasesPaginated: (inventoryId, params) =>
+    wrapCommandResult(
+      commands.getPurchasesPaginated(inventoryId, params as never),
+    ) as never,
   getAllPurchases: rejectNotImplemented,
   getPurchaseById: rejectNotImplemented,
-  createPurchase: rejectNotImplemented,
-  updatePurchase: rejectNotImplemented,
-  updatePurchaseWithItems: rejectNotImplemented,
-  deletePurchase: rejectNotImplemented,
-  getAllPurchaseItems: rejectNotImplemented,
-  getPurchasesByProviderId: rejectNotImplemented,
+  createPurchase: (inventoryId, purchase) =>
+    wrapCommandResult(
+      commands.createPurchase(inventoryId, purchase as never),
+    ) as never,
+  updatePurchase: (id, payment) =>
+    wrapCommandResult(commands.updatePurchase(id, payment)),
+  updatePurchaseWithItems: (inventoryId, id, purchase) =>
+    wrapCommandResult(
+      commands.updatePurchaseWithItems(inventoryId, id, purchase as never),
+    ) as never,
+  deletePurchase: (id) => wrapCommandResult(commands.deletePurchase(id)),
+  getAllPurchaseItems: (purchaseId) =>
+    wrapCommandResult(commands.getPurchaseItems(purchaseId)),
+  getPurchasesByProviderId: (inventoryId, providerId) =>
+    wrapCommandResult(
+      commands.getProviderPurchases(inventoryId, providerId),
+    ) as never,
   getAllSalesPaginated: rejectNotImplemented,
   getAllSales: rejectNotImplemented,
   getSaleById: rejectNotImplemented,

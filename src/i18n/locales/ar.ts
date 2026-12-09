@@ -148,6 +148,10 @@ export default {
   'Product name': 'اسم المنتج',
   'Product name is required': 'اسم المنتج مطلوب',
   'Product not found in this inventory': 'المنتج غير موجود في هذا المخزن',
+  'Provider not found in this inventory': 'المورد غير موجود في هذا المخزن',
+  'Purchase not found in this inventory': 'عملية الشراء غير موجودة في هذا المخزن',
+  'Cannot delete: some purchased stock has already been sold':
+    'لا يمكن الحذف: تم بيع جزء من الكمية المشتراة',
   'Production Date is required': 'تاريخ الإنتاج مطلوب',
   'Production Date': 'تاريخ الإنتاج',
   Products: 'المنتجات',

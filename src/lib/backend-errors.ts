@@ -1,13 +1,15 @@
 import i18n from 'i18next';
 import type { ErrorCode } from './backend.ts';
 
-export type BackendErrorCode = ErrorCode;
-
-const errorKeys: Record<BackendErrorCode, string> = {
+const errorKeys = {
   PHONE_CONFLICT: 'This phone number is already registered',
   CUSTOMER_HAS_SALES: 'Cannot delete a customer who has sales',
   PROVIDER_HAS_PURCHASES: 'Cannot delete a provider who has purchases',
   PRODUCT_NOT_IN_INVENTORY: 'Product not found in this inventory',
+  PROVIDER_NOT_IN_INVENTORY: 'Provider not found in this inventory',
+  PURCHASE_NOT_IN_INVENTORY: 'Purchase not found in this inventory',
+  PURCHASE_STOCK_SOLD: 'Cannot delete: some purchased stock has already been sold',
+  INSUFFICIENT_STOCK: 'Insufficient stock',
   BATCH_IN_USE: 'Cannot delete a batch used by purchases or sales',
   USERNAME_TAKEN: 'Username is already taken, please use another username',
   LAST_ADMIN_DEMOTE: 'Cannot remove the last admin',
@@ -19,7 +21,9 @@ const errorKeys: Record<BackendErrorCode, string> = {
   DB_BUSY: 'The database is busy, please try again',
   DATABASE: 'Something went wrong, please try again',
   INTERNAL: 'Something went wrong, please try again',
-};
+} satisfies Record<ErrorCode, string> & Record<string, string>;
+
+export type BackendErrorCode = keyof typeof errorKeys;
 
 /** `errorKeys` is typed against the generated codes, so it cannot fall behind. */
 export const isBackendErrorCode = (code: string): code is BackendErrorCode =>
