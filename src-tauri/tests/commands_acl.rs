@@ -6,7 +6,7 @@ use std::path::Path;
 use inventory_management::contacts::SortDirection;
 use inventory_management::error::ErrorCode;
 use inventory_management::products::{
-    repo, DayRange, ProductBatchFilter, ProductBatchInput, ProductBatchListParams, ProductBatchSort,
+    DayRange, ProductBatchFilter, ProductBatchInput, ProductBatchListParams, ProductBatchSort,
 };
 use serde_json::Value;
 
@@ -76,42 +76,6 @@ fn product_request_types_are_closed_and_encode_the_contract_sort_names() {
     assert!(serde_json::from_str::<ProductBatchFilter>(r#"{"quantity":0,"other":1}"#).is_err());
     assert!(serde_json::from_str::<DayRange>(r#"{"from":"a","to":"b","other":1}"#).is_err());
     assert!(serde_json::from_str::<ProductBatchInput>(r#"{"quantity":1,"other":1}"#).is_err());
-}
-
-#[test]
-fn product_repository_signatures_are_registered_stubs() {
-    let connection = rusqlite::Connection::open_in_memory().expect("in-memory connection");
-    let params = ProductBatchListParams {
-        page: 1,
-        sort: None,
-        direction: None,
-        filter: ProductBatchFilter::default(),
-    };
-    let input = ProductBatchInput {
-        id: None,
-        product_id: None,
-        name: None,
-        description: None,
-        unit_price: None,
-        is_expirable: None,
-        quantity: 1,
-        production_date: None,
-        expiration_date: None,
-    };
-    let results = [
-        repo::list_paginated(&connection, "inventory", &params).map(|_| ()),
-        repo::list_batches(&connection, "inventory").map(|_| ()),
-        repo::list_products(&connection, "inventory").map(|_| ()),
-        repo::create(&connection, "inventory", &input).map(|_| ()),
-        repo::update(&connection, "batch", &input).map(|_| ()),
-        repo::delete(&connection, "batch").map(|_| ()),
-    ];
-    for result in results {
-        assert_eq!(
-            result.expect_err("repository stub").code,
-            ErrorCode::NotImplemented
-        );
-    }
 }
 
 fn quoted_names(source: &str, marker: &str, terminator: &str) -> Vec<String> {
