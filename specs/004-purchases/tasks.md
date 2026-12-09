@@ -209,10 +209,10 @@ first, with the same remaining and status as the table.
 
 ## Phase 10: Polish & Cross-Cutting Concerns
 
-- [ ] T036 Check SC-001 traceability: list every test in the current app's `tests/unit/prisma-actions/purchases.test.ts` against its Rust equivalent in a comment block at the top of `src-tauri/tests/purchases.rs`; all 24 must map, with the payment test marked as translated to D7 (research R9)
-- [ ] T037 Add a Rust test in `src-tauri/tests/purchases.rs` that, for every purchase in the fixture, the list row, the provider history entry and the sum of its items give the same total cost, remaining and status (SC-004)
-- [ ] T038 Check `tests/unit/lib/backend.test.ts` covers that `getAllPurchases` and `getPurchaseById` still reject `NOT_IMPLEMENTED` (FR-014)
-- [ ] T039 Run all required gates from `CLAUDE.md` (fmt, clippy and tests with and without `--all-features`, `git diff --exit-code src/lib/bindings.ts`, lint, `db:types` + typecheck, `bun run test`), and update `specs/004-purchases/research.md` R7 if any frontend edit differs from it
+- [X] T036 Check SC-001 traceability: list every test in the current app's `tests/unit/prisma-actions/purchases.test.ts` against its Rust equivalent in a comment block at the top of `src-tauri/tests/purchases.rs`; all 24 must map, with the payment test marked as translated to D7 (research R9)
+- [X] T037 Add a Rust test in `src-tauri/tests/purchases.rs` that, for every purchase in the fixture, the list row, the provider history entry and the sum of its items give the same total cost, remaining and status (SC-004)
+- [X] T038 Check `tests/unit/lib/backend.test.ts` covers that `getAllPurchases` and `getPurchaseById` still reject `NOT_IMPLEMENTED` (FR-014)
+- [X] T039 Run all required gates from `CLAUDE.md` (fmt, clippy and tests with and without `--all-features`, `git diff --exit-code src/lib/bindings.ts`, lint, `db:types` + typecheck, `bun run test`), and update `specs/004-purchases/research.md` R7 if any frontend edit differs from it
 - [ ] T040 Manually check quickstart.md §3 scenarios 1–10 with `bun run tauri dev` on a copy of `electron-purchases.db`, in English and Arabic (scenarios 1–2 side by side with the current app), and record the results in `specs/004-purchases/validation.md`
 - [ ] T041 Run the real-data and speed check in quickstart.md §4 (SC-003, SC-006) with a `verify-db` build on copies of a production-sized database, and record the results in `specs/004-purchases/validation.md`
 
