@@ -96,9 +96,17 @@ function Customers() {
         variant: 'destructive',
       });
       if (confirmDelete) {
-        deleteCustomer(id).then(() => {
-          refetchCustomers();
-        });
+        void deleteCustomer(id)
+          .catch((error: unknown) => {
+            toast.error(
+              error instanceof Error
+                ? error.message
+                : t('Something went wrong, please try again'),
+            );
+          })
+          .finally(() => {
+            refetchCustomers();
+          });
       }
     },
     [refetchCustomers, confirm, t],

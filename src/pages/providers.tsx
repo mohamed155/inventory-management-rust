@@ -94,9 +94,17 @@ function Providers() {
         variant: 'destructive',
       });
       if (confirmDelete) {
-        deleteProvider(id).then(() => {
-          refetchProviders();
-        });
+        void deleteProvider(id)
+          .catch((error: unknown) => {
+            toast.error(
+              error instanceof Error
+                ? error.message
+                : t('Something went wrong, please try again'),
+            );
+          })
+          .finally(() => {
+            refetchProviders();
+          });
       }
     },
     [refetchProviders, confirm, t],

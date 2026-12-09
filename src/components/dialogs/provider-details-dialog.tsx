@@ -16,6 +16,7 @@ import {
   TableRow,
 } from '@/components/ui/table.tsx';
 import { formatDate } from '@/lib/format-date.ts';
+import { BackendError } from '@/lib/backend-errors.ts';
 import { getPurchasesByProviderId } from '@/services/purchases.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 import type { Provider } from '../../../generated/prisma/browser.ts';
@@ -45,7 +46,7 @@ function ProviderDetailsDialog({
   const currency = useCurrentSettings((s) => s.currency);
   const dateFormat = useCurrentSettings((s) => s.dateFormat);
 
-  const { data: purchases } = useQuery<PurchaseHistoryItem[]>({
+  const { data: purchases, error } = useQuery<PurchaseHistoryItem[]>({
     queryKey: ['provider-purchases', provider?.id],
     queryFn: () => getPurchasesByProviderId(provider?.id ?? ''),
     enabled: !!provider?.id,
@@ -85,7 +86,12 @@ function ProviderDetailsDialog({
             <h6 className="font-medium mb-3">{t('Purchase History')}</h6>
             {!purchases || purchases.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                {t('No purchase history')}
+                {t(
+                  error instanceof BackendError &&
+                    error.code === 'NOT_IMPLEMENTED'
+                    ? 'This feature is not available yet'
+                    : 'No purchase history',
+                )}
               </p>
             ) : (
               <div className="border rounded-lg overflow-hidden">

@@ -16,6 +16,7 @@ import {
   TableRow,
 } from '@/components/ui/table.tsx';
 import { formatDate } from '@/lib/format-date.ts';
+import { BackendError } from '@/lib/backend-errors.ts';
 import { getSalesByCustomerId } from '@/services/sales.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 import type { Customer } from '../../../generated/prisma/browser.ts';
@@ -45,7 +46,7 @@ function CustomerDetailsDialog({
   const currency = useCurrentSettings((s) => s.currency);
   const dateFormat = useCurrentSettings((s) => s.dateFormat);
 
-  const { data: sales } = useQuery<SaleHistoryItem[]>({
+  const { data: sales, error } = useQuery<SaleHistoryItem[]>({
     queryKey: ['customer-sales', customer?.id],
     queryFn: () => getSalesByCustomerId(customer?.id ?? ''),
     enabled: !!customer?.id,
@@ -89,7 +90,12 @@ function CustomerDetailsDialog({
             <h6 className="font-medium mb-3">{t('Sales History')}</h6>
             {!sales || sales.length === 0 ? (
               <p className="text-sm text-muted-foreground">
-                {t('No sales history')}
+                {t(
+                  error instanceof BackendError &&
+                    error.code === 'NOT_IMPLEMENTED'
+                    ? 'This feature is not available yet'
+                    : 'No sales history',
+                )}
               </p>
             ) : (
               <div className="border rounded-lg overflow-hidden">
