@@ -7,6 +7,13 @@ use rusqlite::{Connection, OpenFlags};
 use crate::error::{AppError, ErrorCode};
 use crate::startup::report;
 
+/// Converts a row count to the 32-bit number the frontend receives.
+///
+/// Call it inside `Db::run` so a failure reaches the runtime log (FR-007c).
+pub fn ipc_count(count: i64) -> Result<i32, AppError> {
+    i32::try_from(count).map_err(|_| AppError::internal("count exceeds IPC number range"))
+}
+
 /// A SQLite connection shared by async commands through a mutex.
 pub struct Db(pub Arc<Mutex<Connection>>);
 

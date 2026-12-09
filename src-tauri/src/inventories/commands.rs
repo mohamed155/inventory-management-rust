@@ -1,6 +1,6 @@
 use tauri::State;
 
-use crate::db::Db;
+use crate::db::{ipc_count, Db};
 use crate::error::AppError;
 
 use super::repo::{self, Inventory};
@@ -35,8 +35,10 @@ pub async fn get_inventory_by_id(
 #[tauri::command]
 #[specta::specta]
 pub async fn get_inventories_count(db: State<'_, Db>) -> Result<i32, AppError> {
-    let count = db.run("get_inventories_count", repo::count).await?;
-    i32::try_from(count).map_err(|_| AppError::internal("inventory count exceeds IPC number range"))
+    db.run("get_inventories_count", |connection| {
+        ipc_count(repo::count(connection)?)
+    })
+    .await
 }
 
 #[tauri::command]
