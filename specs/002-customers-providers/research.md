@@ -55,14 +55,18 @@ tie-break (changes the order of tied rows today, and SC-002 compares real data w
 ## C2. Engine and query plans
 
 - rusqlite's bundled SQLite (`libsqlite3-sys` 0.40.0) is **3.54.1**.
-- `EXPLAIN QUERY PLAN` for the picker query uses `Customer_inventoryId_idx`, so rows come in rowid
-  order, as in the current app, not in `(inventoryId, phone)` index order (which would be phone
-  order).
+- `EXPLAIN QUERY PLAN` for the customers picker query uses `Customer_inventoryId_idx`, so rows come
+  in rowid order, as in the current app, not in `(inventoryId, phone)` index order (which would be
+  phone order).
+- The providers picker query differs: SQLite picks `Provider_inventoryId_phone_key` there, so provider
+  pickers come back in `(inventoryId, phone)` order. The current app's golden output (C6) has that
+  same order, and forcing `Provider_inventoryId_idx` breaks the golden replay. The tests pin the
+  observed plan, not the plan this document first assumed.
 - Neither app runs `ANALYZE`, so no `sqlite_stat1` steers the planner differently on user databases.
 
 **Decision**: parity tests run through rusqlite against golden output captured from the current app
 (C6). They include a fixture where phone order differs from insertion order, and one test asserts the
-picker query's plan uses `Customer_inventoryId_idx` / `Provider_inventoryId_idx`. If a future SQLite
+picker query's plan uses `Customer_inventoryId_idx` (customers) / `Provider_inventoryId_phone_key` (providers). If a future SQLite
 update changes a plan, those tests fail first.
 
 ## C3. Phone uniqueness and races
