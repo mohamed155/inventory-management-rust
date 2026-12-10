@@ -274,6 +274,9 @@ function Sales() {
     ],
   );
 
+  // A new key gives an empty form after a save; a cancelled draft is kept.
+  const [saleFormKey, setSaleFormKey] = useState(0);
+
   const handleDialogClose = async (sale?: SaleFormData) => {
     if (!sale) {
       setSaleStockError(null);
@@ -292,6 +295,7 @@ function Sales() {
       setSalePhoneError(null);
       setEditSale(undefined);
       setSaleDialogOpen(false);
+      setSaleFormKey((key) => key + 1);
       refetchSales();
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['productBatches'] });
@@ -340,6 +344,7 @@ function Sales() {
   return (
     <div>
       <SaleDialog
+        key={saleFormKey}
         open={saleDialogOpen}
         onClose={handleDialogClose}
         stockError={saleStockError}

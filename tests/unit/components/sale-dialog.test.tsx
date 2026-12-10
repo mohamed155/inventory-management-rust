@@ -110,3 +110,31 @@ describe('SaleDialog expired-stock warning', () => {
     queryClient.clear();
   });
 });
+
+describe('SaleDialog paid amount limit', () => {
+  const saveSaleOfThreeAtSeventy = async (paidAmount: number) => {
+    const onClose = vi.fn();
+    render(<QueryClientProvider client={createAppQueryClient()}>
+      <SaleDialog open onClose={onClose} initialData={{
+        id: 'sale-1', customerId: 'customer-1', paidAmount, discount: 0,
+        date: new Date('2026-12-01T00:00:00.000Z'),
+        payDueDate: new Date('2026-12-20T00:00:00.000Z'),
+        products: [{ id: 'product-1', quantity: 3, unitPrice: 0.7 }],
+      }} />
+    </QueryClientProvider>);
+    await screen.findByText('Available Stock: 8');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    return onClose;
+  };
+
+  it('accepts payment in full when the float total is just under it', async () => {
+    const onClose = await saveSaleOfThreeAtSeventy(2.1);
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith(expect.objectContaining({ paidAmount: 2.1 })));
+  });
+
+  it('still rejects one cent more than the total', async () => {
+    const onClose = await saveSaleOfThreeAtSeventy(2.11);
+    expect(await screen.findByText('Paid amount cannot exceed total')).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});

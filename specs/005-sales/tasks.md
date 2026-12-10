@@ -294,3 +294,8 @@ finish before US2 so the edit dialog can load in manual checks.
 - [X] T045 Add the missing key `New paid amount cannot exceed remaining cost` to `src/i18n/locales/en.ts` and `ar.ts` (the payment dialog shows it, and Arabic users currently see the English key); first add it to `tests/unit/lib/i18n-keys.test.ts` and see it fail per US3/AC4 and FR-014 (partial)
 - [X] T046 In `src-tauri/tests/sales.rs`, extend the edit rollback test with a forced failure at the `Customer` insert of an edit that creates a new customer, and one at a later step of the same edit, checking that nothing changed (no new customer) per SC-002 (partial)
 - [X] T047 In `src/components/dialogs/invoice-dialog.tsx`, show the sale row's returned `gross` as the sale invoice's "Total Amount" instead of re-deriving it as `totalCost + discount`, with a red test in `tests/unit/components/invoice-dialog.test.tsx` first (purchases unchanged) per FR-005 (partial)
+
+## Phase 12: Fixes requested after convergence
+
+- [X] T048 Open an empty sale form after a successful save in `src/pages/sales.tsx`, keeping a cancelled or failed draft; red test first in `tests/unit/pages/sales-add-form.test.tsx` per D10
+- [X] T049 Accept payment in full when the float total is just under it (`src/components/dialogs/sale-dialog.tsx`) and report float noise as zero remaining (`src-tauri/src/sales/list.rs`); red tests first in `tests/unit/components/sale-dialog.test.tsx` and `src-tauri/tests/sales_list.rs` per D11

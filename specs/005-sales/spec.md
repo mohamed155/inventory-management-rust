@@ -353,6 +353,12 @@ the table rows of the same sales.
   a batch.
 - **D9 Expired stock warning**: the sale dialog warns when a line would sell expired units (FR-016);
   today it sells them silently. What is sold and from which batch does not change.
+- **D10 Fresh sale form** (added 2026-12-10): after a sale is saved, the next "Add Sale" opens an empty
+  form; today it keeps the saved values, so the same sale can be recorded twice. A cancelled or failed
+  save keeps the typed values, as today.
+- **D11 Paying in full** (added 2026-12-10): the sale dialog accepts a paid amount up to half a cent over
+  the total, and a remaining amount that is only floating-point noise (under 0.000001) is returned as 0.
+  Today a total such as 3 × 0.7, stored just under 2.1, refuses a payment of 2.1.
 
 ### Key Entities *(include if feature involves data)*
 

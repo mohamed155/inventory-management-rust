@@ -823,3 +823,42 @@ fn list_history_and_items_agree_on_money_and_status_for_every_sale() {
     }
     assert_eq!(checked, 35);
 }
+
+#[test]
+fn float_noise_is_reported_as_nothing_remaining() {
+    let (_path, db, golden) = fixture();
+    let connection = db.0.lock().unwrap();
+    // 3 x 0.7 is stored just under 2.1 and 3 x 0.1 just over 0.3.
+    for (sale_id, unit_price, paid) in [
+        ("sales-noise-under", 0.7_f64, 2.1_f64),
+        ("sales-noise-over", 0.1_f64, 0.3_f64),
+    ] {
+        connection.execute(
+            "INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES (?1, 'sales-user-a', 'sales-customer-a-001', 'default', ?2, 0, '2026-06-10T12:00:00.000+00:00', '2026-06-30T00:00:00.000+00:00', '2026-01-02T03:04:05.000+00:00', '2026-01-02T03:04:05.000+00:00')",
+            rusqlite::params![sale_id, paid],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES (?1 || '-item', ?1, 'sales-product-a', 'sales-batch-a-valid-1', 3, ?2)",
+            rusqlite::params![sale_id, unit_price],
+        ).unwrap();
+    }
+
+    let rows = all_rows(
+        &connection,
+        &golden.inventories[0].id,
+        SaleFilter::default(),
+    );
+    let history = list::get_customer_sales(
+        &connection,
+        &golden.inventories[0].id,
+        "sales-customer-a-001",
+    )
+    .unwrap();
+    for sale_id in ["sales-noise-under", "sales-noise-over"] {
+        let row = rows.iter().find(|row| row.id == sale_id).unwrap();
+        assert_eq!(row.remaining_cost, 0.0, "{sale_id} in the list");
+        assert_eq!(row.status, SaleStatus::Paid);
+        let entry = history.iter().find(|sale| sale.id == sale_id).unwrap();
+        assert_eq!(entry.remaining_cost, 0.0, "{sale_id} in the history");
+    }
+}

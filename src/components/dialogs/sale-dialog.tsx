@@ -253,7 +253,8 @@ function SaleDialog({
       const totalCost =
         values.products.reduce((sum, p) => sum + p.unitPrice * p.quantity, 0) -
         (values.discount ?? 0);
-      if (values.paidAmount > totalCost) {
+      // Half a cent of tolerance: float totals such as 3 x 0.7 fall just under 2.1.
+      if (values.paidAmount > totalCost + 0.005) {
         form.setError('paidAmount', {
           message: t('Paid amount cannot exceed total'),
         });

@@ -44,7 +44,7 @@ back, and a sale may insert a customer (spec 2 phone rules). A sale never writes
 itemsCount    = COUNT(SaleItem)                       (0 with no items)
 gross         = SUM(unitPrice * quantity)             (0 with no items)
 totalCost     = gross - discount                      ("Total" column)
-remainingCost = gross - discount - paidAmount         (same float operations as today)
+remainingCost = gross - discount - paidAmount         (same float operations as today; 0 when |x| < 0.000001, D11)
 status        = 'paid' if remainingCost < 0.005 else 'partial'
 ```
 
