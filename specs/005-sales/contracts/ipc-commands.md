@@ -129,5 +129,11 @@ type Page<T> = { data: T[]; total: number };
 | `NOT_FOUND` | create (missing user or inventory), payment, delete | — |
 | `DB_BUSY`, `DATABASE`, `INTERNAL` | all (spec 1) | — |
 
+## Screen-side limits (not commands)
+
+- Payment dialog (both modules): amount ≥ 0.01 and ≤ current remaining + 0.005. The 0.005 is the
+  cent tolerance (FR-006): a remaining shown as 0.50 may be stored as 0.4999…, and FR-014's "at most
+  the current remaining" is read at cent precision.
+
 A malformed input (unknown field, `batchId` on a line, non-integer quantity, bad date) is `INTERNAL`,
 as in specs 3–4.

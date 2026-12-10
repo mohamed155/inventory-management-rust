@@ -198,13 +198,20 @@ the number as "Available Stock", as today. `isPhoneConflictError` already recogn
   delete `.catch` → translated toast, then refetch; payment closes the dialog only on success.
 - `customer-details-dialog.tsx` and `invoice-dialog.tsx` (sale branch): badges from `status`.
 - `update-payment-dialog.tsx`: R5 limits and label for both modules.
-- **Expired-stock warning** (FR-016): in `sale-dialog.tsx`, from the batches it already loads.
+- **Expired-stock warning** (FR-016): a pure helper `src/util/expired-stock.ts` (unit-tested with
+  plain inputs and a fixed "today"), used by `sale-dialog.tsx` with the batches it already loads.
   Expired batches (expiration date before local `startOfDay(today)`) always sort before every other
   batch with stock (their expiration date is earlier, and batches without a date sort last), so the
   order details do not matter: for each product, `expired = Σ quantity of its expired batches with
   stock` (+ the units the edited sale holds in expired batches); walking the form's lines in order,
   line *i* sells `clamp(expired − sold before i, 0, quantity_i)` expired units. A positive number
   shows `t('Expired units to be sold'): n` under the line; saving is not blocked.
+  Assumption: "expired sorts first" holds for every pair of ISO dates, and for legacy local-time dates
+  in time zones at or ahead of UTC (the app's users are in Egypt). In a zone behind UTC, on the
+  boundary day only, a legacy non-expired date can sort before an expired ISO one; the warning may
+  then over-count by those units. The warning is informational and allocation (backend) is
+  unaffected, so this is accepted.
+  Tests freeze the clock (`vi.setSystemTime`), since "expired" depends on today's date.
 - `toSaleEditData` keeps its grouping and also returns `held: { productId, expirationDate, quantity
   }[]` from the item rows (which carry the batch's `expirationDate`), so the edit dialog can add back
   held expired units.
@@ -226,6 +233,9 @@ database with fixed `TZ`, fixed baseline ids, and writes:
   remaining values, dates and items counts (ties); dates at 00:00:00.000, 23:30, 23:59:59.999 local
   and 00:10 next day; batches without dates, with equal expiration dates and equal `createdAt`, with
   legacy `YYYY-MM-DD HH:MM:SS` dates written with `sqlite3`, expired batches, and batches at 0.
+  Batches meant to stay valid use far-future expiration dates (2099) and expired ones far-past dates
+  (2020), so tests and quickstart scenarios do not change meaning as time passes. Spec scenario
+  US1/1's dates (2027) are used only where expiry does not matter (allocation).
 - `src-tauri/tests/fixtures/sales-golden.json`:
   - the paged list for every parity sort × direction × pages, the date, customer name and paid amount
     filters, and the total and remaining sorts with ties (ids, computed values, total);
@@ -257,7 +267,11 @@ measures it.
 
 ## R11. Concurrency (SC-003, FR-003)
 
-Two connections to one database file (WAL, `busy_timeout` 5 s as in spec 1) start a sale of the same
-last units on threads released by a barrier. `BEGIN IMMEDIATE` makes the second writer wait until the
-first commits; it then reads the reduced stock and fails with `INSUFFICIENT_STOCK`. The test asserts
-exactly one success, one `INSUFFICIENT_STOCK`, and every batch ≥ 0, over 20 runs.
+The app's connection uses SQLite's default rollback journal with `busy_timeout` 5 s and
+`foreign_keys` on (`db.rs`); there is no WAL. The test reuses spec 4's harness
+(`update_waits_for_concurrent_sale_and_checks_the_committed_batch_quantity` in `tests/purchases.rs`):
+a second connection on the same file, opened with the same busy timeout, on its own thread, with a
+channel handshake. Two sales of the same last units run through `sales::write::create` on two
+connections; `BEGIN IMMEDIATE` makes the second writer wait until the first commits, then it reads the
+reduced stock and fails with `INSUFFICIENT_STOCK`. The test asserts exactly one success, one
+`INSUFFICIENT_STOCK`, and every batch ≥ 0, in both start orders.

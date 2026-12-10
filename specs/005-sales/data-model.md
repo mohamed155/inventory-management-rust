@@ -93,6 +93,9 @@ Then users and customers of the page by primary key, and the count (research R1)
 
 - Expired-stock warning (FR-016): per line, `clamp(expiredForProduct − soldBeforeThisLine, 0,
   lineQuantity)`, where `expiredForProduct` counts batches with stock whose expiration date is before
-  the local start of today, plus units the edited sale holds in such batches (research R7).
+  the local start of today, plus units the edited sale holds in such batches (research R7). This
+  relies on expired batches sorting first, which holds except for legacy local-time dates in time
+  zones behind UTC on the boundary day (accepted; the warning is informational).
+- Payment dialog limit: ≤ remaining + 0.005 (cent tolerance, contract).
 - Edit loading: items grouped by `productId|unitPrice` with summed quantities (unchanged), plus
   `held` rows for the warning.

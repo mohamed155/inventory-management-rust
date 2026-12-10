@@ -56,7 +56,7 @@ fixture script uses the current app's Prisma runtime only to generate fixtures, 
   adapter wiring, the sales page (status badge from `status`, delete and payment error handling,
   dialog stays open), the customer details dialog badge, the invoice badge for sales, the payment
   dialog limits and label (both modules), the expired-stock warning in the sale dialog, and
-  `toSaleEditData`'s held-stock output.
+  `toSaleEditData`'s held-stock output, and the `expired-stock.ts` helper (clock frozen).
 
 **Target Platform**: Windows 10/11 x64 (primary), as in spec 1.
 
@@ -142,6 +142,7 @@ src/
 ├── models/sales-list-result.ts    # soldBy: string, status
 ├── models/sales-form.ts           # batchId removed from lines; SaleEditData.held
 ├── util/sale-edit-data.ts         # also returns held stock (product, expiration, quantity)
+├── util/expired-stock.ts          # NEW: pure expired-units-per-line helper (research R7)
 ├── pages/sales.tsx                # filter values, status badge, delete/payment error handling
 ├── pages/purchases.tsx            # payment dialog's new field name only
 ├── components/dialogs/sale-dialog.tsx            # expired-stock warning per line
@@ -159,7 +160,8 @@ tests/unit/
 ├── components/sale-dialog.test.tsx            # NEW: expired warning (create and edit)
 ├── components/details-dialogs.test.tsx        # customer history badge from status
 ├── components/invoice-dialog.test.tsx         # sale badge from status
-└── util/sale-edit-data.test.ts    # NEW or extended: grouping kept, held stock
+├── util/sale-edit-data.test.ts    # NEW or extended: grouping kept, held stock
+└── util/expired-stock.test.ts     # NEW: per-line counts, repeated products, held units, frozen clock
 ```
 
 **Structure Decision**: one `sales/` domain folder mirroring `purchases/` (`list.rs` reads, `write.rs`
