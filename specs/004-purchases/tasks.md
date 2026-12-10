@@ -287,3 +287,8 @@ dependencies) so the edit dialog can load in manual checks.
 ## Phase 12: Convergence
 
 - [X] T043 Record the read-path test file `src-tauri/tests/purchases_list.rs` (list, items, provider history, SC-004 consistency; split from `purchases.rs` so two lanes did not edit one file) in the `src-tauri/tests/` tree of `specs/004-purchases/plan.md` Project Structure and in the quickstart.md §1 test commands (`cargo test --test purchases_list`), so the documented touch-points match the code per plan: Project Structure (partial)
+
+## Phase 13: Fixes requested after convergence
+
+- [X] T044 Open an empty purchase form after a successful save in `src/pages/purchases.tsx`, keeping a cancelled or failed draft; red test first in `tests/unit/pages/purchases-add-form.test.tsx` per D8
+- [X] T045 Report float noise as zero remaining in `src-tauri/src/purchases/list.rs`; red test first in `src-tauri/tests/purchases_list.rs` per D9

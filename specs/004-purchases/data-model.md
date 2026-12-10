@@ -44,7 +44,7 @@ As in specs 2 and 3. A purchase may insert a product (`name || 'Unnamed Product'
 ```text
 itemsCount    = COUNT(PurchaseItem)                         (0 with no items)
 totalCost     = SUM(unitPrice * quantity)                   (0 with no items)
-remainingCost = totalCost - discount - paidAmount           (same float operations as today)
+remainingCost = totalCost - discount - paidAmount           (same float operations as today; 0 when |x| < 0.000001, D9)
 status        = 'paid' if remainingCost < 0.005 else 'partial'
 ```
 

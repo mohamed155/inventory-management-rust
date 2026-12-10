@@ -40,13 +40,16 @@ database). Do each in English, then in Arabic.
    `ACME` and an Arabic name; items count, total cost, paid amount and remaining, each also with `0`;
    status Paid and Partial. A discounted, fully paid purchase shows "Paid".
 4. **Record a purchase** with a new provider, a new product (blank name → "Unnamed Product") and an
-   existing product with dates matching an existing batch: the batch grows, no new batch.
+   existing product with dates matching an existing batch: the batch grows, no new batch. Press Add
+   Purchase again: the form is empty (D8); close a half-filled one and reopen: the values are still
+   there.
 5. **Phone conflict**: a new provider with an existing phone: the dialog stays open with its phone
    error; nothing is saved.
 6. **Edit**: on a partly sold purchase, lower a line below the sold amount: "Cannot reduce below
    already sold quantity (Minimum: n)" with n the sold amount; nothing changes. Lower it to exactly n:
    saved, batch at 0. Change a line's dates: stock moves to the new batch.
 7. **Payment**: on a purchase of 100 with 50 paid, enter 20 → paid 70, remaining 30; enter 30 → Paid.
+   A purchase of 3 × 0.7 saved with 2.1 paid shows remaining 0 (D9).
    Then delete the purchase in a second window or with `sqlite3` and submit a payment: a translated
    message, the dialog stays open.
 8. **Invoice and provider history**: total, discount, paid and remaining agree with the table row; the
