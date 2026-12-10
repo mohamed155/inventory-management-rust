@@ -27,7 +27,8 @@ pub(crate) const fn derived_values_sql() -> DerivedValueSql {
     DerivedValueSql {
         items_count: "COALESCE(a.itemsCount, 0)",
         total_cost: "COALESCE(a.totalCost, 0)",
-        remaining_cost: "(COALESCE(a.totalCost, 0) - p.discount - p.paidAmount)",
+        // A purchase paid in full can differ from zero by float noise (3 x 0.7 is just under 2.1).
+        remaining_cost: "(CASE WHEN ABS(COALESCE(a.totalCost, 0) - p.discount - p.paidAmount) < 0.000001 THEN 0.0 ELSE COALESCE(a.totalCost, 0) - p.discount - p.paidAmount END)",
         status: "CASE WHEN (COALESCE(a.totalCost, 0) - p.discount - p.paidAmount) < 0.005 THEN 'paid' ELSE 'partial' END",
     }
 }

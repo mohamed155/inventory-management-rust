@@ -731,3 +731,47 @@ fn list_row_provider_history_and_item_sum_agree_for_every_purchase() {
     }
     assert_eq!(checked, 35);
 }
+
+#[test]
+fn float_noise_is_reported_as_nothing_remaining() {
+    let (_path, db, golden) = fixture();
+    let connection = db.0.lock().unwrap();
+    // 3 x 0.7 is stored just under 2.1 and 3 x 0.1 just over 0.3.
+    for (purchase_id, unit_price, paid) in [
+        ("purchases-noise-under", 0.7_f64, 2.1_f64),
+        ("purchases-noise-over", 0.1_f64, 0.3_f64),
+    ] {
+        connection.execute(
+            "INSERT INTO Purchase (id, userId, providerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES (?1, 'purchases-user-a', 'purchases-provider-a-001', 'default', ?2, 0, '2026-06-10T12:00:00.000+00:00', '2026-06-30T00:00:00.000+00:00', '2026-01-02T03:04:05.000+00:00', '2026-01-02T03:04:05.000+00:00')",
+            rusqlite::params![purchase_id, paid],
+        ).unwrap();
+        connection.execute(
+            "INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice) VALUES (?1 || '-item', ?1, 'purchases-product-main', 'purchases-batch-main-null', 3, ?2)",
+            rusqlite::params![purchase_id, unit_price],
+        ).unwrap();
+    }
+
+    let inventory_id = &golden.inventories[0].id;
+    let mut rows = Vec::new();
+    for page in 1..=8 {
+        let params = params_with(PurchaseFilter::default(), None, None, page);
+        rows.extend(
+            list::list_paginated(&connection, inventory_id, &params)
+                .unwrap()
+                .data,
+        );
+    }
+    let history =
+        list::get_provider_purchases(&connection, inventory_id, "purchases-provider-a-001")
+            .unwrap();
+    for purchase_id in ["purchases-noise-under", "purchases-noise-over"] {
+        let row = rows.iter().find(|row| row.id == purchase_id).unwrap();
+        assert_eq!(row.remaining_cost, 0.0, "{purchase_id} in the list");
+        assert_eq!(row.status, PurchaseStatus::Paid);
+        let entry = history
+            .iter()
+            .find(|purchase| purchase.id == purchase_id)
+            .unwrap();
+        assert_eq!(entry.remaining_cost, 0.0, "{purchase_id} in the history");
+    }
+}

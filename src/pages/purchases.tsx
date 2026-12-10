@@ -279,6 +279,9 @@ function Purchases() {
     ],
   );
 
+  // A new key gives an empty form after a save; a cancelled draft is kept.
+  const [purchaseFormKey, setPurchaseFormKey] = useState(0);
+
   const handleDialogClose = async (purchase?: PurchaseFormData) => {
     if (!purchase) {
       setPurchaseStockError(null);
@@ -297,6 +300,7 @@ function Purchases() {
       setPurchasePhoneError(null);
       setEditPurchase(undefined);
       setPurchaseDialogOpen(false);
+      setPurchaseFormKey((key) => key + 1);
       refetchPurchases();
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['productBatches'] });
@@ -341,6 +345,7 @@ function Purchases() {
   return (
     <div>
       <PurchaseDialog
+        key={purchaseFormKey}
         open={purchaseDialogOpen}
         onClose={handleDialogClose}
         initialData={editPurchase}
