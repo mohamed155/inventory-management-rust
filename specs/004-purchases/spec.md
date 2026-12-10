@@ -344,9 +344,10 @@ list.
   today the status badge and the provider history leave it out, and the invoice badge has no cent
   tolerance.
 - **D7 Payments add up**: a payment update adds the entered amount to the paid amount (FR-015); today
-  it replaces it, so a partly paid purchase can never reach "Paid" from the payment dialog. The
-  dialog's wording and its minimum of 1 stay (FR-015). The sales payment dialog has the same defect;
-  spec 5 should make the same fix and revisit the wording and the minimum for both.
+  it replaces it, so a partly paid purchase can never reach "Paid" from the payment dialog. Spec 5
+  (D7, FR-014) made the same fix for sales and changed the shared dialog for both: it accepts from 0.01
+  up to the current remaining (was at least 1) and reads "Payment Amount" (was "New Paid Amount").
+  This replaces the limit and wording in FR-015.
 - **D8 Fresh purchase form** (added 2026-12-10): after a purchase is saved, the next "Add Purchase"
   opens an empty form; today it keeps the saved values, so the same purchase can be recorded twice and
   add stock that does not exist. A cancelled or failed save keeps the typed values, as today.
