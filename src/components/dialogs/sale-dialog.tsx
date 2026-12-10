@@ -33,6 +33,7 @@ import { Input } from '@/components/ui/input.tsx';
 import type { SaleEditData, SaleFormData } from '@/models/sales-form.ts';
 import { getAllCustomers } from '@/services/customers.ts';
 import { getAllProductBatches, getAllProducts } from '@/services/products.ts';
+import { getExpiredUnitsToBeSold } from '@/util/expired-stock.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 
 const buildDefaultValues = (
@@ -233,6 +234,15 @@ function SaleDialog({
   }, [customerStatus, form, initialData]);
 
   const watchedProducts = form.watch('products');
+  const expiredUnits = useMemo(
+    () =>
+      getExpiredUnitsToBeSold(
+        watchedProducts.map(({ id, quantity }) => ({ id, quantity })),
+        productBatches ?? [],
+        initialData?.held ?? [],
+      ),
+    [watchedProducts, productBatches, initialData?.held],
+  );
   const watchedDiscount = form.watch('discount');
   const subtotal = watchedProducts.reduce(
     (sum, p) => sum + (p.unitPrice || 0) * (p.quantity || 0),
@@ -450,6 +460,11 @@ function SaleDialog({
                             {productId && (
                               <p className="text-sm text-muted-foreground">
                                 {t('Available Stock')}: {stock}
+                              </p>
+                            )}
+                            {expiredUnits[index] > 0 && (
+                              <p className="text-sm text-amber-600">
+                                {t('Expired units to be sold')}: {expiredUnits[index]}
                               </p>
                             )}
                             <Activity

@@ -17,18 +17,14 @@ import {
 } from '@/components/ui/table.tsx';
 import { formatDate } from '@/lib/format-date.ts';
 import { BackendError } from '@/lib/backend-errors.ts';
+import type { CustomerSaleDto } from '@/lib/backend.ts';
 import { getSalesByCustomerId } from '@/services/sales.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 import type { Customer } from '../../../generated/prisma/browser.ts';
 
-type SaleHistoryItem = {
-  id: string;
+type SaleHistoryItem = Omit<CustomerSaleDto, 'date' | 'payDueDate'> & {
   date: Date;
   payDueDate: Date;
-  totalCost: number;
-  paidAmount: number;
-  remainingCost: number;
-  items: { name: string; quantity: number }[];
 };
 
 type CustomerDetailsDialogProps = {
@@ -112,7 +108,7 @@ function CustomerDetailsDialog({
                   </TableHeader>
                   <TableBody>
                     {sales.map((sale) => {
-                      const isPaid = sale.remainingCost <= 0;
+                      const isPaid = sale.status === 'paid';
                       return (
                         <TableRow key={sale.id}>
                           <TableCell>

@@ -317,13 +317,13 @@ function Purchases() {
   };
 
   const handleUpdatePayment = async (data?: {
-    remainingCost: number;
+    amount: number;
     payDueDate: Date;
   }) => {
     if (data && selectedPurchase) {
       try {
         await updatePurchase(selectedPurchase.id, {
-          amount: data.remainingCost,
+          amount: data.amount,
           payDueDate: data.payDueDate,
         });
         setUpdatePaymentOpen(false);

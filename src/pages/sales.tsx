@@ -34,7 +34,6 @@ import { isPhoneConflictError } from '@/util/phone.ts';
 import { toSaleEditData } from '@/util/sale-edit-data.ts';
 import { parseInsufficientStockError } from '@/util/stock-error.ts';
 import type { Sale } from '../../generated/prisma/browser.ts';
-import type { SaleWhereInput } from '../../generated/prisma/models/Sale.ts';
 
 function Sales() {
   const { t } = useTranslation();
@@ -87,29 +86,22 @@ function Sales() {
     return {
       date: date
         ? {
-            gte: startOfDay(new Date(date as string)),
-            lte: endOfDay(new Date(date as string)),
+            from: startOfDay(new Date(date as string)),
+            to: endOfDay(new Date(date as string)),
           }
         : undefined,
-      customer: customerName
-        ? {
-            is: {
-              OR: [
-                { firstname: { contains: customerName } },
-                { lastname: { contains: customerName } },
-              ],
-            },
-          }
-        : undefined,
-      itemsCount: itemsCount ? { equals: Number(itemsCount) } : undefined,
-      totalCost: totalCost ? { equals: Number(totalCost) } : undefined,
-      paidAmount: paidAmount ? { equals: Number(paidAmount) } : undefined,
-      remainingCost: remainingCost
-        ? Number(remainingCost)
-        : status === t('Paid')
-          ? 0
-          : undefined,
-    } as SaleWhereInput;
+      customerName: customerName ? String(customerName) : undefined,
+      itemsCount: itemsCount ? String(itemsCount) : undefined,
+      totalCost: totalCost ? String(totalCost) : undefined,
+      paidAmount: paidAmount ? String(paidAmount) : undefined,
+      remainingCost: remainingCost ? String(remainingCost) : undefined,
+      status:
+        status === t('Paid')
+          ? 'paid'
+          : status === t('Partial')
+            ? 'partial'
+            : undefined,
+    };
   }, [filtering, t]);
 
   const { data, refetch: refetchSales } = useQuery({
@@ -124,7 +116,7 @@ function Sales() {
       getAllSalesPaginated({
         page: pagination.pageIndex + 1,
         orderProperty:
-          sorting.length > 0 ? (sorting[0].id as keyof Sale) : undefined,
+          sorting.length > 0 ? String(sorting[0].id) : undefined,
         orderDirection:
           sorting.length > 0 ? (sorting[0].desc ? 'desc' : 'asc') : undefined,
         filter,
@@ -139,9 +131,14 @@ function Sales() {
         variant: 'destructive',
       });
       if (confirmDelete) {
-        deleteSale(id).then(() => {
-          refetchSales();
-        });
+        try {
+          await deleteSale(id);
+        } catch (error) {
+          toast.error(
+            error instanceof Error ? error.message : t('Failed to update sale'),
+          );
+        }
+        await refetchSales();
       }
     },
     [refetchSales, confirm, t],
@@ -221,14 +218,13 @@ function Sales() {
       },
       {
         id: 'status',
+        accessorFn: (row) => row.status,
         header: () => t('Status'),
         cell: (info) => {
-          const { totalCost, paidAmount } = info.row.original;
+          const isPaid = info.row.original.status === 'paid';
           return (
-            <Badge
-              variant={totalCost - paidAmount > 0 ? 'secondary' : 'default'}
-            >
-              {totalCost - paidAmount > 0 ? t('Partial') : t('Paid')}
+            <Badge variant={isPaid ? 'default' : 'secondary'}>
+              {isPaid ? t('Paid') : t('Partial')}
             </Badge>
           );
         },
@@ -319,15 +315,24 @@ function Sales() {
     }
   };
 
-  const handleUpdatePayment = (data?: {
-    remainingCost: number;
+  const handleUpdatePayment = async (data?: {
+    amount: number;
     payDueDate: Date;
   }) => {
     if (data && selectedSale) {
-      updateSale(selectedSale?.id, {
-        paidAmount: data.remainingCost,
-        payDueDate: data.payDueDate,
-      }).then(() => refetchSales());
+      try {
+        await updateSale(selectedSale.id, {
+          amount: data.amount,
+          payDueDate: data.payDueDate,
+        });
+        setUpdatePaymentOpen(false);
+        void refetchSales();
+      } catch (error) {
+        toast.error(
+          error instanceof Error ? error.message : t('Failed to update sale'),
+        );
+      }
+      return;
     }
     setUpdatePaymentOpen(false);
   };

@@ -71,4 +71,18 @@ describe('toSaleEditData', () => {
     expect(result.payDueDate).toEqual(new Date('2026-11-30'));
     expect(result.date).toEqual(new Date('2026-02-10'));
   });
+
+  it('returns held batch details for the expired-stock warning', () => {
+    const result = toSaleEditData(sale, [
+      { id: 'sale-item-1', productId: 'product-1', quantity: 3, unitPrice: 12,
+        expirationDate: new Date('2026-01-01T00:00:00.000Z') },
+      { id: 'sale-item-2', productId: 'product-1', quantity: 2, unitPrice: 12,
+        expirationDate: null },
+    ]);
+
+    expect(result.held).toEqual([
+      { productId: 'product-1', expirationDate: new Date('2026-01-01T00:00:00.000Z'), quantity: 3 },
+      { productId: 'product-1', expirationDate: null, quantity: 2 },
+    ]);
+  });
 });

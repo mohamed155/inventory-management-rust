@@ -11,7 +11,6 @@ export type SaleFormData = {
   customerAddress?: string;
   products: {
     id: string;
-    batchId?: string;
     quantity: number;
     unitPrice: number;
   }[];
@@ -28,5 +27,10 @@ export type SaleEditData = {
     id: string;
     quantity: number;
     unitPrice: number;
+  }[];
+  held?: {
+    productId: string;
+    expirationDate: Date | null;
+    quantity: number;
   }[];
 };

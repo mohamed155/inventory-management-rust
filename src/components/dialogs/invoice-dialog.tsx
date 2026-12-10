@@ -102,9 +102,9 @@ function InvoiceDialog({ open, type, data, close }: InvoiceDialogProps) {
                     ? data.status === 'paid'
                       ? t('Paid')
                       : t('Partial')
-                    : remainingCost > 0
-                      ? t('Partial')
-                      : t('Paid')}
+                    : data.status === 'paid'
+                      ? t('Paid')
+                      : t('Partial')}
                 </Badge>
               </div>
               <div>

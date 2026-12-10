@@ -134,4 +134,26 @@ describe('customer and provider details dialogs', () => {
     expect(await screen.findByText('Tea (×2)')).toBeTruthy();
     expect(screen.getByText('Paid')).toBeTruthy();
   });
+
+  it('uses the returned status for customer sale history', async () => {
+    await i18n.changeLanguage('en');
+    stubBackend({
+      getSalesByCustomerId: vi.fn().mockResolvedValue({ success: true, data: [{
+        id: 'sale-1', date: new Date('2026-01-01T00:00:00.000Z'),
+        payDueDate: new Date('2026-02-01T00:00:00.000Z'), totalCost: 100,
+        paidAmount: 99.999, remainingCost: 0.001, status: 'paid',
+        items: [{ name: 'Tea', quantity: 2 }],
+      }] }),
+    });
+    const queryClient = createClient();
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <CustomerDetailsDialog open customer={customer} close={vi.fn()} />
+      </QueryClientProvider>,
+    );
+
+    expect(await screen.findByText('Tea (×2)')).toBeTruthy();
+    expect(screen.getByText('Paid')).toBeTruthy();
+  });
 });

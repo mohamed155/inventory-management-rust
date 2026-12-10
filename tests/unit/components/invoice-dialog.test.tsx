@@ -43,19 +43,24 @@ describe('invoice status', () => {
     queryClient.clear();
   });
 
-  it('keeps the sales invoice remaining-cost badge behavior', async () => {
+  it('shows sales totals and follows the returned status', async () => {
     stubBackend({ getAllSaleItems: vi.fn().mockResolvedValue({ success: true, data: [] }) });
     const queryClient = createAppQueryClient();
     const data = {
       id: 'sale-1', type: 'sale', ...dates, paidAmount: 9.999, remainingCost: 0.001,
-      discount: 0, totalCost: 10, customerName: 'Customer',
+      discount: 5, gross: 100, totalCost: 95, customerName: 'Customer',
+      soldBy: 'Ada Lovelace', status: 'paid',
     } as any;
 
     render(<QueryClientProvider client={queryClient}>
       <InvoiceDialog open type="sale" data={data} close={vi.fn()} />
     </QueryClientProvider>);
 
-    expect(await screen.findByText('Partial')).toBeTruthy();
+    expect(await screen.findByText('Paid')).toBeTruthy();
+    expect(screen.getByText('100')).toBeTruthy();
+    expect(screen.getByText('5')).toBeTruthy();
+    expect(screen.getByText('9.999')).toBeTruthy();
+    expect(screen.getByText('0.001')).toBeTruthy();
     queryClient.clear();
   });
 });

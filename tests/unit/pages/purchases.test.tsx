@@ -21,7 +21,7 @@ vi.mock('@/components/dialogs/invoice-dialog.tsx', () => ({ default: () => null 
 vi.mock('@/components/dialogs/update-payment-dialog.tsx', () => ({
   default: ({ open, onClose }: { open: boolean; onClose: (data?: unknown) => void }) =>
     open ? <div role="dialog" aria-label="payment"><button onClick={() => onClose({
-      remainingCost: 10, payDueDate: new Date('2026-12-20T00:00:00.000Z'),
+      amount: 10, payDueDate: new Date('2026-12-20T00:00:00.000Z'),
     })}>Submit payment</button></div> : null,
 }));
 vi.mock('@/components/table-column-filter.tsx', () => ({

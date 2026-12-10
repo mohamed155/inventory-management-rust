@@ -14,6 +14,10 @@ export type SaleItemRow = {
   productId: string;
   quantity: number;
   unitPrice: number;
+  productionDate?: Date | string | null;
+  expirationDate?: Date | string | null;
+  createdAt?: Date | string;
+  updatedAt?: Date | string;
 };
 
 const toDate = (value: Date | string) =>
@@ -24,8 +28,14 @@ export const toSaleEditData = (
   items: SaleItemRow[],
 ): SaleEditData => {
   const grouped = new Map<string, SaleEditData['products'][number]>();
+  const held: NonNullable<SaleEditData['held']> = [];
 
   for (const item of items) {
+    held.push({
+      productId: item.productId,
+      expirationDate: item.expirationDate ? toDate(item.expirationDate) : null,
+      quantity: item.quantity,
+    });
     const groupedKey = `${item.productId}|${item.unitPrice}`;
     const existing = grouped.get(groupedKey);
     if (existing) {
@@ -47,5 +57,6 @@ export const toSaleEditData = (
     payDueDate: toDate(sale.payDueDate),
     date: toDate(sale.date),
     products: [...grouped.values()],
+    held,
   };
 };

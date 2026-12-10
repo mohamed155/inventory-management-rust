@@ -76,6 +76,7 @@ export type {
   StockRow_Serialize as StockRowDto,
   UserUpdate,
 } from './bindings.ts';
+export type { SaleSort } from './bindings.ts';
 export type Inventory = Omit<InventoryBinding, 'createdAt' | 'updatedAt'> & {
   createdAt: Date;
   updatedAt: Date;
