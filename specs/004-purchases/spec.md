@@ -325,10 +325,9 @@ list.
 - **FR-014**: `getAllPurchases` and `getPurchaseById` are not used by any screen and MUST keep
   returning the spec 1 "not implemented" error.
 - **FR-015**: A payment update MUST add the entered amount to the current paid amount and set the
-  payment due date (D7). The dialog keeps its existing limits (at least 1, at most the current
-  remaining) and its existing wording ("New Paid Amount"). Known limitation, reproduced: a remaining
-  under 1 (for example 0.50 after a discount) cannot be paid from the dialog. The dialog is shared
-  with sales, so its limits and wording change only together with the sales payment fix in spec 5.
+  payment due date (D7). The dialog, shared with sales, accepts at least 0.01 and at most the current
+  remaining, and labels the field "Payment Amount". Spec 5 (FR-014) changed these from at least 1 and
+  "New Paid Amount", so a remaining under 1 (for example 0.50 after a discount) can now be paid.
 
 ### Deliberate Differences From the Current App
 
@@ -347,7 +346,6 @@ list.
   it replaces it, so a partly paid purchase can never reach "Paid" from the payment dialog. Spec 5
   (D7, FR-014) made the same fix for sales and changed the shared dialog for both: it accepts from 0.01
   up to the current remaining (was at least 1) and reads "Payment Amount" (was "New Paid Amount").
-  This replaces the limit and wording in FR-015.
 - **D8 Fresh purchase form** (added 2026-12-10): after a purchase is saved, the next "Add Purchase"
   opens an empty form; today it keeps the saved values, so the same purchase can be recorded twice and
   add stock that does not exist. A cancelled or failed save keeps the typed values, as today.

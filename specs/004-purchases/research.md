@@ -242,8 +242,9 @@ is lost, the same as today). The error carries `productId` and the floor (R6).
   (today `remainingCost <= 0`).
 - `components/dialogs/invoice-dialog.tsx`: for a purchase, the badge reads the row's `status` (today
   `remainingCost > 0`, with no cent tolerance); sales keep today's check until spec 5.
-- `components/dialogs/update-payment-dialog.tsx`: unchanged (minimum 1, "New Paid Amount" wording;
-  spec FR-015). The page sends the entered value as `amount`.
+- `components/dialogs/update-payment-dialog.tsx`: unchanged by this spec. Spec 005 (FR-014) later
+  changed it for sales and purchases: minimum 0.01 (was 1) and "Payment Amount" (was "New Paid
+  Amount"); spec FR-015 states the current rule. The page sends the entered value as `amount`.
 - `models/purchases-list-result.ts`: `purchasedBy` typed as `string` (it is a string today) and
   `status` added.
 - `getAllPurchases`, `getPurchaseById` stay `rejectNotImplemented` (FR-014).
