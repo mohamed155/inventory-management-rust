@@ -40,7 +40,8 @@ database). Do each in English, then in Arabic.
    remaining, each also with `0`; status Paid and Partial.
 4. **Record a sale** of a product with batches A (3, expires soonest), B (10) and C (5, no date):
    sell 6 → A 0, B 7, C 5; the invoice lists 3 + 3 at the same price. The product's unit price is
-   unchanged.
+   unchanged. Press Add Sale again: the form is empty (D10); cancel a half-filled sale and reopen:
+   the values are still there.
 5. **Insufficient stock**: sell more than the product has: the dialog shows "Insufficient stock
    (Available Stock: n)"; nothing is saved. Two lines of the same product that together exceed the
    stock fail the same way with the stock left after the first line.
@@ -52,7 +53,7 @@ database). Do each in English, then in Arabic.
 8. **Edit**: a sale of 5 with 2 more in stock: edit to 7 → saved; edit to 8 → "Available Stock: 7",
    nothing changes. A line split across batches loads as one line.
 9. **Payment**: total 100, 50 paid: enter 20 → paid 70, remaining 30; enter 30 → Paid. A remaining of
-   0.50 accepts 0.50. The field reads "Payment Amount" on the Sales and Purchases pages. Delete the
+   0.50 accepts 0.50. A sale of 3 × 0.7 saves with 2.1 paid and shows remaining 0 (D11). The field reads "Payment Amount" on the Sales and Purchases pages. Delete the
    sale with `sqlite3` and submit a payment: a translated message, the dialog stays open.
 10. **Invoice, customer history, delete**: invoice, table row, payment dialog and customer details
     dialog show the same total, remaining and status; the history lists only this inventory's sales,

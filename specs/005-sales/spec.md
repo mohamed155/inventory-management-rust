@@ -36,7 +36,8 @@ Money terms (FR-005 makes these the only definitions):
 
 Remaining and status give the same numbers as spec 4's definitions (spec 4: remaining = total cost −
 discount − paid amount). Spec 4 has no separate name for the amount after discount, so this spec calls
-it "total", which is what the sales screens already show.
+it "total", which is what the sales screens already show. One exception: sales return a remaining that is
+only floating-point noise as 0 (D11); purchases return it as computed.
 
 ## Clarifications
 
@@ -401,7 +402,7 @@ the table rows of the same sales.
 - Deleting a sale removes its items through the existing cascade rule.
 - "Contains" for customer name follows the same matching rules specs 2–4 use for name filters.
 - The purchases "Total cost" column shows the amount before discount and the sales "Total" column the
-  amount after discount, both as today; remaining and status agree across both modules.
+  amount after discount, both as today; remaining and status agree across both modules (apart from the floating-point noise of D11).
 - The dialog's product list and available counts come from spec 3's product and batch data, unchanged;
   the expired-stock warning (FR-016) is computed in the dialog from the same batch data and adds a
   message under the line, not a layout change.
