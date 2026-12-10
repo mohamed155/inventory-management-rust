@@ -2,7 +2,10 @@ import i18n from 'i18next';
 import { beforeAll, describe, expect, it } from 'vitest';
 import ar from '../../../src/i18n/locales/ar.ts';
 import en from '../../../src/i18n/locales/en.ts';
-import { BackendError } from '../../../src/lib/backend-errors.ts';
+import {
+  BackendError,
+  type BackendErrorCode,
+} from '../../../src/lib/backend-errors.ts';
 
 beforeAll(async () => {
   await i18n.init({
@@ -29,5 +32,16 @@ describe('purchase backend error translations', () => {
     await i18n.changeLanguage(language);
 
     expect(new BackendError(code).message).toBe(message);
+  });
+
+  it.each([
+    ['CUSTOMER_NOT_IN_INVENTORY', 'en', 'Customer not found in this inventory'],
+    ['CUSTOMER_NOT_IN_INVENTORY', 'ar', 'العميل غير موجود في هذا المخزن'],
+    ['SALE_NOT_IN_INVENTORY', 'en', 'Sale not found in this inventory'],
+    ['SALE_NOT_IN_INVENTORY', 'ar', 'عملية البيع غير موجودة في هذا المخزن'],
+  ] as const)('%s has its %s translation', async (code, language, message) => {
+    await i18n.changeLanguage(language);
+
+    expect(new BackendError(code as BackendErrorCode).message).toBe(message);
   });
 });

@@ -26,6 +26,13 @@ import type {
   ProviderPick,
   Provider_Serialize as ProviderDto,
   SafeUser,
+  SaleInput_Deserialize as SaleInput,
+  SaleListParams_Deserialize as SaleListParams,
+  SaleRow as SaleRowDto,
+  SalePaymentInput as SalePaymentInput,
+  Sale as SaleDto,
+  SaleItemRow_Serialize as SaleItemRowDto,
+  CustomerSale as CustomerSaleDto,
   StockRow_Serialize as StockRowDto,
   UserUpdate,
 } from './bindings.ts';
@@ -58,6 +65,14 @@ export type {
   ProviderPick,
   Provider_Serialize as ProviderDto,
   SafeUser,
+  SaleInput_Deserialize as SaleInput,
+  SaleListParams_Deserialize as SaleListParams,
+  SaleRow as SaleRowDto,
+  SaleStatus,
+  SalePaymentInput as SalePaymentInput,
+  Sale as SaleDto,
+  SaleItemRow_Serialize as SaleItemRowDto,
+  CustomerSale as CustomerSaleDto,
   StockRow_Serialize as StockRowDto,
   UserUpdate,
 } from './bindings.ts';
@@ -70,16 +85,12 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { BackendError, isBackendErrorCode } from './backend-errors.ts';
 import type { DataParams } from '@/models/params.ts';
 import type { Purchase as LegacyPurchase } from '../../generated/prisma/browser.ts';
-import type { SaleFormData } from '@/models/sales-form.ts';
-import type { SalesListResult } from '@/models/sales-list-result.ts';
 import type {
   Product,
   ProductBatch,
   Sale,
-  SaleItem,
 } from '../../generated/prisma/browser.ts';
 import type { ProductWhereInput } from '../../generated/prisma/models/Product.ts';
-import type { SaleWhereInput } from '../../generated/prisma/models/Sale.ts';
 
 export interface BackendApi {
   setWindowTitle: (title: string) => void;
@@ -286,49 +297,31 @@ export interface BackendApi {
   // sales actions
   getAllSalesPaginated: (
     inventoryId: string,
-    params: DataParams<
-      Sale,
-      SaleWhereInput & {
-        itemsCount?: number;
-        totalCost?: number;
-        remainingCost?: number;
-      }
-    >,
-  ) => Promise<IpcResponse<{ data: SalesListResult[]; total: number }>>;
+    params: SaleListParams,
+  ) => Promise<IpcResponse<IpcPage<SaleRowDto>>>;
   getAllSales: (
     inventoryId: string,
   ) => Promise<IpcResponse<Pick<Sale, 'id' | 'name'>[]>>;
   getSaleById: (id: string) => Promise<IpcResponse<Sale | null>>;
   createSale: (
     inventoryId: string,
-    sale: SaleFormData,
-  ) => Promise<IpcResponse<Sale>>;
-  updateSale: (id: string, sale: Partial<Sale>) => Promise<IpcResponse<Sale>>;
+    sale: SaleInput,
+  ) => Promise<IpcResponse<SaleDto>>;
+  updateSale: (
+    id: string,
+    payment: SalePaymentInput,
+  ) => Promise<IpcResponse<SaleDto>>;
   updateSaleWithItems: (
     inventoryId: string,
     id: string,
-    sale: SaleFormData,
-  ) => Promise<IpcResponse<Sale>>;
-  deleteSale: (id: string) => Promise<IpcResponse<Sale>>;
-  getAllSaleItems: (
-    saleId: string,
-  ) => Promise<IpcResponse<(SaleItem & Product & ProductBatch)[]>>;
+    sale: SaleInput,
+  ) => Promise<IpcResponse<SaleDto>>;
+  deleteSale: (id: string) => Promise<IpcResponse<SaleDto>>;
+  getAllSaleItems: (saleId: string) => Promise<IpcResponse<SaleItemRowDto[]>>;
   getSalesByCustomerId: (
     inventoryId: string,
     customerId: string,
-  ) => Promise<
-    IpcResponse<
-      {
-        id: string;
-        date: Date;
-        payDueDate: Date;
-        totalCost: number;
-        paidAmount: number;
-        remainingCost: number;
-        items: { name: string; quantity: number }[];
-      }[]
-    >
-  >;
+  ) => Promise<IpcResponse<CustomerSaleDto[]>>;
 }
 
 const toBackendError = (error: unknown): BackendError => {
@@ -480,15 +473,21 @@ export const backend: BackendApi = {
     wrapCommandResult(commands.getPurchaseItems(purchaseId)),
   getPurchasesByProviderId: (inventoryId, providerId) =>
     wrapCommandResult(commands.getProviderPurchases(inventoryId, providerId)),
-  getAllSalesPaginated: rejectNotImplemented,
+  getAllSalesPaginated: (inventoryId, params) =>
+    wrapCommandResult(commands.getSalesPaginated(inventoryId, params)),
   getAllSales: rejectNotImplemented,
   getSaleById: rejectNotImplemented,
-  createSale: rejectNotImplemented,
-  updateSale: rejectNotImplemented,
-  updateSaleWithItems: rejectNotImplemented,
-  deleteSale: rejectNotImplemented,
-  getAllSaleItems: rejectNotImplemented,
-  getSalesByCustomerId: rejectNotImplemented,
+  createSale: (inventoryId, sale) =>
+    wrapCommandResult(commands.createSale(inventoryId, sale)),
+  updateSale: (id, payment) =>
+    wrapCommandResult(commands.updateSale(id, payment)),
+  updateSaleWithItems: (inventoryId, id, sale) =>
+    wrapCommandResult(commands.updateSaleWithItems(inventoryId, id, sale)),
+  deleteSale: (id) => wrapCommandResult(commands.deleteSale(id)),
+  getAllSaleItems: (saleId) =>
+    wrapCommandResult(commands.getSaleItems(saleId)),
+  getSalesByCustomerId: (inventoryId, customerId) =>
+    wrapCommandResult(commands.getCustomerSales(inventoryId, customerId)),
   getDueFromCustomers: rejectNotImplemented,
   getDueToProviders: rejectNotImplemented,
   getTotalProfit: rejectNotImplemented,

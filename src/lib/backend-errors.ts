@@ -4,11 +4,13 @@ import type { ErrorCode } from './backend.ts';
 const errorKeys = {
   PHONE_CONFLICT: 'This phone number is already registered',
   CUSTOMER_HAS_SALES: 'Cannot delete a customer who has sales',
+  CUSTOMER_NOT_IN_INVENTORY: 'Customer not found in this inventory',
   PROVIDER_HAS_PURCHASES: 'Cannot delete a provider who has purchases',
   PRODUCT_NOT_IN_INVENTORY: 'Product not found in this inventory',
   PROVIDER_NOT_IN_INVENTORY: 'Provider not found in this inventory',
   PURCHASE_NOT_IN_INVENTORY: 'Purchase not found in this inventory',
   PURCHASE_STOCK_SOLD: 'Cannot delete: some purchased stock has already been sold',
+  SALE_NOT_IN_INVENTORY: 'Sale not found in this inventory',
   INSUFFICIENT_STOCK: 'Insufficient stock',
   BATCH_IN_USE: 'Cannot delete a batch used by purchases or sales',
   USERNAME_TAKEN: 'Username is already taken, please use another username',

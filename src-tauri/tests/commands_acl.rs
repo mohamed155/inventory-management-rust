@@ -11,6 +11,11 @@ use inventory_management::products::{
 use inventory_management::purchases::{
     PurchaseInput, PurchaseLineInput, PurchaseListParams, PurchaseSort, PurchaseStatus,
 };
+use inventory_management::sales::{
+    self, SaleFilter, SaleInput, SaleLineInput, SaleListParams, SalePaymentInput, SaleSort,
+    SaleStatus,
+};
+use rusqlite::Connection;
 use serde_json::Value;
 
 #[test]
@@ -26,7 +31,7 @@ fn product_error_codes_serialize_to_stable_ipc_names() {
 }
 
 #[test]
-fn purchase_error_codes_serialize_and_preserve_public_details() {
+fn domain_error_codes_serialize_and_preserve_public_details() {
     let codes = [
         (
             ErrorCode::ProviderNotInInventory,
@@ -38,6 +43,11 @@ fn purchase_error_codes_serialize_and_preserve_public_details() {
         ),
         (ErrorCode::PurchaseStockSold, "PURCHASE_STOCK_SOLD"),
         (ErrorCode::InsufficientStock, "INSUFFICIENT_STOCK"),
+        (
+            ErrorCode::CustomerNotInInventory,
+            "CUSTOMER_NOT_IN_INVENTORY",
+        ),
+        (ErrorCode::SaleNotInInventory, "SALE_NOT_IN_INVENTORY"),
     ];
     for (code, serialized) in codes {
         assert_eq!(
@@ -76,9 +86,18 @@ fn product_commands_are_registered_in_all_three_surfaces() {
         "delete_purchase",
         "get_purchase_items",
         "get_provider_purchases",
+        "get_sales_paginated",
+        "create_sale",
+        "update_sale_with_items",
+        "update_sale",
+        "delete_sale",
+        "get_sale_items",
+        "get_customer_sales",
     ] {
         let domain = if command.contains("purchase") {
             "purchases"
+        } else if command.contains("sale") {
+            "sales"
         } else {
             "products"
         };
@@ -137,6 +156,111 @@ fn purchase_request_types_are_closed_and_encode_the_contract_names() {
         r#"{"quantity":1,"unitPrice":1,"unexpected":true}"#
     )
     .is_err());
+}
+
+#[test]
+fn sales_commands_are_registered_in_all_three_surfaces() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lib_rs = fs::read_to_string(root.join("src/lib.rs")).expect("read lib.rs");
+    let build_rs = fs::read_to_string(root.join("build.rs")).expect("read build.rs");
+    let capability: Value = serde_json::from_slice(
+        &fs::read(root.join("capabilities/main.json")).expect("read main capability"),
+    )
+    .expect("parse capability");
+    let permissions = capability["permissions"]
+        .as_array()
+        .expect("permission array");
+
+    for command in [
+        "get_sales_paginated",
+        "create_sale",
+        "update_sale_with_items",
+        "update_sale",
+        "delete_sale",
+        "get_sale_items",
+        "get_customer_sales",
+    ] {
+        assert!(
+            lib_rs.contains(&format!("sales::commands::{command}")),
+            "{command} missing from collect_commands!"
+        );
+        assert!(
+            quoted_names(&build_rs, ".commands(&[", "])").contains(&command.to_owned()),
+            "{command} missing from AppManifest"
+        );
+        let permission = format!("allow-{}", command.replace('_', "-"));
+        assert!(
+            permissions.iter().any(|value| value
+                .as_str()
+                .is_some_and(|value| value.ends_with(&permission))),
+            "{permission} missing from capabilities/main.json"
+        );
+    }
+}
+
+#[test]
+fn sales_request_types_are_closed_and_encode_the_contract_names() {
+    let params: SaleListParams = serde_json::from_str(
+        r#"{"page":1,"sort":"customerName","direction":"desc","filter":{"date":{"from":"2026-12-09T00:00:00.000Z","to":"2026-12-09T23:59:59.999Z"},"paidAmount":0,"status":"partial"}}"#,
+    )
+    .expect("deserialize closed sale params");
+    assert_eq!(params.sort, Some(SaleSort::CustomerName));
+    assert_eq!(params.direction, Some(SortDirection::Desc));
+    assert_eq!(params.filter.status, Some(SaleStatus::Partial));
+    assert_eq!(params.filter.paid_amount, Some(0.0));
+    assert!(
+        serde_json::from_str::<SaleListParams>(r#"{"page":1,"filter":{},"unknown":true}"#).is_err()
+    );
+    assert!(serde_json::from_str::<SaleFilter>(r#"{"status":"unpaid"}"#).is_err());
+    assert!(serde_json::from_str::<DayRange>(r#"{"from":"a","to":"b","other":1}"#).is_err());
+    assert!(serde_json::from_str::<SaleLineInput>(
+        r#"{"id":"p","quantity":1,"unitPrice":1,"batchId":"b"}"#
+    )
+    .is_err());
+    assert!(serde_json::from_str::<SalePaymentInput>(
+        r#"{"amount":10,"payDueDate":"2027-01-01","extra":1}"#
+    )
+    .is_err());
+}
+
+#[test]
+fn sales_repository_stubs_return_not_implemented() {
+    let connection = Connection::open_in_memory().unwrap();
+    let params = SaleListParams {
+        page: 1,
+        sort: None,
+        direction: None,
+        filter: SaleFilter::default(),
+    };
+    let input = SaleInput {
+        user_id: "user".to_owned(),
+        paid_amount: 0.0,
+        discount: None,
+        date: "2026-01-01T00:00:00.000Z".to_owned(),
+        pay_due_date: "2026-01-01T00:00:00.000Z".to_owned(),
+        customer_id: None,
+        customer_firstname: None,
+        customer_lastname: None,
+        customer_phone: None,
+        customer_address: None,
+        products: vec![],
+    };
+    let payment = SalePaymentInput {
+        amount: 1.0,
+        pay_due_date: "2026-01-01T00:00:00.000Z".to_owned(),
+    };
+    let errors = [
+        sales::list::list_paginated(&connection, "inventory", &params).unwrap_err(),
+        sales::list::get_sale_items(&connection, "sale").unwrap_err(),
+        sales::list::get_customer_sales(&connection, "inventory", "customer").unwrap_err(),
+        sales::write::create(&connection, "inventory", &input).unwrap_err(),
+        sales::write::update_with_items(&connection, "inventory", "sale", &input).unwrap_err(),
+        sales::write::update_payment(&connection, "sale", &payment).unwrap_err(),
+        sales::write::delete(&connection, "sale").unwrap_err(),
+    ];
+    assert!(errors
+        .iter()
+        .all(|error| error.code == ErrorCode::NotImplemented));
 }
 
 fn quoted_names(source: &str, marker: &str, terminator: &str) -> Vec<String> {

@@ -126,15 +126,8 @@ const outOfScopeMethods = [
   'deleteProduct',
   'getAllPurchases',
   'getPurchaseById',
-  'getAllSalesPaginated',
   'getAllSales',
   'getSaleById',
-  'createSale',
-  'updateSale',
-  'updateSaleWithItems',
-  'deleteSale',
-  'getAllSaleItems',
-  'getSalesByCustomerId',
 ] as const;
 
 describe('backend adapter', () => {
@@ -278,6 +271,9 @@ describe('backend adapter', () => {
       getPurchasesPaginated: 'getAllPurchasesPaginated',
       getPurchaseItems: 'getAllPurchaseItems',
       getProviderPurchases: 'getPurchasesByProviderId',
+      getSalesPaginated: 'getAllSalesPaginated',
+      getSaleItems: 'getAllSaleItems',
+      getCustomerSales: 'getSalesByCustomerId',
     };
     for (const name of methodNames) {
       tauri.invoke.mockResolvedValueOnce(null);

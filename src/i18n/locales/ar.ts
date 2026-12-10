@@ -32,6 +32,7 @@ export default {
   'Customer Last Name is required': 'الاسم الأخير للعميل مطلوب',
   'Customer Phone': 'هاتف العميل',
   'Customer is required': 'العميل مطلوب',
+  'Customer not found in this inventory': 'العميل غير موجود في هذا المخزن',
   Customers: 'العملاء',
   Dashboard: 'لوحة التحكم',
   Date: 'التاريخ',
@@ -54,6 +55,7 @@ export default {
   'Exist product': 'المنتج موجود',
   'Exist provider': 'المورد موجود',
   Expirable: 'قابل للتلف',
+  'Expired units to be sold': 'وحدات منتهية الصلاحية سيتم بيعها',
   'Expiration Date': 'تاريخ انتهاء الصلاحية',
   'Expiration date can not be before production date':
     'لا يمكن أن يكون تاريخ انتهاء الصلاحية قبل تاريخ الإنتاج',
@@ -108,6 +110,7 @@ export default {
   Name: 'الاسم',
   'Name is required': 'الاسم مطلوب',
   'New Paid Amount': 'المبلغ المدفوع الجديد',
+  'Payment Amount': 'المبلغ المدفوع',
   'New Product': 'منتج جديد',
   'New customer': 'عميل جديد',
   'New product': 'منتج جديد',
@@ -151,6 +154,7 @@ export default {
   'Product not found in this inventory': 'المنتج غير موجود في هذا المخزن',
   'Provider not found in this inventory': 'المورد غير موجود في هذا المخزن',
   'Purchase not found in this inventory': 'عملية الشراء غير موجودة في هذا المخزن',
+  'Sale not found in this inventory': 'عملية البيع غير موجودة في هذا المخزن',
   'Cannot delete: some purchased stock has already been sold':
     'لا يمكن الحذف: تم بيع جزء من الكمية المشتراة',
   'Production Date is required': 'تاريخ الإنتاج مطلوب',

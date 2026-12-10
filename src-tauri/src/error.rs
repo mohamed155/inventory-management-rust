@@ -10,6 +10,8 @@ pub enum ErrorCode {
     CustomerHasSales,
     ProviderHasPurchases,
     ProviderNotInInventory,
+    CustomerNotInInventory,
+    SaleNotInInventory,
     PurchaseNotInInventory,
     PurchaseStockSold,
     InsufficientStock,

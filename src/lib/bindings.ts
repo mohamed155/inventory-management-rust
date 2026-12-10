@@ -44,6 +44,13 @@ export const commands = {
 	deletePurchase: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Purchase>("delete_purchase", { id }, options),
 	getPurchaseItems: (purchaseId: string, options?: InvokeOptions) => __TAURI_INVOKE<PurchaseItemRow_Serialize[]>("get_purchase_items", { purchaseId }, options),
 	getProviderPurchases: (inventoryId: string, providerId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderPurchase[]>("get_provider_purchases", { inventoryId, providerId }, options),
+	getSalesPaginated: (inventoryId: string, params: SaleListParams_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Page<SaleRow>>("get_sales_paginated", { inventoryId, params }, options),
+	createSale: (inventoryId: string, input: SaleInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Sale>("create_sale", { inventoryId, input }, options),
+	updateSaleWithItems: (inventoryId: string, id: string, input: SaleInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Sale>("update_sale_with_items", { inventoryId, id, input }, options),
+	updateSale: (id: string, input: SalePaymentInput, options?: InvokeOptions) => __TAURI_INVOKE<Sale>("update_sale", { id, input }, options),
+	deleteSale: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Sale>("delete_sale", { id }, options),
+	getSaleItems: (saleId: string, options?: InvokeOptions) => __TAURI_INVOKE<SaleItemRow_Serialize[]>("get_sale_items", { saleId }, options),
+	getCustomerSales: (inventoryId: string, customerId: string, options?: InvokeOptions) => __TAURI_INVOKE<CustomerSale[]>("get_customer_sales", { inventoryId, customerId }, options),
 	platform: (options?: InvokeOptions) => __TAURI_INVOKE<PlatformValue>("platform", undefined, options),
 	isMaximized: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_maximized", undefined, options),
 	restoreWindow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_window", undefined, options),
@@ -157,6 +164,24 @@ export type CustomerPick = {
 	lastname: string,
 };
 
+/**  A sale summary shown in customer history. */
+export type CustomerSale = {
+	id: string,
+	date: string,
+	payDueDate: string,
+	totalCost: number | null,
+	paidAmount: number | null,
+	remainingCost: number | null,
+	status: SaleStatus,
+	items: CustomerSaleItem[],
+};
+
+/**  Product name and quantity shown in customer history. */
+export type CustomerSaleItem = {
+	name: string,
+	quantity: number,
+};
+
 /**  Allowed customer sort columns. */
 export type CustomerSort = "firstname" | "lastname" | "phone" | "address";
 
@@ -191,7 +216,7 @@ export type DayRange = {
 };
 
 /**  Stable error codes returned across the backend boundary. */
-export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "DB_BUSY" | "DATABASE" | "INTERNAL";
+export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "CUSTOMER_NOT_IN_INVENTORY" | "SALE_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "DB_BUSY" | "DATABASE" | "INTERNAL";
 
 /**  An inventory returned across the IPC boundary. */
 export type Inventory = {
@@ -659,6 +684,176 @@ export type SafeUser = {
 	createdAt: string,
 	updatedAt: string,
 };
+
+/**  Sale header fields returned over IPC. */
+export type Sale = {
+	id: string,
+	userId: string,
+	customerId: string,
+	inventoryId: string,
+	paidAmount: number | null,
+	discount: number | null,
+	date: string,
+	payDueDate: string,
+	createdAt: string,
+	updatedAt: string,
+};
+
+/**  Closed filter set for the sales list. */
+export type SaleFilter = SaleFilter_Serialize | SaleFilter_Deserialize;
+
+/**  Closed filter set for the sales list. */
+export type SaleFilter_Deserialize = {
+	date?: DayRange | null,
+	customerName?: string | null,
+	itemsCount?: number | null,
+	totalCost?: number | null,
+	paidAmount?: number | null,
+	remainingCost?: number | null,
+	status?: SaleStatus | null,
+};
+
+/**  Closed filter set for the sales list. */
+export type SaleFilter_Serialize = {
+	date: DayRange | null,
+	customerName: string | null,
+	itemsCount: number | null,
+	totalCost: number | null,
+	paidAmount: number | null,
+	remainingCost: number | null,
+	status: SaleStatus | null,
+};
+
+/**  Sale header and lines accepted by create and edit commands. */
+export type SaleInput = SaleInput_Serialize | SaleInput_Deserialize;
+
+/**  Sale header and lines accepted by create and edit commands. */
+export type SaleInput_Deserialize = {
+	userId: string,
+	paidAmount: number | null,
+	discount?: number | null,
+	date: string,
+	payDueDate: string,
+	customerId?: string | null,
+	customerFirstname?: string | null,
+	customerLastname?: string | null,
+	customerPhone?: string | null,
+	customerAddress?: string | null,
+	products: SaleLineInput[],
+};
+
+/**  Sale header and lines accepted by create and edit commands. */
+export type SaleInput_Serialize = {
+	userId: string,
+	paidAmount: number | null,
+	discount: number | null,
+	date: string,
+	payDueDate: string,
+	customerId: string | null,
+	customerFirstname: string | null,
+	customerLastname: string | null,
+	customerPhone: string | null,
+	customerAddress: string | null,
+	products: SaleLineInput[],
+};
+
+/**  Sale item merged with its product and batch fields. */
+export type SaleItemRow = SaleItemRow_Serialize | SaleItemRow_Deserialize;
+
+/**  Sale item merged with its product and batch fields. */
+export type SaleItemRow_Deserialize = {
+	id: string,
+	saleId: string,
+	productId: string,
+	batchId: string,
+	quantity: number,
+	unitPrice: number | null,
+	name: string,
+	description?: string | null,
+	isExpirable: boolean,
+	inventoryId: string,
+	updatedAt: string,
+	productionDate?: string | null,
+	expirationDate?: string | null,
+	createdAt: string,
+};
+
+/**  Sale item merged with its product and batch fields. */
+export type SaleItemRow_Serialize = {
+	id: string,
+	saleId: string,
+	productId: string,
+	batchId: string,
+	quantity: number,
+	unitPrice: number | null,
+	name: string,
+	description: string | null,
+	isExpirable: boolean,
+	inventoryId: string,
+	updatedAt: string,
+	productionDate: string | null,
+	expirationDate: string | null,
+	createdAt: string,
+};
+
+/**  One product line submitted when creating or editing a sale. */
+export type SaleLineInput = {
+	id: string,
+	quantity: number,
+	unitPrice: number | null,
+};
+
+/**  Closed request for one page of sales. */
+export type SaleListParams = SaleListParams_Serialize | SaleListParams_Deserialize;
+
+/**  Closed request for one page of sales. */
+export type SaleListParams_Deserialize = {
+	page: number,
+	sort?: SaleSort | null,
+	direction?: SortDirection | null,
+	filter: SaleFilter_Deserialize,
+};
+
+/**  Closed request for one page of sales. */
+export type SaleListParams_Serialize = {
+	page: number,
+	sort: SaleSort | null,
+	direction: SortDirection | null,
+	filter: SaleFilter_Serialize,
+};
+
+/**  Payment amount and new due date. */
+export type SalePaymentInput = {
+	amount: number | null,
+	payDueDate: string,
+};
+
+/**  Sale row displayed in the sales page. */
+export type SaleRow = {
+	id: string,
+	userId: string,
+	customerId: string,
+	inventoryId: string,
+	paidAmount: number | null,
+	discount: number | null,
+	date: string,
+	payDueDate: string,
+	createdAt: string,
+	updatedAt: string,
+	soldBy: string,
+	customerName: string,
+	itemsCount: number,
+	gross: number | null,
+	totalCost: number | null,
+	remainingCost: number | null,
+	status: SaleStatus,
+};
+
+/**  Allowed sale list sort columns. */
+export type SaleSort = "date" | "payDueDate" | "paidAmount" | "discount" | "createdAt" | "customerName" | "soldBy" | "itemsCount" | "totalCost" | "remainingCost";
+
+/**  Payment state derived from a sale's remaining amount. */
+export type SaleStatus = "paid" | "partial";
 
 /**  Direction used by the closed customer and provider sort enums. */
 export type SortDirection = "asc" | "desc";

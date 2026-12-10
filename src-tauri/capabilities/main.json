@@ -51,6 +51,13 @@
     "allow-delete-purchase",
     "allow-get-purchase-items",
     "allow-get-provider-purchases",
+    "allow-get-sales-paginated",
+    "allow-create-sale",
+    "allow-update-sale-with-items",
+    "allow-update-sale",
+    "allow-delete-sale",
+    "allow-get-sale-items",
+    "allow-get-customer-sales",
     "allow-platform",
     "allow-is-maximized",
     "allow-restore-window"

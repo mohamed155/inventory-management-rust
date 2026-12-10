@@ -36,4 +36,19 @@ describe('i18n translation key coverage', () => {
     expect(typeof arabic).toBe('string');
     expect(arabic).not.toBe(english);
   });
+
+  it.each([
+    ['Customer not found in this inventory', 'العميل غير موجود في هذا المخزن'],
+    ['Sale not found in this inventory', 'عملية البيع غير موجودة في هذا المخزن'],
+    ['Payment Amount', 'المبلغ المدفوع'],
+    ['Expired units to be sold', 'وحدات منتهية الصلاحية سيتم بيعها'],
+  ])('has the required English and Arabic text for "%s"', (key, arabicText) => {
+    expect((en as Record<string, unknown>)[key]).toBe(key);
+    expect((ar as Record<string, unknown>)[key]).toBe(arabicText);
+  });
+
+  it('keeps the old payment label available in both locales', () => {
+    expect((en as Record<string, unknown>)['New Paid Amount']).toBe('New Paid Amount');
+    expect((ar as Record<string, unknown>)['New Paid Amount']).toBe('المبلغ المدفوع الجديد');
+  });
 });

@@ -33,6 +33,7 @@ export default {
   'Customer Last Name is required': 'Customer Last Name is required',
   'Customer Phone': 'Customer Phone',
   'Customer is required': 'Customer is required',
+  'Customer not found in this inventory': 'Customer not found in this inventory',
   Customers: 'Customers',
   Dashboard: 'Dashboard',
   Date: 'Date',
@@ -54,6 +55,7 @@ export default {
   'Exist product': 'Exist product',
   'Exist provider': 'Exist provider',
   Expirable: 'Expirable',
+  'Expired units to be sold': 'Expired units to be sold',
   'Expiration Date': 'Expiration Date',
   'Expiration date can not be before production date':
     'Expiration date can not be before production date',
@@ -108,6 +110,7 @@ export default {
   Name: 'Name',
   'Name is required': 'Name is required',
   'New Paid Amount': 'New Paid Amount',
+  'Payment Amount': 'Payment Amount',
   'New Product': 'New Product',
   'New customer': 'New customer',
   'New product': 'New product',
@@ -151,6 +154,7 @@ export default {
   'Product not found in this inventory': 'Product not found in this inventory',
   'Provider not found in this inventory': 'Provider not found in this inventory',
   'Purchase not found in this inventory': 'Purchase not found in this inventory',
+  'Sale not found in this inventory': 'Sale not found in this inventory',
   'Cannot delete: some purchased stock has already been sold':
     'Cannot delete: some purchased stock has already been sold',
   'Production Date is required': 'Production Date is required',

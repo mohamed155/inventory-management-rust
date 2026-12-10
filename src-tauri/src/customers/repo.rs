@@ -1,4 +1,7 @@
-use rusqlite::{params_from_iter, types::Value, Connection, OptionalExtension, Row};
+use rusqlite::{
+    params, params_from_iter, types::Value, Connection, OptionalExtension, Row, Transaction,
+    TransactionBehavior,
+};
 
 use crate::contacts::{
     build_filter_clause, classify_constraint, normalize_phone, page_offset, ConstraintKind, Page,
@@ -128,30 +131,39 @@ pub fn create(
     inventory_id: &str,
     input: &CustomerInput,
 ) -> Result<Customer, AppError> {
-    with_immediate_transaction(connection, map_create_error, || {
-        let phone = normalize_phone(input.phone.as_deref());
-        if let Some(phone) = phone.as_deref() {
-            let exists: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM Customer WHERE inventoryId = ? AND phone = ?)",
-                (inventory_id, phone),
-                |row| row.get(0),
-            )?;
-            if exists {
-                return Err(AppError::new(ErrorCode::PhoneConflict));
-            }
-        }
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let customer = create_in_transaction(&transaction, inventory_id, input)?;
+    transaction.commit().map_err(map_create_error)?;
+    Ok(customer)
+}
 
-        let id = uuid::Uuid::new_v4().to_string();
-        let now = time::current_db_time();
-        let result = connection.execute(
-            "INSERT INTO Customer (id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            (&id, &input.firstname, &input.lastname, phone, &input.address, inventory_id, &now, &now),
-        );
-        if let Err(error) = result {
-            return Err(map_create_error(error));
+/// Inserts a customer under a caller-owned transaction using the shared phone rules.
+pub(crate) fn create_in_transaction(
+    transaction: &Transaction<'_>,
+    inventory_id: &str,
+    input: &CustomerInput,
+) -> Result<Customer, AppError> {
+    let phone = normalize_phone(input.phone.as_deref());
+    if let Some(phone) = phone.as_deref() {
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM Customer WHERE inventoryId = ?1 AND phone = ?2)",
+            (inventory_id, phone),
+            |row| row.get(0),
+        )?;
+        if exists {
+            return Err(AppError::new(ErrorCode::PhoneConflict));
         }
-        fetch_by_id(connection, &id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))
-    })
+    }
+
+    let id = uuid::Uuid::new_v4().to_string();
+    let now = time::current_db_time();
+    if let Err(error) = transaction.execute(
+        "INSERT INTO Customer (id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![id, input.firstname, input.lastname, phone, input.address, inventory_id, now, now],
+    ) {
+        return Err(map_create_error(error));
+    }
+    fetch_by_id(transaction, &id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))
 }
 
 pub fn update(
@@ -255,4 +267,54 @@ pub fn delete(connection: &Connection, id: &str) -> Result<Customer, AppError> {
             .map_err(map_write_error)
             .and_then(parse_customer_dates)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::{Connection, Transaction, TransactionBehavior};
+
+    use crate::customers::CustomerInput;
+    use crate::error::ErrorCode;
+
+    use super::create_in_transaction;
+
+    #[test]
+    fn customer_insert_helper_uses_callers_transaction_and_phone_rules() {
+        let connection = Connection::open_in_memory().unwrap();
+        connection
+            .execute_batch(
+                "CREATE TABLE Customer (
+                    id TEXT PRIMARY KEY,
+                    firstname TEXT NOT NULL,
+                    lastname TEXT NOT NULL,
+                    phone TEXT,
+                    address TEXT,
+                    inventoryId TEXT NOT NULL,
+                    createdAt TEXT NOT NULL,
+                    updatedAt TEXT NOT NULL
+                );
+                CREATE UNIQUE INDEX Customer_inventoryId_phone_key
+                    ON Customer(inventoryId, phone);",
+            )
+            .unwrap();
+        let transaction =
+            Transaction::new_unchecked(&connection, TransactionBehavior::Immediate).unwrap();
+        let input = CustomerInput {
+            firstname: "First".to_owned(),
+            lastname: "Last".to_owned(),
+            phone: Some(" 010 123 ".to_owned()),
+            address: None,
+        };
+
+        let customer = create_in_transaction(&transaction, "inventory", &input).unwrap();
+        assert_eq!(customer.phone.as_deref(), Some("010 123"));
+        let duplicate = create_in_transaction(&transaction, "inventory", &input).unwrap_err();
+        assert_eq!(duplicate.code, ErrorCode::PhoneConflict);
+
+        transaction.rollback().unwrap();
+        let count: i64 = connection
+            .query_row("SELECT count(*) FROM Customer", [], |row| row.get(0))
+            .unwrap();
+        assert_eq!(count, 0);
+    }
 }
