@@ -292,3 +292,4 @@ dependencies) so the edit dialog can load in manual checks.
 
 - [X] T044 Open an empty purchase form after a successful save in `src/pages/purchases.tsx`, keeping a cancelled or failed draft; red test first in `tests/unit/pages/purchases-add-form.test.tsx` per D8
 - [X] T045 Report float noise as zero remaining in `src-tauri/src/purchases/list.rs`; red test first in `src-tauri/tests/purchases_list.rs` per D9
+- [X] T046 Record that the status filter never applied until the shared `src/components/table-column-filter.tsx` was fixed under spec 005 T044 (commit a55e39e; test `tests/unit/components/table-column-filter.test.tsx`) per D2
