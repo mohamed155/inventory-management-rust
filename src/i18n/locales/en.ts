@@ -115,6 +115,8 @@ export default {
   'New customer': 'New customer',
   'New product': 'New product',
   'New provider': 'New provider',
+  'New paid amount cannot exceed remaining cost':
+    'New paid amount cannot exceed remaining cost',
   'New paid amount cannot exceed total cost':
     'New paid amount cannot exceed total cost',
   Minimum: 'Minimum',

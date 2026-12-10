@@ -234,14 +234,10 @@ function SaleDialog({
   }, [customerStatus, form, initialData]);
 
   const watchedProducts = form.watch('products');
-  const expiredUnits = useMemo(
-    () =>
-      getExpiredUnitsToBeSold(
-        watchedProducts.map(({ id, quantity }) => ({ id, quantity })),
-        productBatches ?? [],
-        initialData?.held ?? [],
-      ),
-    [watchedProducts, productBatches, initialData?.held],
+  const expiredUnits = getExpiredUnitsToBeSold(
+    watchedProducts.map(({ id, quantity }) => ({ id, quantity })),
+    productBatches ?? [],
+    initialData?.held ?? [],
   );
   const watchedDiscount = form.watch('discount');
   const subtotal = watchedProducts.reduce(

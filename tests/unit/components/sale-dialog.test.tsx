@@ -18,7 +18,10 @@ import { useCurrentUserStore } from '@/store/user.store.ts';
 import i18n from 'i18next';
 import '@/i18n/i18n.ts';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 beforeEach(async () => {
   vi.clearAllMocks();
   await i18n.changeLanguage('en');
@@ -55,6 +58,55 @@ describe('SaleDialog expired-stock warning', () => {
       products: [expect.objectContaining({ id: 'product-1', quantity: 5 })],
     })));
     queryClient.clear();
-    vi.useRealTimers();
+  });
+
+  it('updates the expired quantity when an edit line quantity changes', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T12:00:00.000Z'));
+    const queryClient = createAppQueryClient();
+
+    render(<QueryClientProvider client={queryClient}>
+      <SaleDialog open onClose={vi.fn()} initialData={{
+        id: 'sale-1', customerId: 'customer-1', paidAmount: 0, discount: 0,
+        date: new Date('2026-12-01T00:00:00.000Z'),
+        payDueDate: new Date('2026-12-20T00:00:00.000Z'),
+        products: [{ id: 'product-1', quantity: 1, unitPrice: 2 }],
+      }} />
+    </QueryClientProvider>);
+
+    expect(await screen.findByText('Expired units to be sold: 1')).toBeTruthy();
+    const input = document.querySelector('input[name="products.0.quantity"]') as HTMLInputElement;
+    fireEvent.change(input, { target: { value: '5' } });
+    fireEvent.blur(input);
+    expect(await screen.findByText('Expired units to be sold: 2')).toBeTruthy();
+    queryClient.clear();
+  });
+
+  it('shows the expired quantity for a product chosen in a new sale', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T12:00:00.000Z'));
+    Element.prototype.scrollIntoView = () => {};
+    globalThis.ResizeObserver ??= class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    } as never;
+    const queryClient = createAppQueryClient();
+
+    render(<QueryClientProvider client={queryClient}>
+      <SaleDialog open onClose={vi.fn()} />
+    </QueryClientProvider>);
+
+    await waitFor(() => {
+      expect(mockBatches).toHaveBeenCalled();
+      expect(mockProducts).toHaveBeenCalled();
+      expect(mockCustomers).toHaveBeenCalled();
+    });
+    await waitFor(() => expect(screen.getAllByRole('combobox').length).toBeGreaterThan(0));
+    const boxes = screen.getAllByRole('combobox');
+    fireEvent.click(boxes[boxes.length - 1]!);
+    fireEvent.click(await screen.findByText('Tea'));
+    expect(await screen.findByText('Expired units to be sold: 1')).toBeTruthy();
+    queryClient.clear();
   });
 });

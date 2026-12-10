@@ -115,6 +115,8 @@ export default {
   'New customer': 'عميل جديد',
   'New product': 'منتج جديد',
   'New provider': 'مورد جديد',
+  'New paid amount cannot exceed remaining cost':
+    'لا يمكن أن يتجاوز المبلغ المدفوع الجديد التكلفة المتبقية',
   'New paid amount cannot exceed total cost':
     'لا يمكن أن يتجاوز المبلغ المدفوع الجديد التكلفة الإجمالية',
   Minimum: 'الحد الأدنى',

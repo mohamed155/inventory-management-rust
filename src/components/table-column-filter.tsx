@@ -37,7 +37,10 @@ function TableColumnFilter<T>({ column }: { column: Column<T, unknown> }) {
       );
     case 'select':
       return (
-        <Select>
+        <Select
+          value={(column.getFilterValue() as string | undefined) ?? ''}
+          onValueChange={handleValueChange}
+        >
           <SelectTrigger>
             <SelectValue />
           </SelectTrigger>

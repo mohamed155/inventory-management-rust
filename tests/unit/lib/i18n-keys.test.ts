@@ -42,6 +42,10 @@ describe('i18n translation key coverage', () => {
     ['Sale not found in this inventory', 'عملية البيع غير موجودة في هذا المخزن'],
     ['Payment Amount', 'المبلغ المدفوع'],
     ['Expired units to be sold', 'وحدات منتهية الصلاحية سيتم بيعها'],
+    [
+      'New paid amount cannot exceed remaining cost',
+      'لا يمكن أن يتجاوز المبلغ المدفوع الجديد التكلفة المتبقية',
+    ],
   ])('has the required English and Arabic text for "%s"', (key, arabicText) => {
     expect((en as Record<string, unknown>)[key]).toBe(key);
     expect((ar as Record<string, unknown>)[key]).toBe(arabicText);

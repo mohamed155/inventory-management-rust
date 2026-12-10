@@ -66,8 +66,8 @@ function InvoiceDialog({ open, type, data, close }: InvoiceDialogProps) {
   if (data) {
     const { totalCost, paidAmount, remainingCost } = data;
     const discount = data.discount ?? 0;
-    // purchases: totalCost is the raw item sum; sales: totalCost already has discount subtracted
-    const rawTotal = data.type === 'purchase' ? totalCost : totalCost + discount;
+    // Purchases use totalCost; sales expose the pre-discount amount as gross.
+    const rawTotal = data.type === 'purchase' ? totalCost : data.gross;
     const netTotal = data.type === 'purchase' ? totalCost - discount : totalCost;
     return (
       <Dialog open={open} onOpenChange={close}>

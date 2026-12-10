@@ -48,7 +48,7 @@ describe('invoice status', () => {
     const queryClient = createAppQueryClient();
     const data = {
       id: 'sale-1', type: 'sale', ...dates, paidAmount: 9.999, remainingCost: 0.001,
-      discount: 5, gross: 100, totalCost: 95, customerName: 'Customer',
+      discount: 5, gross: 100, totalCost: 90, customerName: 'Customer',
       soldBy: 'Ada Lovelace', status: 'paid',
     } as any;
 

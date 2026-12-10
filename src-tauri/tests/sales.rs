@@ -1242,7 +1242,7 @@ fn update_phone_conflict_and_write_failures_roll_back_every_table() {
         )
         .is_err());
         assert_eq!(common::sales_snapshot(&connection).unwrap(), before);
-        connection.execute_batch("DROP TRIGGER IF EXISTS fail_sale_batch_update; DROP TRIGGER IF EXISTS fail_sale_item_delete; DROP TRIGGER IF EXISTS fail_sale_item_insert; DROP TRIGGER IF EXISTS fail_sale_sale_update;").unwrap();
+        connection.execute_batch("DROP TRIGGER IF EXISTS fail_sale_customer_insert; DROP TRIGGER IF EXISTS fail_sale_batch_update; DROP TRIGGER IF EXISTS fail_sale_item_delete; DROP TRIGGER IF EXISTS fail_sale_item_insert; DROP TRIGGER IF EXISTS fail_sale_sale_update;").unwrap();
     }
     connection.execute_batch("CREATE TEMP TRIGGER fail_sale_batch_decrement BEFORE UPDATE ON ProductBatch WHEN NEW.quantity < OLD.quantity BEGIN SELECT RAISE(ABORT, 'forced batch decrement failure'); END;").unwrap();
     assert!(sales::write::update_with_items(
@@ -1259,6 +1259,66 @@ fn update_phone_conflict_and_write_failures_roll_back_every_table() {
     )
     .is_err());
     assert_eq!(common::sales_snapshot(&connection).unwrap(), before);
+    connection
+        .execute_batch("DROP TRIGGER IF EXISTS fail_sale_batch_decrement;")
+        .unwrap();
+
+    let customer_edit = || SaleInput {
+        customer_id: None,
+        customer_firstname: Some("Rollback".to_owned()),
+        customer_lastname: Some("Customer".to_owned()),
+        customer_phone: Some("01288888888".to_owned()),
+        customer_address: Some("New customer from edit".to_owned()),
+        ..edit_input(
+            &sale,
+            None,
+            1.0,
+            Some(2.0),
+            vec![line(TEST_PRODUCT, 3, 11.0)],
+        )
+    };
+
+    common::install_sales_failure_trigger(&connection, Table::Customer, Write::Insert).unwrap();
+    let customer_insert_error =
+        sales::write::update_with_items(&connection, INVENTORY_A, &sale.id, &customer_edit())
+            .unwrap_err();
+    assert_eq!(customer_insert_error.code, ErrorCode::Database);
+    assert!(customer_insert_error
+        .internal_detail()
+        .is_some_and(|detail| detail.contains("forced sales fixture failure")));
+    assert_eq!(common::sales_snapshot(&connection).unwrap(), before);
+    connection
+        .execute_batch("DROP TRIGGER IF EXISTS fail_sale_customer_insert;")
+        .unwrap();
+
+    common::install_sales_failure_trigger(&connection, Table::Sale, Write::Update).unwrap();
+    let later_step_error =
+        sales::write::update_with_items(&connection, INVENTORY_A, &sale.id, &customer_edit())
+            .unwrap_err();
+    assert_eq!(later_step_error.code, ErrorCode::Database);
+    assert!(later_step_error
+        .internal_detail()
+        .is_some_and(|detail| detail.contains("forced sales fixture failure")));
+    assert_eq!(common::sales_snapshot(&connection).unwrap(), before);
+    connection
+        .execute_batch("DROP TRIGGER IF EXISTS fail_sale_sale_update;")
+        .unwrap();
+
+    let successful_edit =
+        sales::write::update_with_items(&connection, INVENTORY_A, &sale.id, &customer_edit())
+            .unwrap();
+    assert_ne!(successful_edit.customer_id, CUSTOMER_A);
+    let after_control = common::sales_snapshot(&connection).unwrap();
+    assert_eq!(after_control.customers.len(), before.customers.len() + 1);
+    assert_eq!(after_control.sales.len(), before.sales.len());
+    assert_eq!(
+        after_control
+            .sales
+            .iter()
+            .find(|row| row[0] == rusqlite::types::Value::Text(successful_edit.id.clone()))
+            .unwrap()[2],
+        rusqlite::types::Value::Text(successful_edit.customer_id)
+    );
 }
 
 #[test]
