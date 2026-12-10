@@ -8,7 +8,8 @@ Never run any of this against `dev.db`, `app.db.adopted` or a real user database
 ## 1. Automated checks
 
 ```sh
-cargo test --manifest-path src-tauri/Cargo.toml --test purchases   # translated tests, rules, golden replay
+cargo test --manifest-path src-tauri/Cargo.toml --test purchases   # translated write tests, rules, rollback, operation replay
+cargo test --manifest-path src-tauri/Cargo.toml --test purchases_list   # list, items, provider history, sorts, plans, SC-004
 cargo test --manifest-path src-tauri/Cargo.toml                     # everything
 bun run test                                                        # services, page and dialog tests
 ```

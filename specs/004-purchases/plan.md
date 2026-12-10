@@ -121,7 +121,8 @@ src-tauri/
 └── tests/
     ├── fixtures/electron-purchases.db, purchases-golden.json   # NEW (R8)
     ├── common/mod.rs              # + purchases golden helpers
-    └── purchases.rs               # NEW: translated tests + rules + rollback + golden replay + plans
+    ├── purchases.rs               # NEW: translated write tests + rules + rollback + concurrent sale + operation replay
+    └── purchases_list.rs          # NEW: read path: golden list/items/provider-history replay, filters, sorts, plans, SC-004 consistency
 
 scripts/
 └── make-purchases-fixtures.ts     # NEW: current app's actions → purchases fixture + golden JSON

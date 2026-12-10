@@ -283,3 +283,7 @@ dependencies) so the edit dialog can load in manual checks.
 ## Phase 11: Convergence
 
 - [X] T042 Add the missing "Failed to delete purchase" message key to `src/i18n/locales/en.ts` and `src/i18n/locales/ar.ts` (the fallback toast in `src/pages/purchases.tsx` `performDeletePurchase` has no translation; the sibling keys "Failed to update purchase" and "Failed to load purchase" exist) and extend the locale parity or purchases page test so the key is checked in both languages per FR-008, FR-012 (partial)
+
+## Phase 12: Convergence
+
+- [X] T043 Record the read-path test file `src-tauri/tests/purchases_list.rs` (list, items, provider history, SC-004 consistency; split from `purchases.rs` so two lanes did not edit one file) in the `src-tauri/tests/` tree of `specs/004-purchases/plan.md` Project Structure and in the quickstart.md §1 test commands (`cargo test --test purchases_list`), so the documented touch-points match the code per plan: Project Structure (partial)
