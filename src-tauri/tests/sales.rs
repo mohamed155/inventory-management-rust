@@ -10,8 +10,9 @@
  * - "creates new customer inline..." -> create_inserts_inline_customer
  * - "rejects an inline customer whose phone already exists" -> create_rejects_inline_customer_phone_conflict
  * - "creates a distinct inline customer when phone is blank..." -> create_allows_distinct_inline_customer_without_phone
- * - "computes correct remaining amount with discount" -> create_defaults_discount_and_keeps_product_price
- * updateSale -> update_payment_adds_amount_to_existing_sale (D7 add semantics)
+ * - "computes correct remaining amount with discount" -> create_defaults_discount_and_keeps_product_price_unchanged
+ * updateSale: "updates paidAmount on an existing sale" -> update_payment_adds_amount_and_changes_only_payment_fields
+ *   (translated to D7: the payment adds to paidAmount instead of replacing it; research R9)
  * updateSaleWithItems:
  * - "returns stock when the sold quantity is reduced" -> update_can_reduce_and_reuse_held_stock_or_swap_products
  * - "consumes more stock when the sold quantity is increased" -> update_reconciles_stock_and_replaces_items_and_header
@@ -20,8 +21,13 @@
  * - "regroups a FIFO-split sale into the requested quantity" -> update_reconciles_stock_and_replaces_items_and_header
  * - "swaps to a different product, returning the original stock" -> update_can_reduce_and_reuse_held_stock_or_swap_products
  * - "updates the sale scalar fields" -> update_reconciles_stock_and_replaces_items_and_header
- * deleteSale -> delete_returns_batch_stock_and_cascades_sale_items
- * TODO: read-path parity map for getAllSaleItems, getAllSalesPaginated and customer history is owned by the sales-read lane.
+ * deleteSale: "removes the sale record" -> delete_returns_batch_stock_and_cascades_sale_items
+ * getAllSaleItems: "returns joined product and batch data for each item"
+ *   -> tests/sales_list.rs sale_items_replay_every_golden_case_as_flat_merged_rows
+ * getAllSalesPaginated: "paginates correctly with page size 10"
+ *   -> tests/sales_list.rs computed_sales_sorts_continue_across_pages_with_ties_in_both_directions
+ *      and paginated_sales_replay_every_golden_case_and_computed_row
+ * All 19 current-app tests map (SC-001).
  */
 
 mod common;

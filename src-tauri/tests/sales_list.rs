@@ -768,3 +768,58 @@ fn customer_history_query_uses_observed_inventory_and_date_plan() {
         ]
     );
 }
+
+// SC-005: the list row, the customer history entry and the sale's own items agree on
+// total, remaining and status for every sale in the fixture.
+#[test]
+fn list_history_and_items_agree_on_money_and_status_for_every_sale() {
+    let (_path, db, golden) = fixture();
+    let connection = db.0.lock().unwrap();
+    let mut checked = 0;
+    for inventory in &golden.inventories {
+        let rows = all_rows(&connection, &inventory.id, SaleFilter::default());
+        for row in &rows {
+            let items = list::get_sale_items(&connection, &row.id).unwrap();
+            let gross: f64 = items
+                .iter()
+                .map(|item| item.unit_price * f64::from(item.quantity))
+                .sum();
+            let total = gross - row.discount;
+            let remaining = gross - row.discount - row.paid_amount;
+            let context = format!("sale {}", row.id);
+            assert_close(row.gross, gross, &format!("{context} gross"));
+            assert_close(row.total_cost, total, &format!("{context} total"));
+            assert_close(
+                row.remaining_cost,
+                remaining,
+                &format!("{context} remaining"),
+            );
+            let expected_status = if remaining < 0.005 { "paid" } else { "partial" };
+            assert_eq!(status_name(row.status), expected_status, "{context} status");
+
+            let history =
+                list::get_customer_sales(&connection, &inventory.id, &row.customer_id).unwrap();
+            let entry = history
+                .iter()
+                .find(|sale| sale.id == row.id)
+                .unwrap_or_else(|| panic!("{context} missing from customer history"));
+            assert_close(
+                entry.total_cost,
+                row.total_cost,
+                &format!("{context} history total"),
+            );
+            assert_close(
+                entry.remaining_cost,
+                row.remaining_cost,
+                &format!("{context} history remaining"),
+            );
+            assert_eq!(
+                status_name(entry.status),
+                status_name(row.status),
+                "{context} history status"
+            );
+            checked += 1;
+        }
+    }
+    assert_eq!(checked, 35);
+}

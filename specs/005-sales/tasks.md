@@ -213,10 +213,10 @@ reject `NOT_IMPLEMENTED`.
 
 ## Phase 10: Polish & Cross-Cutting Concerns
 
-- [ ] T037 Check SC-001 traceability: list every test in the current app's `tests/unit/prisma-actions/sales.test.ts` against its Rust equivalent (in `tests/sales.rs` or `tests/sales_list.rs`) in a comment block at the top of `src-tauri/tests/sales.rs`; all 19 must map, with the payment test marked as translated to D7 (research R9)
-- [ ] T038 Add a Rust test in `src-tauri/tests/sales_list.rs` that, for every sale in the fixture, the list row, the customer history entry and the sum of its items give the same total, remaining and status (SC-005)
-- [ ] T039 Check `tests/unit/lib/backend.test.ts` covers that `getAllSales` and `getSaleById` still reject `NOT_IMPLEMENTED` (FR-013), and that every new locale key exists in both `en.ts` and `ar.ts` (`tests/unit/lib/i18n-keys.test.ts`)
-- [ ] T040 Run all required gates from `CLAUDE.md` (fmt, clippy and tests with and without `--all-features`, `git diff --exit-code src/lib/bindings.ts`, lint, `db:types` + typecheck, `bun run test`), check that no temporary casts remain in `src/services/sales.ts`, and update `specs/005-sales/research.md` R7 if any frontend edit differs from it
+- [X] T037 Check SC-001 traceability: list every test in the current app's `tests/unit/prisma-actions/sales.test.ts` against its Rust equivalent (in `tests/sales.rs` or `tests/sales_list.rs`) in a comment block at the top of `src-tauri/tests/sales.rs`; all 19 must map, with the payment test marked as translated to D7 (research R9)
+- [X] T038 Add a Rust test in `src-tauri/tests/sales_list.rs` that, for every sale in the fixture, the list row, the customer history entry and the sum of its items give the same total, remaining and status (SC-005)
+- [X] T039 Check `tests/unit/lib/backend.test.ts` covers that `getAllSales` and `getSaleById` still reject `NOT_IMPLEMENTED` (FR-013), and that every new locale key exists in both `en.ts` and `ar.ts` (`tests/unit/lib/i18n-keys.test.ts`)
+- [X] T040 Run all required gates from `CLAUDE.md` (fmt, clippy and tests with and without `--all-features`, `git diff --exit-code src/lib/bindings.ts`, lint, `db:types` + typecheck, `bun run test`), check that no temporary casts remain in `src/services/sales.ts`, and update `specs/005-sales/research.md` R7 if any frontend edit differs from it
 - [ ] T041 Manually check quickstart.md §3 scenarios 1–11 with `bun run tauri dev` on a copy of `electron-sales.db`, in English and Arabic (scenarios 1–2 side by side with the current app), and record the results in `specs/005-sales/validation.md`
 - [ ] T042 Run the real-data and speed check in quickstart.md §4 (SC-004, SC-007) with a `verify-db` build on copies of a production-sized database, and record the results in `specs/005-sales/validation.md`
 
