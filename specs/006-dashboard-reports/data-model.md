@@ -59,8 +59,8 @@ All are computed in SQL by the dashboard module from the same expressions as spe
 
 | Input | Rule | Error |
 |-------|------|-------|
-| `days` (expiring) | finite, whole, 0 ≤ days ≤ 36,500 | `INVALID_DASHBOARD_SETTING`, `detail: "days"` |
-| `threshold` (stock alerts) | finite, whole, 0 ≤ threshold ≤ 2,147,483,647 | `INVALID_DASHBOARD_SETTING`, `detail: "threshold"` |
+| `days` (expiring) | finite, whole, ≥ 0; no upper limit (a window past the last representable date has no upper end) | `INVALID_DASHBOARD_SETTING`, `detail: "days"` |
+| `threshold` (stock alerts) | finite, whole, ≥ 0; no upper limit (compared as `REAL`) | `INVALID_DASHBOARD_SETTING`, `detail: "threshold"` |
 | `inventoryId` | any string; an unknown inventory gives 0 and empty lists, as today | — |
 
 ## Consistency rules (tested)

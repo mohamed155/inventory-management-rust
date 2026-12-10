@@ -43,9 +43,10 @@ Expected:
 5. **Reports cards**: for a sale of 3 units at 10, discount 2, paid 20, from a batch bought at 6: total
    sales rises by 20, profit by 10, due from customers by 8. Overpay another sale: due from customers
    does not drop.
-6. **Months and the time zone (Windows, primary target)**: create a sale dated 1 July of a past year,
-   then check it is stored as 21:00 UTC on 30 June. It counts in July on both charts. Repeat for 1
-   January (22:00 UTC on 31 December): it counts in January. This checks the Windows zone rules for
+6. **Months and the time zone (Windows, primary target, zone Africa/Cairo)**: create a sale dated 1
+   July 2025, then check it is stored as 21:00 UTC on 30 June 2025 (Egypt observes daylight saving
+   time from 2023). It counts in July 2025 on both charts. Repeat for 1 January 2025 (22:00 UTC on 31
+   December 2024): it counts in January 2025. This checks the Windows zone rules for
    Egyptian daylight saving time (research R1).
 7. **Invalid setting**: a window saved as 2.5 shows the translated "whole numbers" message in place of
    the expiring list.

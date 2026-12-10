@@ -42,7 +42,8 @@ MonthlyPoint     { month: string /* "YYYY-MM", local month */, sales: number, pu
   does not fit returns `INTERNAL`.
 - `payDueDate` is the earliest due instant among the entry's unpaid records.
 - `overdue` replaces the page's `new Date(payDueDate) < new Date()` comparison (D7, FR-004).
-- `phone` is `null` when the customer or provider has none; the page shows nothing, as today.
+- `phone` is `null` when the customer or provider has none; the page shows nothing, as today. Today's
+  adapter type says `string`; it becomes `string | null`.
 
 ## Service mapping (`src/services/dashboard.ts`)
 
@@ -66,5 +67,5 @@ MonthlyPoint     { month: string /* "YYYY-MM", local month */, sales: number, pu
 
 | Code | When | Message key (en) |
 |------|------|------------------|
-| `INVALID_DASHBOARD_SETTING` (new) | `days` or `threshold` is not a whole number in range; `detail` is `"days"` or `"threshold"` | `Expiry warning and low stock threshold must be whole numbers of 0 or more` |
+| `INVALID_DASHBOARD_SETTING` (new) | `days` or `threshold` is negative, not finite or not a whole number; `detail` is `"days"` or `"threshold"` | `Expiry warning and low stock threshold must be whole numbers of 0 or more` |
 | `DB_BUSY`, `DATABASE`, `INTERNAL` | as in spec 1 | existing |

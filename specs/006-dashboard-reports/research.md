@@ -107,7 +107,7 @@ for the cost rule (it would load every purchase item).
 - Unpaid records are few, so filtering their due dates in Rust costs nothing. Batches per inventory are
   at most a few thousand.
 - The overdue card and the top-5 `overdue` flag call the same Rust function (`is_overdue(due, today,
-  zone)`), so they cannot disagree (D7).
+  zone)`, in `dashboard/dates.rs`), so they cannot disagree (D7).
 - Ties: stock alerts and top-5 lists are ordered by name, then id, so duplicate names keep a stable
   order (D8). Names compare with SQLite's default binary order. The expiring list is ordered by expiry
   instant, then name, then batch id; the expired group by expiry instant (oldest first), then name,
@@ -154,9 +154,10 @@ untyped, untranslated error.
 
 **Decision**
 
-- The two commands take `f64` and validate it: finite, at least 0, a whole number, and at most 36,500
-  (days) or 2,147,483,647 (units). Anything else returns `INVALID_DASHBOARD_SETTING` with the field
-  name in `detail`.
+- The two commands take `f64` and validate it: finite, at least 0, and a whole number, as FR-001 says.
+  Anything else returns `INVALID_DASHBOARD_SETTING` with the field name in `detail`. There is no upper
+  limit: a window too large for calendar arithmetic (`checked_add_days` returns `None`) has no upper
+  end, and the threshold is compared as a `REAL` in SQL, so a huge value just means "every product".
 - New message key: `'Expiry warning and low stock threshold must be whole numbers of 0 or more'` (en,
   ar).
 - The Dashboard shows the translated message in place of that list's empty state when its request
@@ -181,7 +182,8 @@ tests also use relative dates and a due date of 2026-12-31.
   - stock alerts (every product has batches and totals are distinct; D4 and D8 are covered by rule
     tests);
   - top-5 lists (names, phones, amounts, order and due instants; the `overdue` flag is not in the
-    golden output);
+    golden output). Earliest due dates are distinct in both lists, because the current app orders only
+    by due date and its order on ties is arbitrary;
   - monthly sales and purchases with a UTC converter (sales compared with the discount added back per
     month, D1). Profit is not compared (D9).
 - The fixture data covers several months, discounts, partly paid, fully paid and unpaid records, a

@@ -159,7 +159,8 @@ The Expired entry follows the expiring entry's layout: title = product name, des
 `Expired: <date>`, badge = `<n> day(s) ago` built from the existing `day`/`days` keys and `ago`.
 
 **Structure Decision**: one `dashboard/` domain folder. `figures.rs` holds the SQL-only figures and
-`dates.rs` holds the figures that need local dates, so the zone logic sits in one file. The money
+`dates.rs` holds the figures that need local dates and `is_overdue`, which `figures.rs` calls, so the
+zone logic sits in one file. The money
 expressions live in `dashboard/sql.rs`, written to match the expressions in `purchases/list.rs` and
 `sales/list.rs`. Tests compare the dashboard's remaining with those modules' remaining on the same
 data (SC-003), so they cannot drift apart. The purchases and sales modules are not refactored, to keep
