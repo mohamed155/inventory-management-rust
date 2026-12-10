@@ -268,6 +268,70 @@ pub fn install_purchases_failure_trigger(
     ))
 }
 
+// Sales (spec 005) fixture helpers. Lanes deserialize the parts of the golden JSON they replay.
+#[derive(Debug, PartialEq)]
+pub struct SalesSnapshot {
+    pub customers: Vec<Vec<rusqlite::types::Value>>,
+    pub batches: Vec<Vec<rusqlite::types::Value>>,
+    pub sales: Vec<Vec<rusqlite::types::Value>>,
+    pub items: Vec<Vec<rusqlite::types::Value>>,
+    pub products: Vec<Vec<rusqlite::types::Value>>,
+}
+
+#[derive(Clone, Copy)]
+pub enum SaleFixtureTable {
+    Customer,
+    ProductBatch,
+    Sale,
+    SaleItem,
+}
+
+pub fn sales_fixture() -> Result<(PathBuf, Db), String> {
+    let path = copy_fixture("electron-sales.db").map_err(|error| error.to_string())?;
+    let db = Db::open_existing(&path).map_err(|error| format!("{error:?}"))?;
+    Ok((path, db))
+}
+
+pub fn sales_golden() -> io::Result<Value> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("sales-golden.json");
+    let contents = fs::read(path)?;
+    serde_json::from_slice(&contents).map_err(io::Error::other)
+}
+
+pub fn sales_snapshot(connection: &Connection) -> rusqlite::Result<SalesSnapshot> {
+    Ok(SalesSnapshot {
+        customers: snapshot_table(connection, "Customer")?,
+        batches: snapshot_table(connection, "ProductBatch")?,
+        sales: snapshot_table(connection, "Sale")?,
+        items: snapshot_table(connection, "SaleItem")?,
+        products: snapshot_table(connection, "Product")?,
+    })
+}
+
+pub fn install_sales_failure_trigger(
+    connection: &Connection,
+    table: SaleFixtureTable,
+    operation: PurchaseFixtureWrite,
+) -> rusqlite::Result<()> {
+    let (table_name, table_key) = match table {
+        SaleFixtureTable::Customer => ("Customer", "customer"),
+        SaleFixtureTable::ProductBatch => ("ProductBatch", "batch"),
+        SaleFixtureTable::Sale => ("Sale", "sale"),
+        SaleFixtureTable::SaleItem => ("SaleItem", "item"),
+    };
+    let (operation_name, operation_key) = match operation {
+        PurchaseFixtureWrite::Insert => ("INSERT", "insert"),
+        PurchaseFixtureWrite::Update => ("UPDATE", "update"),
+        PurchaseFixtureWrite::Delete => ("DELETE", "delete"),
+    };
+    connection.execute_batch(&format!(
+        "CREATE TEMP TRIGGER fail_sale_{table_key}_{operation_key} BEFORE {operation_name} ON {table_name} BEGIN SELECT RAISE(ABORT, 'forced sales fixture failure'); END;"
+    ))
+}
+
 #[derive(Clone, Copy)]
 pub enum ProductFixtureTable {
     Product,
