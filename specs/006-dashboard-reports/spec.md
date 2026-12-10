@@ -40,9 +40,9 @@ Every figure is scoped to the **active inventory**.
 
 Facts about the existing data:
 
-- Dates are stored as UTC text in two forms side by side: ending in `Z` (values the app wrote) and
-  ending in `+00:00` (database defaults such as creation times). Both forms must be read as the same
-  instant.
+- Dates are stored as UTC in several forms side by side: text ending in `+00:00`, text ending in `Z`,
+  text in the form `YYYY-MM-DD HH:MM:SS` (database defaults and some older batch dates), and, in
+  principle, integer milliseconds (spec 1 research R8). Every form must be read as the same instant.
 - The expiry-warning window (default 90 days) and the low-stock threshold (default 15 units) come from
   the user's Settings and are sent with each request. The current backend's own defaults (10 and 10)
   are never used by the screens.
@@ -223,7 +223,7 @@ months add up to the cards.
   a purchase's unit cost or date (spec 4) does change the cost of the sales dated at or after it: profit
   is always computed from the current data; no past figure is stored.
 - Remaining between 0 and 0.005 counts as paid everywhere (not due, not overdue, not in the top 5).
-- Dates stored with `Z` and with `+00:00` compare and group the same way.
+- Dates stored in any of the stored forms compare and group the same way.
 - A window of 0 days lists only batches expiring today. A threshold of 0 lists only products with total
   0.
 - A window or threshold that is negative or not a whole number is rejected with a translated message
@@ -244,8 +244,9 @@ months add up to the cards.
   the threshold MUST be required (no backend default) and MUST be whole numbers of 0 or more; anything
   else is rejected with a typed, translated error.
 - **FR-002**: Every date comparison and grouping MUST work on the instant a stored date represents, not
-  on its text, so both stored forms behave the same. "Today", day boundaries and months MUST use the
-  user's local time zone, which the screens supply, as in specs 3–5.
+  on its text, so every stored form behaves the same. "Today", day boundaries and months MUST use the
+  user's local time zone: the operating system's zone, which is also the zone the screens use,
+  daylight-saving changes included.
 - **FR-003**: Dates in results (payment due dates, expiration dates) MUST cross the bridge as ISO-8601
   strings and reach the pages as dates, per spec 1. The pages MUST keep working (days left, overdue
   label, formatted dates).
@@ -280,7 +281,7 @@ months add up to the cards.
   providers", matching the overdue card and the top-5 lists.
 - **D3 Empty batches**: batches with quantity 0 are not listed as expiring.
 - **D4 Products without batches**: listed as out of stock; today the query cannot see them.
-- **D5 Mixed date forms**: dates stored with `Z` and with `+00:00` compare correctly; today the text
+- **D5 Mixed date forms**: dates stored in different forms compare correctly; today the text
   comparison can put a batch or a due date on the wrong side of "now".
 - **D6 Local months**: records are grouped by the month of their local date; today by UTC month, so
   records near local midnight on the 1st land in the previous month.
@@ -312,8 +313,9 @@ months add up to the cards.
 - **SC-001**: Each of the 20 tests of the current app's dashboard test suite has an equivalent test in
   the new app that passes against a real migrated database. Where a test asserts behavior this spec
   fixes (D1–D10), the test is changed to the new behavior and the change is noted next to it.
-- **SC-002**: Time-zone tests in a UTC+2 and a UTC+3 zone show, for both stored date forms: a sale dated
-  local midnight on the 1st counts in that month; a payment due today is not overdue until tomorrow; a
+- **SC-002**: Time-zone tests in a UTC+2 and a UTC+3 zone show, for every stored date form: a sale dated
+  local midnight on the 1st counts in that month, including across a daylight-saving change within one
+  request; a payment due today is not overdue until tomorrow; a
   batch expiring today is listed as expiring and is not expired.
 - **SC-003**: For 100% of customers in the top-5 list of the fixture database, the amount due equals the
   sum of remaining of their unpaid sales in the customer details dialog (spec 5), and due from customers
@@ -334,7 +336,8 @@ months add up to the cards.
 - The pages and their layout do not change, apart from the Dashboard's "Expired" group (D10). The
   Profit card keeps its label; only its meaning changes (D9).
 - The window and threshold stay in Settings; the pages pass them as today.
-- The time zone the screens supply is the one specs 3–5 already use for day boundaries.
+- The backend reads the time zone from the operating system, the same zone the screens show dates in.
+  Specs 3–5 send day ranges from date pickers instead; this spec has no date picker.
 - Purchases have no "overdue" figure; overdue money owed to providers is out of scope.
 - Date-range pickers, exports and new widgets other than the "Expired" group are out of scope. Stock
   valuation, inventory write-offs for expired goods and historical (frozen) costs are out of scope.
