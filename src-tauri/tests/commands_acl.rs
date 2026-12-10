@@ -12,10 +12,8 @@ use inventory_management::purchases::{
     PurchaseInput, PurchaseLineInput, PurchaseListParams, PurchaseSort, PurchaseStatus,
 };
 use inventory_management::sales::{
-    self, SaleFilter, SaleInput, SaleLineInput, SaleListParams, SalePaymentInput, SaleSort,
-    SaleStatus,
+    SaleFilter, SaleLineInput, SaleListParams, SalePaymentInput, SaleSort, SaleStatus,
 };
-use rusqlite::Connection;
 use serde_json::Value;
 
 #[test]
@@ -221,46 +219,6 @@ fn sales_request_types_are_closed_and_encode_the_contract_names() {
         r#"{"amount":10,"payDueDate":"2027-01-01","extra":1}"#
     )
     .is_err());
-}
-
-#[test]
-fn sales_repository_stubs_return_not_implemented() {
-    let connection = Connection::open_in_memory().unwrap();
-    let params = SaleListParams {
-        page: 1,
-        sort: None,
-        direction: None,
-        filter: SaleFilter::default(),
-    };
-    let input = SaleInput {
-        user_id: "user".to_owned(),
-        paid_amount: 0.0,
-        discount: None,
-        date: "2026-01-01T00:00:00.000Z".to_owned(),
-        pay_due_date: "2026-01-01T00:00:00.000Z".to_owned(),
-        customer_id: None,
-        customer_firstname: None,
-        customer_lastname: None,
-        customer_phone: None,
-        customer_address: None,
-        products: vec![],
-    };
-    let payment = SalePaymentInput {
-        amount: 1.0,
-        pay_due_date: "2026-01-01T00:00:00.000Z".to_owned(),
-    };
-    let errors = [
-        sales::list::list_paginated(&connection, "inventory", &params).unwrap_err(),
-        sales::list::get_sale_items(&connection, "sale").unwrap_err(),
-        sales::list::get_customer_sales(&connection, "inventory", "customer").unwrap_err(),
-        sales::write::create(&connection, "inventory", &input).unwrap_err(),
-        sales::write::update_with_items(&connection, "inventory", "sale", &input).unwrap_err(),
-        sales::write::update_payment(&connection, "sale", &payment).unwrap_err(),
-        sales::write::delete(&connection, "sale").unwrap_err(),
-    ];
-    assert!(errors
-        .iter()
-        .all(|error| error.code == ErrorCode::NotImplemented));
 }
 
 fn quoted_names(source: &str, marker: &str, terminator: &str) -> Vec<String> {
