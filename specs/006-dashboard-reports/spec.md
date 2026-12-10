@@ -19,6 +19,11 @@ changes and no writes."
   "Total purchases" (US4/AC1, D1).
 - Q: Should "Profit" stay money in minus money out? → A: No. Profit becomes real gross profit: what the
   goods sold were sold for minus what they cost (US4/AC3, FR-014, D9).
+- Q: What does a unit cost for a batch never bought through a purchase (created on the Inventory
+  page)? → A: Its product's current unit price, even if that price was typed by hand (Terms, US4/AC8).
+- Q: Should purchases made after a sale count in that sale's batch cost? → A: No. Only purchase items
+  whose purchase is dated at or before the sale count; with none, the product's current unit price is
+  used (Terms, US4/AC9).
 
 ## Context
 
@@ -54,11 +59,15 @@ Terms (computed only on the backend, FR-004):
 - **Overdue payments** = the count and the sum of remaining of the inventory's **sales** whose remaining
   is above 0 and whose payment due date is before today. Purchases are not included (as today).
 - "Remaining above 0" uses the cent tolerance of specs 4 and 5: a remaining below 0.005 counts as paid.
-- **Batch cost** = the unit cost the batch was bought at: the quantity-weighted average of the unit
-  prices of the purchase items that put stock into it (a batch can grow through several purchases,
-  spec 4). A batch with no purchase items (created on the Inventory page, spec 3) uses its product's
-  current unit price, which purchases keep set to the last unit cost paid (spec 4).
-- **Cost of goods sold** of a sale = the sum, over its items, of quantity × the item's batch cost.
+- **Batch cost** (for a given sale) = the unit cost the batch was bought at as of that sale: the
+  quantity-weighted average of the unit prices of the purchase items that put stock into it and whose
+  purchase date is at or before the sale's date (compared as instants, FR-002). A batch can grow through
+  several purchases (spec 4); purchases dated after the sale do not count. When no purchase item
+  qualifies (the batch was created on the Inventory page, spec 3, or was only bought after the sale),
+  the product's current unit price is used, which purchases keep set to the last unit cost paid (spec 4). This holds even
+  when that price was typed by hand on the Inventory page and no purchase has replaced it.
+- **Cost of goods sold** of a sale = the sum, over its items, of quantity × the item's batch cost for
+  that sale.
 - **Gross profit** of a sale = its total (gross − discount) − its cost of goods sold.
 
 ## User Scenarios & Testing *(mandatory)*
@@ -170,10 +179,12 @@ overdue sales and purchases, compare every card with values computed by hand fro
 5. **Overdue payments**: per the Terms. A sale due today is not overdue until tomorrow; a sale due
    yesterday with remaining 10 counts once with amount 10.
 6. **Given** an inventory with no sales or purchases, **Then** every card shows 0.
-7. **Given** a sale from a batch that grew through two purchases (4 units at 5, then 6 units at 10),
-   **Then** that batch's cost is 8 per unit.
+7. **Given** a sale from a batch that grew through two purchases dated before it (4 units at 5, then 6
+   units at 10), **Then** that batch's cost for the sale is 8 per unit.
 8. **Given** a sale from a batch created on the Inventory page (no purchase), **Then** its cost is the
    product's current unit price.
+9. **Given** a batch bought as 4 units at 5 in March, a sale from it in April, and 6 more units bought
+   at 10 in May, **Then** the April sale's batch cost is 5, before and after the May purchase.
 
 ---
 
@@ -208,8 +219,9 @@ months add up to the cards.
   it never counts as due or overdue. A sale with no items has gross profit −discount.
 - A sale sold below cost has negative gross profit, which lowers the Profit card.
 - A batch whose purchase items all have unit cost 0, or whose product's unit price is 0, costs 0.
-- Editing a purchase's unit cost (spec 4) changes the cost of every unit already sold from that batch:
-  profit is always computed from the current data; no past figure is stored.
+- A later purchase into the same batch does not change the profit of earlier sales (US4/AC9). Editing
+  a purchase's unit cost or date (spec 4) does change the cost of the sales dated at or after it: profit
+  is always computed from the current data; no past figure is stored.
 - Remaining between 0 and 0.005 counts as paid everywhere (not due, not overdue, not in the top 5).
 - Dates stored with `Z` and with `+00:00` compare and group the same way.
 - A window of 0 days lists only batches expiring today. A threshold of 0 lists only products with total
@@ -310,7 +322,7 @@ months add up to the cards.
 - **SC-004**: On identical copies of a real production database, every figure in the new app matches
   the current app, and every difference is explained by one of D1–D10. On the same copy, the Profit
   card equals a hand-computed gross profit for a sample of at least 20 sales covering batches bought
-  once, bought several times and never bought.
+  once, bought several times, bought again after the sale and never bought.
 - **SC-005**: On a production-sized database copy, the Dashboard and the Reports page each show all
   their figures within 500 ms of opening, and no more than 10% slower than the current app on the same
   machine.
