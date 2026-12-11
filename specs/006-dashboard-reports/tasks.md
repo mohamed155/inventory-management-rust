@@ -255,3 +255,7 @@ US5 (charts, reusing US4's profit expressions). Each adds a working, tested slic
 - Do not regenerate the fixtures of specs 1–5.
 - Never run anything against `dev.db`, `app.db.adopted` or a real user database; use copies.
 - No new crates or npm packages (plan.md "Technical Context").
+
+## Phase 9: Convergence
+
+- [ ] T033 Give every Dashboard list entry a unique React key in `src/pages/dashboard.tsx` (Expired, expiring, stock alerts, top customers, top providers), writing a failing test in `tests/unit/pages/dashboard.test.tsx` first: render two batches of one product with the same expiration date, refetch with one of them gone and then with none, and expect exactly the returned rows. Today the keys are name plus date (or name), so a removed row can stay on screen after a refetch, including after switching inventory. The current app uses the same keys for its four lists, so note the fix as a deliberate difference per US1/AC1, US1/AC7 and Edge Cases "The active inventory changes" (partial)
