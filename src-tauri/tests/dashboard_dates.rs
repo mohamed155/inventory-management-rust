@@ -3,7 +3,7 @@
 mod common;
 
 use chrono::{DateTime, Days, NaiveDate, Utc};
-use inventory_management::dashboard::{dates, ExpiredBatch, ExpiringBatch};
+use inventory_management::dashboard::{dates, sql, ExpiredBatch, ExpiringBatch};
 use inventory_management::error::ErrorCode;
 use inventory_management::time;
 use rusqlite::Connection;
@@ -660,4 +660,31 @@ fn monthly_chart_data_replays_fixture_cash_totals_and_month_keys_with_utc_clock(
             );
         }
     }
+}
+
+#[test]
+fn monthly_profit_query_uses_the_purchase_item_batch_index() {
+    let (_path, db) = common::dashboard_fresh_db().unwrap();
+    let connection = db.0.lock().unwrap();
+    let query = format!(
+        "EXPLAIN QUERY PLAN
+         SELECT s.date, s.paidAmount, {}
+         FROM Sale s
+         LEFT JOIN (SELECT saleId, SUM(quantity * unitPrice) AS gross FROM SaleItem GROUP BY saleId) a
+           ON a.saleId = s.id
+         WHERE s.inventoryId = ?1",
+        sql::sale_gross_profit_expression()
+    );
+    let mut statement = connection.prepare(&query).unwrap();
+    let details = statement
+        .query_map([INVENTORY_A], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap();
+    assert!(
+        details
+            .iter()
+            .any(|detail| detail.contains("PurchaseItem_batchId_idx")),
+        "monthly sale-cost lookup should use PurchaseItem(batchId): {details:?}"
+    );
 }

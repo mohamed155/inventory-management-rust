@@ -1,9 +1,11 @@
+use std::collections::BTreeMap;
+
 use chrono::Days;
 use chrono::{DateTime, FixedOffset, NaiveDate, Utc};
 use rusqlite::types::Value;
 use rusqlite::Connection;
 
-use crate::error::{AppError, ErrorCode};
+use crate::error::AppError;
 use crate::time;
 
 use super::{commands::validate_setting, ExpiredBatch, ExpiringBatch, LocalClock, MonthlyPoint};
@@ -28,10 +30,6 @@ struct ExpirationRow {
     name: String,
     expiration: DateTime<Utc>,
     quantity: i32,
-}
-
-fn not_implemented<T>() -> Result<T, AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
 }
 
 fn inventory_expiration_rows(
@@ -130,9 +128,51 @@ pub fn expired_products(
 }
 
 pub fn monthly_chart_data(
-    _connection: &Connection,
-    _inventory_id: &str,
-    _clock: &LocalClock,
+    connection: &Connection,
+    inventory_id: &str,
+    clock: &LocalClock,
 ) -> Result<Vec<MonthlyPoint>, AppError> {
-    not_implemented()
+    let query = format!(
+        "SELECT s.date, s.paidAmount, 0.0 AS purchases, {} AS profit
+         FROM Sale s
+         LEFT JOIN (
+             SELECT saleId, SUM(quantity * unitPrice) AS gross
+             FROM SaleItem
+             GROUP BY saleId
+         ) a ON a.saleId = s.id
+         WHERE s.inventoryId = ?1
+         UNION ALL
+         SELECT p.date, 0.0 AS sales, p.paidAmount AS purchases, 0.0 AS profit
+         FROM Purchase p
+         WHERE p.inventoryId = ?1",
+        super::sql::sale_gross_profit_expression()
+    );
+    let mut statement = connection.prepare(&query)?;
+    let rows = statement.query_map([inventory_id], |row| {
+        Ok((
+            row.get::<_, Value>(0)?,
+            row.get::<_, f64>(1)?,
+            row.get::<_, f64>(2)?,
+            row.get::<_, f64>(3)?,
+        ))
+    })?;
+    let mut monthly = BTreeMap::<String, MonthlyPoint>::new();
+    for row in rows {
+        let (stored_date, sales, purchases, profit) = row?;
+        let date =
+            time::parse_db(&stored_date).map_err(|error| AppError::internal(error.to_string()))?;
+        let month = local_date(date, clock).format("%Y-%m").to_string();
+        let point = monthly
+            .entry(month.clone())
+            .or_insert_with(|| MonthlyPoint {
+                month,
+                sales: 0.0,
+                purchases: 0.0,
+                profit: 0.0,
+            });
+        point.sales += sales;
+        point.purchases += purchases;
+        point.profit += profit;
+    }
+    Ok(monthly.into_values().collect())
 }
