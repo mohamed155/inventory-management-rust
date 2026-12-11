@@ -6,12 +6,16 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use rusqlite::Connection;
+use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
+use rusqlite::types::Value as SqlValue;
+use rusqlite::{params, Connection};
 use serde::Deserialize;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use inventory_management::dashboard::LocalClock;
 use inventory_management::db::Db;
+use inventory_management::{startup::migrate, time};
 
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -299,6 +303,221 @@ pub fn sales_golden() -> io::Result<Value> {
         .join("sales-golden.json");
     let contents = fs::read(path)?;
     serde_json::from_slice(&contents).map_err(io::Error::other)
+}
+
+// Dashboard (spec 006) helpers. The golden format stays as Value so fixture changes do not
+// require test-helper schema edits while the dashboard lanes are being built.
+#[derive(Clone, Copy, Debug)]
+pub enum DashboardDateForm {
+    UtcOffset,
+    Zulu,
+    SqliteText,
+    IntegerMilliseconds,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct DashboardItem<'a> {
+    pub id: &'a str,
+    pub product_id: &'a str,
+    pub batch_id: &'a str,
+    pub quantity: i32,
+    pub unit_price: f64,
+}
+
+const DASHBOARD_TEST_TIME: &str = "2026-01-02T03:04:05.000+00:00";
+
+pub fn dashboard_fresh_db() -> Result<(PathBuf, Db), String> {
+    let path = temp_dir()
+        .map_err(|error| error.to_string())?
+        .join("dashboard-empty.db");
+    let connection = Connection::open(&path).map_err(|error| error.to_string())?;
+    migrate::ensure_bookkeeping(&connection).map_err(|error| error.to_string())?;
+    migrate::apply_pending(&connection).map_err(|error| format!("{error:?}"))?;
+    drop(connection);
+    let db = Db::open_existing(&path).map_err(|error| format!("{error:?}"))?;
+    Ok((path, db))
+}
+
+pub fn dashboard_fixture() -> Result<(PathBuf, Db), String> {
+    let path = copy_fixture("electron-dashboard.db").map_err(|error| error.to_string())?;
+    let db = Db::open_existing(&path).map_err(|error| format!("{error:?}"))?;
+    Ok((path, db))
+}
+
+pub fn dashboard_golden() -> io::Result<Value> {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("tests")
+        .join("fixtures")
+        .join("dashboard-golden.json");
+    let contents = fs::read(path)?;
+    serde_json::from_slice(&contents).map_err(io::Error::other)
+}
+
+pub fn dashboard_clock_with_offset(today: NaiveDate, offset_seconds: i32) -> LocalClock {
+    let offset = FixedOffset::east_opt(offset_seconds);
+    LocalClock::new(today, move |instant| match offset {
+        Some(offset) => instant.with_timezone(&offset),
+        None => instant.fixed_offset(),
+    })
+}
+
+pub fn dashboard_clock_two_season(today: NaiveDate) -> LocalClock {
+    LocalClock::new(today, |instant| {
+        let offset_seconds = if (4..=10).contains(&instant.month()) {
+            3 * 60 * 60
+        } else {
+            2 * 60 * 60
+        };
+        match FixedOffset::east_opt(offset_seconds) {
+            Some(offset) => instant.with_timezone(&offset),
+            None => instant.fixed_offset(),
+        }
+    })
+}
+
+pub fn dashboard_date_value(instant: DateTime<Utc>, form: DashboardDateForm) -> SqlValue {
+    match form {
+        DashboardDateForm::UtcOffset => SqlValue::Text(time::now_db(instant)),
+        DashboardDateForm::Zulu => SqlValue::Text(time::to_bridge(instant)),
+        DashboardDateForm::SqliteText => {
+            SqlValue::Text(instant.format("%Y-%m-%d %H:%M:%S%.3f").to_string())
+        }
+        DashboardDateForm::IntegerMilliseconds => SqlValue::Integer(instant.timestamp_millis()),
+    }
+}
+
+pub fn seed_dashboard_inventory(
+    connection: &Connection,
+    id: &str,
+    name: &str,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO Inventory (id, name, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?3) ON CONFLICT(id) DO UPDATE SET name=excluded.name, updatedAt=excluded.updatedAt",
+        params![id, name, DASHBOARD_TEST_TIME],
+    )?;
+    Ok(())
+}
+
+pub fn seed_dashboard_user(connection: &Connection, id: &str) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES (?1, 'Dashboard', 'Test User', ?1, 'fixture-only', 'admin', ?2, ?2) ON CONFLICT(id) DO NOTHING",
+        params![id, DASHBOARD_TEST_TIME],
+    )?;
+    Ok(())
+}
+
+pub fn seed_dashboard_product(
+    connection: &Connection,
+    id: &str,
+    name: &str,
+    inventory_id: &str,
+    unit_price: f64,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO Product (id, name, description, unitPrice, isExpirable, inventoryId, createdAt, updatedAt) VALUES (?1, ?2, NULL, ?3, 1, ?4, ?5, ?5)",
+        params![id, name, unit_price, inventory_id, DASHBOARD_TEST_TIME],
+    )?;
+    Ok(())
+}
+
+pub fn seed_dashboard_batch(
+    connection: &Connection,
+    id: &str,
+    product_id: &str,
+    expiration: Option<(DateTime<Utc>, DashboardDateForm)>,
+    quantity: i32,
+) -> rusqlite::Result<()> {
+    let expiration = expiration.map(|(date, form)| dashboard_date_value(date, form));
+    connection.execute(
+        "INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES (?1, ?2, NULL, ?3, ?4, ?5)",
+        params![id, product_id, expiration, quantity, DASHBOARD_TEST_TIME],
+    )?;
+    Ok(())
+}
+
+pub fn seed_dashboard_customer(
+    connection: &Connection,
+    id: &str,
+    inventory_id: &str,
+    firstname: &str,
+    lastname: &str,
+    phone: Option<&str>,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO Customer (id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?6)",
+        params![id, firstname, lastname, phone, inventory_id, DASHBOARD_TEST_TIME],
+    )?;
+    Ok(())
+}
+
+pub fn seed_dashboard_provider(
+    connection: &Connection,
+    id: &str,
+    inventory_id: &str,
+    name: &str,
+    phone: Option<&str>,
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO Provider (id, name, phone, address, inventoryId, createdAt, updatedAt) VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?5)",
+        params![id, name, phone, inventory_id, DASHBOARD_TEST_TIME],
+    )?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn seed_dashboard_purchase(
+    connection: &Connection,
+    id: &str,
+    user_id: &str,
+    provider_id: &str,
+    inventory_id: &str,
+    date: DateTime<Utc>,
+    date_form: DashboardDateForm,
+    pay_due_date: DateTime<Utc>,
+    pay_due_date_form: DashboardDateForm,
+    paid_amount: f64,
+    discount: f64,
+    items: &[DashboardItem<'_>],
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO Purchase (id, userId, providerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+        params![id, user_id, provider_id, inventory_id, paid_amount, discount, dashboard_date_value(date, date_form), dashboard_date_value(pay_due_date, pay_due_date_form), DASHBOARD_TEST_TIME],
+    )?;
+    for item in items {
+        connection.execute(
+            "INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![item.id, id, item.product_id, item.batch_id, item.quantity, item.unit_price],
+        )?;
+    }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn seed_dashboard_sale(
+    connection: &Connection,
+    id: &str,
+    user_id: &str,
+    customer_id: &str,
+    inventory_id: &str,
+    date: DateTime<Utc>,
+    date_form: DashboardDateForm,
+    pay_due_date: DateTime<Utc>,
+    pay_due_date_form: DashboardDateForm,
+    paid_amount: f64,
+    discount: f64,
+    items: &[DashboardItem<'_>],
+) -> rusqlite::Result<()> {
+    connection.execute(
+        "INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
+        params![id, user_id, customer_id, inventory_id, paid_amount, discount, dashboard_date_value(date, date_form), dashboard_date_value(pay_due_date, pay_due_date_form), DASHBOARD_TEST_TIME],
+    )?;
+    for item in items {
+        connection.execute(
+            "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![item.id, id, item.product_id, item.batch_id, item.quantity, item.unit_price],
+        )?;
+    }
+    Ok(())
 }
 
 pub fn sales_snapshot(connection: &Connection) -> rusqlite::Result<SalesSnapshot> {

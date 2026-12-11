@@ -6,13 +6,19 @@ use crate::db::Db;
 use crate::error::{AppError, ErrorCode};
 
 use super::{
-    figures, ExpiredBatch, ExpiringBatch, LocalClock, LowStockProduct, MonthlyPoint,
+    dates, figures, ExpiredBatch, ExpiringBatch, LocalClock, LowStockProduct, MonthlyPoint,
     OverduePayments, UpcomingPayment,
 };
 
 /// Validates a dashboard day window or stock threshold.
-pub fn validate_setting(_value: f64, _field: &str) -> Result<(), AppError> {
-    Err(AppError::new(ErrorCode::NotImplemented))
+pub fn validate_setting(value: f64, field: &str) -> Result<(), AppError> {
+    if !value.is_finite() || value < 0.0 || value.fract() != 0.0 {
+        return Err(AppError::with_detail(
+            ErrorCode::InvalidDashboardSetting,
+            field,
+        ));
+    }
+    Ok(())
 }
 
 fn local_clock() -> LocalClock {
@@ -100,7 +106,7 @@ pub async fn get_expiring_products(
 ) -> Result<Vec<ExpiringBatch>, AppError> {
     let clock = local_clock();
     db.run("get_expiring_products", move |connection| {
-        figures::expiring_products(connection, &inventory_id, days, &clock)
+        dates::expiring_products(connection, &inventory_id, days, &clock)
     })
     .await
 }
@@ -113,7 +119,7 @@ pub async fn get_expired_products(
 ) -> Result<Vec<ExpiredBatch>, AppError> {
     let clock = local_clock();
     db.run("get_expired_products", move |connection| {
-        figures::expired_products(connection, &inventory_id, &clock)
+        dates::expired_products(connection, &inventory_id, &clock)
     })
     .await
 }
@@ -165,7 +171,7 @@ pub async fn get_monthly_chart_data(
 ) -> Result<Vec<MonthlyPoint>, AppError> {
     let clock = local_clock();
     db.run("get_monthly_chart_data", move |connection| {
-        figures::monthly_chart_data(connection, &inventory_id, &clock)
+        dates::monthly_chart_data(connection, &inventory_id, &clock)
     })
     .await
 }
