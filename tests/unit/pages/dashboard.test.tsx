@@ -15,13 +15,15 @@ const toast = vi.hoisted(() => ({
 vi.mock('sonner', () => ({ toast }));
 import { stubBackend } from '../../setup/backend.ts';
 import { createAppQueryClient } from '@/lib/query-client.ts';
-import { BackendError } from '@/lib/backend-errors.ts';
+import { BackendError, type BackendErrorCode } from '@/lib/backend-errors.ts';
 import Dashboard from '@/pages/dashboard.tsx';
 import i18n from 'i18next';
 import '@/i18n/i18n.ts';
+import { useCurrentSettings } from '@/store/settings.store.ts';
 
 const dashboardMethods = [
   'getExpiringProducts',
+  'getExpiredProducts',
   'getLowStockProducts',
   'getTopUpcomingPayingCustomers',
   'getTopUpcomingPayingProviders',
@@ -29,6 +31,26 @@ const dashboardMethods = [
 
 const rejectedMethod = () =>
   Promise.reject(new BackendError('NOT_IMPLEMENTED'));
+const invalidSetting = (detail: string) =>
+  new BackendError('INVALID_DASHBOARD_SETTING' as BackendErrorCode, detail);
+
+const renderDashboard = (queryClient = createAppQueryClient()) => {
+  render(
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <Dashboard />
+      </QueryClientProvider>
+    </MemoryRouter>,
+  );
+  return queryClient;
+};
+
+const useFastRetries = (queryClient: ReturnType<typeof createAppQueryClient>) => {
+  queryClient.setDefaultOptions({
+    ...queryClient.getDefaultOptions(),
+    queries: { ...queryClient.getDefaultOptions().queries, retryDelay: 0 },
+  });
+};
 
 describe('Dashboard', () => {
   it('opens with empty widgets and no notice when its queries are not supported yet', async () => {
@@ -62,12 +84,19 @@ describe('Dashboard', () => {
     cleanup();
   });
 
-  afterEach(cleanup);
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+  });
 
   beforeEach(async () => {
     toast.error.mockClear();
     toast.info.mockClear();
     await i18n.changeLanguage('en');
+    useCurrentSettings.setState({
+      currency: 'EGP', dateFormat: 'dd/MM/yyyy', expiryWarningDays: 90,
+      lowStockThreshold: 15,
+    });
     stubBackend(
       Object.fromEntries(
         dashboardMethods.map((method) => [method, vi.fn(rejectedMethod)]),
@@ -105,6 +134,103 @@ describe('Dashboard', () => {
     expect(unhandledRejections).toHaveLength(0);
 
     window.removeEventListener('unhandledrejection', onUnhandledRejection);
+    queryClient.clear();
+  });
+
+  it('shows expired batches above expiring products with local-day badges', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T12:00:00.000Z'));
+    stubBackend({
+      getExpiredProducts: vi.fn().mockResolvedValue({ success: true, data: [
+        { name: 'Yesterday Tea', expirationDate: '2026-12-09T00:00:00.000Z', quantity: 2, daysSinceExpiry: 1 },
+        { name: 'Earlier Tea', expirationDate: '2026-12-07T00:00:00.000Z', quantity: 1, daysSinceExpiry: 3 },
+      ] }),
+      getExpiringProducts: vi.fn().mockResolvedValue({ success: true, data: [
+        { name: 'Soon Tea', expirationDate: '2026-12-12T00:00:00.000Z', quantity: 4 },
+      ] }),
+    });
+    const queryClient = renderDashboard();
+
+    expect(await screen.findByText('Yesterday Tea')).toBeTruthy();
+    expect(screen.getByText('Expired: 09/12/2026')).toBeTruthy();
+    expect(screen.getByText('1 day ago')).toBeTruthy();
+    expect(screen.getByText('3 days ago')).toBeTruthy();
+    expect(screen.getByText('Soon Tea')).toBeTruthy();
+    const expiredHeading = screen.getByText('Expired products');
+    const expiringHeading = screen.getByText('Products about to expire');
+    expect(expiredHeading.compareDocumentPosition(expiringHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    queryClient.clear();
+  });
+
+  it('hides the expired products group when the list is empty', async () => {
+    stubBackend({
+      getExpiredProducts: vi.fn().mockResolvedValue({ success: true, data: [] }),
+    });
+    const queryClient = renderDashboard();
+
+    await waitFor(() => expect(queryClient.getQueryCache().getAll().length).toBe(5));
+    expect(screen.queryByText('Expired products')).toBeNull();
+    queryClient.clear();
+  });
+
+  it('labels zero-quantity stock as out of stock and positive rows as low stock', async () => {
+    stubBackend({
+      getLowStockProducts: vi.fn().mockResolvedValue({ success: true, data: [
+        { name: 'Empty Tea', totalQuantity: 0 },
+        { name: 'Low Coffee', totalQuantity: 3 },
+      ] }),
+    });
+    const queryClient = renderDashboard();
+
+    expect(await screen.findByText('Empty Tea')).toBeTruthy();
+    expect(screen.getByText('Out of stock')).toBeTruthy();
+    expect(screen.getByText('Low stock')).toBeTruthy();
+    queryClient.clear();
+  });
+
+  it('shows the whole-number validation message for a failed expiring query without a toast', async () => {
+    stubBackend({
+      getExpiringProducts: vi.fn(() => Promise.reject(invalidSetting('days'))),
+    });
+    const queryClient = createAppQueryClient();
+    useFastRetries(queryClient);
+    renderDashboard(queryClient);
+
+    await waitFor(() => expect(queryClient.getQueryState(['expiringProducts', 90])?.status).toBe('error'));
+    expect(screen.getByText('Expiry warning and low stock threshold must be whole numbers of 0 or more')).toBeTruthy();
+    expect(screen.queryByText('No products about to expire')).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+    queryClient.clear();
+  });
+
+  it('shows the whole-number validation message for a failed stock alert query without a toast', async () => {
+    stubBackend({
+      getLowStockProducts: vi.fn(() => Promise.reject(invalidSetting('threshold'))),
+    });
+    const queryClient = createAppQueryClient();
+    useFastRetries(queryClient);
+    renderDashboard(queryClient);
+
+    await waitFor(() => expect(queryClient.getQueryState(['lowStockProducts', 15])?.status).toBe('error'));
+    expect(screen.getByText('Expiry warning and low stock threshold must be whole numbers of 0 or more')).toBeTruthy();
+    expect(screen.queryByText('No stock alerts')).toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+    queryClient.clear();
+  });
+
+  it('uses the backend overdue flag and omits a null customer phone', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-10T12:00:00.000Z'));
+    stubBackend({
+      getTopUpcomingPayingCustomers: vi.fn().mockResolvedValue({ success: true, data: [
+        { name: 'Ada Lovelace', phone: null, payDueDate: '2026-12-10T00:00:00.000Z', amountDue: 5, overdue: false },
+      ] }),
+    });
+    const queryClient = renderDashboard();
+
+    expect(await screen.findByText('Ada Lovelace')).toBeTruthy();
+    expect(screen.getByText(/Due:/).textContent).not.toContain('(Overdue)');
+    expect(screen.queryByText('null')).toBeNull();
     queryClient.clear();
   });
 });

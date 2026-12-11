@@ -13,12 +13,15 @@ const toast = vi.hoisted(() => ({
 }));
 vi.mock('sonner', () => ({ toast }));
 
-import { BackendError } from '@/lib/backend-errors.ts';
+import { BackendError, type BackendErrorCode } from '@/lib/backend-errors.ts';
 import { createAppQueryClient } from '@/lib/query-client.ts';
 import i18n from 'i18next';
 import '@/i18n/i18n.ts';
 
 const databaseQuery = vi.fn(() => Promise.reject(new BackendError('DATABASE')));
+const invalidDashboardSettingQuery = vi.fn(() =>
+  Promise.reject(new BackendError('INVALID_DASHBOARD_SETTING' as BackendErrorCode, 'days')),
+);
 
 function FailingDatabaseQuery() {
   useQuery({
@@ -28,9 +31,18 @@ function FailingDatabaseQuery() {
   return null;
 }
 
+function FailingDashboardSettingQuery() {
+  useQuery({
+    queryKey: ['invalid-dashboard-setting'],
+    queryFn: invalidDashboardSettingQuery,
+  });
+  return null;
+}
+
 describe('app query client error handling', () => {
   beforeEach(async () => {
     databaseQuery.mockClear();
+    invalidDashboardSettingQuery.mockClear();
     toast.error.mockClear();
     toast.info.mockClear();
     await i18n.changeLanguage('en');
@@ -83,6 +95,28 @@ describe('app query client error handling', () => {
     expect(unsupported).toHaveBeenCalledOnce();
     expect(toast.info).not.toHaveBeenCalled();
     expect(toast.error).not.toHaveBeenCalled();
+    queryClient.clear();
+  });
+
+  it('does not retry or toast an invalid dashboard setting query', async () => {
+    const queryClient = createAppQueryClient();
+    queryClient.setDefaultOptions({
+      ...queryClient.getDefaultOptions(),
+      queries: { ...queryClient.getDefaultOptions().queries, retryDelay: 0 },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <FailingDashboardSettingQuery />
+      </QueryClientProvider>,
+    );
+
+    await waitFor(() =>
+      expect(queryClient.getQueryState(['invalid-dashboard-setting'])?.status).toBe('error'),
+    );
+    expect(invalidDashboardSettingQuery).toHaveBeenCalledOnce();
+    expect(toast.error).not.toHaveBeenCalled();
+    expect(toast.info).not.toHaveBeenCalled();
     queryClient.clear();
   });
 
