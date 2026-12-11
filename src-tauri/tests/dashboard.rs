@@ -458,3 +458,970 @@ fn dashboard_sale_and_purchase_money_expressions_match_list_rows_including_float
     }
     assert_eq!(purchase_expected["dashboard-noise-purchase"].2, 0.0);
 }
+
+#[test]
+fn low_stock_products_obey_threshold_order_and_inventory_rules() {
+    let (_path, db) = common::dashboard_fresh_db().unwrap();
+    let connection = db.0.lock().unwrap();
+    common::seed_dashboard_inventory(&connection, "stock-a", "A").unwrap();
+    common::seed_dashboard_inventory(&connection, "stock-b", "B").unwrap();
+    for (id, name, inventory, quantity) in [
+        ("p15", "Fifteen", "stock-a", Some(15)),
+        ("p16", "Sixteen", "stock-a", Some(16)),
+        ("p0", "Zero", "stock-a", None),
+        ("p-expired", "Expired stock", "stock-a", Some(2)),
+        ("p-other", "Other inventory", "stock-b", Some(0)),
+        ("p-tie-z", "Zulu", "stock-a", Some(3)),
+        ("p-tie-a", "Alpha", "stock-a", Some(3)),
+    ] {
+        common::seed_dashboard_product(&connection, id, name, inventory, 1.0).unwrap();
+        if let Some(quantity) = quantity {
+            common::seed_dashboard_batch(
+                &connection,
+                &format!("{id}-batch"),
+                id,
+                if id == "p-expired" {
+                    Some((utc("2020-01-01T00:00:00Z"), common::DashboardDateForm::Zulu))
+                } else {
+                    None
+                },
+                quantity,
+            )
+            .unwrap();
+        }
+    }
+    let rows = figures::low_stock_products(&connection, "stock-a", 15.0).unwrap();
+    let got = rows
+        .iter()
+        .map(|row| (row.name.as_str(), row.total_quantity))
+        .collect::<Vec<_>>();
+    assert_eq!(
+        got,
+        vec![
+            ("Zero", 0),
+            ("Expired stock", 2),
+            ("Alpha", 3),
+            ("Zulu", 3),
+            ("Fifteen", 15)
+        ]
+    );
+    assert!(figures::low_stock_products(&connection, "stock-a", 0.0)
+        .unwrap()
+        .iter()
+        .all(|row| row.total_quantity == 0));
+    assert_eq!(
+        figures::low_stock_products(&connection, "stock-a", 1e12)
+            .unwrap()
+            .len(),
+        6
+    );
+    assert!(figures::low_stock_products(&connection, "stock-a", 15.0)
+        .unwrap()
+        .iter()
+        .all(|row| row.name != "Other inventory"));
+    for threshold in [-1.0, 2.5, f64::NAN] {
+        let error = figures::low_stock_products(&connection, "stock-a", threshold).unwrap_err();
+        assert_eq!(error.code, ErrorCode::InvalidDashboardSetting);
+        assert_eq!(error.detail.as_deref(), Some("threshold"));
+    }
+}
+
+#[test]
+fn low_stock_total_that_exceeds_i32_is_internal_error() {
+    let (_path, db) = common::dashboard_fresh_db().unwrap();
+    let connection = db.0.lock().unwrap();
+    common::seed_dashboard_inventory(&connection, INVENTORY_A, "A").unwrap();
+    common::seed_dashboard_product(
+        &connection,
+        "overflow-product",
+        "Overflow",
+        INVENTORY_A,
+        1.0,
+    )
+    .unwrap();
+    common::seed_dashboard_batch(
+        &connection,
+        "overflow-1",
+        "overflow-product",
+        None,
+        i32::MAX,
+    )
+    .unwrap();
+    common::seed_dashboard_batch(&connection, "overflow-2", "overflow-product", None, 1).unwrap();
+    let error = figures::low_stock_products(&connection, INVENTORY_A, 1e12).unwrap_err();
+    assert_eq!(error.code, ErrorCode::Internal);
+}
+
+#[test]
+fn top_upcoming_customers_and_providers_group_unpaid_records_and_sort_by_due_instant() {
+    let (_path, db) = common::dashboard_fresh_db().unwrap();
+    let connection = db.0.lock().unwrap();
+    common::seed_dashboard_inventory(&connection, INVENTORY_A, "A").unwrap();
+    common::seed_dashboard_user(&connection, "top-user").unwrap();
+    common::seed_dashboard_product(&connection, "top-product", "Item", INVENTORY_A, 1.0).unwrap();
+    common::seed_dashboard_batch(&connection, "top-batch", "top-product", None, 0).unwrap();
+    let clock = common::dashboard_clock_with_offset(
+        NaiveDate::from_ymd_opt(2026, 6, 3).unwrap(),
+        2 * 60 * 60,
+    );
+    for index in 0..6 {
+        let id = format!("customer-{index}");
+        let first = if index == 0 { "A" } else { "Customer" };
+        let last = if index == 1 {
+            "Tie"
+        } else {
+            &format!("{index:02}")
+        };
+        let phone = format!("555-{index}");
+        common::seed_dashboard_customer(
+            &connection,
+            &id,
+            INVENTORY_A,
+            first,
+            last,
+            if index == 0 { None } else { Some(&phone) },
+        )
+        .unwrap();
+        let due = match index {
+            0 => utc("2026-06-02T22:00:00Z"),
+            1 => utc("2026-06-02T22:00:00Z"),
+            _ => utc(&format!("2026-06-0{}T22:00:00Z", index + 2)),
+        };
+        let date = utc("2026-06-01T12:00:00Z");
+        let base_item = [common::DashboardItem {
+            id: &format!("customer-item-{index}"),
+            product_id: "top-product",
+            batch_id: "top-batch",
+            quantity: 1,
+            unit_price: 50.0,
+        }];
+        if index == 0 {
+            for (suffix, amount, due_value, form) in [
+                (
+                    "late",
+                    30.0,
+                    utc("2026-06-05T22:00:00Z"),
+                    common::DashboardDateForm::SqliteText,
+                ),
+                ("early", 20.0, due, common::DashboardDateForm::Zulu),
+                (
+                    "paid",
+                    50.0,
+                    utc("2026-06-01T22:00:00Z"),
+                    common::DashboardDateForm::UtcOffset,
+                ),
+            ] {
+                let item = [common::DashboardItem {
+                    id: &format!("customer-item-{index}-{suffix}"),
+                    ..base_item[0]
+                }];
+                common::seed_dashboard_sale(
+                    &connection,
+                    &format!("sale-{index}-{suffix}"),
+                    "top-user",
+                    &id,
+                    INVENTORY_A,
+                    date,
+                    common::DashboardDateForm::UtcOffset,
+                    due_value,
+                    form,
+                    amount,
+                    0.0,
+                    &item,
+                )
+                .unwrap();
+            }
+        } else {
+            common::seed_dashboard_sale(
+                &connection,
+                &format!("sale-{index}"),
+                "top-user",
+                &id,
+                INVENTORY_A,
+                date,
+                common::DashboardDateForm::UtcOffset,
+                due,
+                common::DashboardDateForm::IntegerMilliseconds,
+                0.0,
+                0.0,
+                &base_item,
+            )
+            .unwrap();
+        }
+    }
+    // Remaining below epsilon and floating point noise are treated as paid.
+    common::seed_dashboard_customer(
+        &connection,
+        "noise-customer",
+        INVENTORY_A,
+        "Noise",
+        "Paid",
+        None,
+    )
+    .unwrap();
+    for (id, quantity, price, paid) in [("epsilon", 1, 10.0, 9.996), ("noise", 3, 0.7, 2.1)] {
+        let item = [common::DashboardItem {
+            id,
+            product_id: "top-product",
+            batch_id: "top-batch",
+            quantity,
+            unit_price: price,
+        }];
+        common::seed_dashboard_sale(
+            &connection,
+            &format!("noise-sale-{id}"),
+            "top-user",
+            "noise-customer",
+            INVENTORY_A,
+            utc("2026-06-01T12:00:00Z"),
+            common::DashboardDateForm::Zulu,
+            utc("2026-06-01T22:00:00Z"),
+            common::DashboardDateForm::Zulu,
+            paid,
+            0.0,
+            &item,
+        )
+        .unwrap();
+    }
+    for index in 0..6 {
+        let id = format!("provider-{index}");
+        let phone = format!("777-{index}");
+        common::seed_dashboard_provider(
+            &connection,
+            &id,
+            INVENTORY_A,
+            &format!("Provider {index}"),
+            if index == 0 { None } else { Some(&phone) },
+        )
+        .unwrap();
+        let due = if index == 0 {
+            utc("2026-06-02T22:00:00Z")
+        } else {
+            utc(&format!("2026-06-0{}T22:00:00Z", index + 2))
+        };
+        let item = [common::DashboardItem {
+            id: &format!("provider-item-{index}"),
+            product_id: "top-product",
+            batch_id: "top-batch",
+            quantity: 1,
+            unit_price: 50.0,
+        }];
+        if index == 0 {
+            for (suffix, amount, due_value, form) in [
+                (
+                    "late",
+                    30.0,
+                    utc("2026-06-05T22:00:00Z"),
+                    common::DashboardDateForm::SqliteText,
+                ),
+                ("early", 20.0, due, common::DashboardDateForm::Zulu),
+                (
+                    "paid",
+                    50.0,
+                    utc("2026-06-01T22:00:00Z"),
+                    common::DashboardDateForm::UtcOffset,
+                ),
+            ] {
+                let item = [common::DashboardItem {
+                    id: &format!("provider-item-{index}-{suffix}"),
+                    ..item[0]
+                }];
+                common::seed_dashboard_purchase(
+                    &connection,
+                    &format!("purchase-{index}-{suffix}"),
+                    "top-user",
+                    &id,
+                    INVENTORY_A,
+                    utc("2026-06-01T12:00:00Z"),
+                    common::DashboardDateForm::UtcOffset,
+                    due_value,
+                    form,
+                    amount,
+                    0.0,
+                    &item,
+                )
+                .unwrap();
+            }
+        } else {
+            common::seed_dashboard_purchase(
+                &connection,
+                &format!("purchase-{index}"),
+                "top-user",
+                &id,
+                INVENTORY_A,
+                utc("2026-06-01T12:00:00Z"),
+                common::DashboardDateForm::UtcOffset,
+                due,
+                common::DashboardDateForm::IntegerMilliseconds,
+                0.0,
+                0.0,
+                &item,
+            )
+            .unwrap();
+        }
+    }
+    let customers =
+        figures::top_upcoming_paying_customers(&connection, INVENTORY_A, &clock).unwrap();
+    assert_eq!(customers.len(), 5);
+    assert_eq!(customers[0].name, "A 00");
+    assert_eq!(customers[0].phone, None);
+    assert_eq!(customers[0].amount_due, 50.0);
+    assert_eq!(customers[0].pay_due_date, "2026-06-02T22:00:00.000Z");
+    assert!(!customers[0].overdue);
+    assert_eq!(customers[1].name, "Customer Tie");
+    assert!(customers.iter().all(|row| row.name != "Noise Paid"));
+    let providers =
+        figures::top_upcoming_paying_providers(&connection, INVENTORY_A, &clock).unwrap();
+    assert_eq!(providers.len(), 5);
+    assert_eq!(providers[0].name, "Provider 0");
+    assert_eq!(providers[0].phone, None);
+    assert_eq!(providers[0].amount_due, 50.0);
+    assert!(!providers[0].overdue);
+}
+
+#[test]
+fn upcoming_payment_overdue_uses_local_calendar_date_and_inventory_filter() {
+    let (_path, db) = common::dashboard_fresh_db().unwrap();
+    let connection = db.0.lock().unwrap();
+    common::seed_dashboard_inventory(&connection, INVENTORY_A, "A").unwrap();
+    common::seed_dashboard_inventory(&connection, "other", "Other").unwrap();
+    common::seed_dashboard_user(&connection, "date-user").unwrap();
+    common::seed_dashboard_product(&connection, "date-product", "Item", INVENTORY_A, 1.0).unwrap();
+    common::seed_dashboard_batch(&connection, "date-batch", "date-product", None, 0).unwrap();
+    common::seed_dashboard_customer(
+        &connection,
+        "date-customer",
+        INVENTORY_A,
+        "Date",
+        "Customer",
+        None,
+    )
+    .unwrap();
+    common::seed_dashboard_customer(
+        &connection,
+        "other-customer",
+        "other",
+        "Other",
+        "Customer",
+        None,
+    )
+    .unwrap();
+    for (id, customer, due, form) in [
+        (
+            "today-a",
+            "date-customer",
+            utc("2026-06-09T22:00:00Z"),
+            common::DashboardDateForm::UtcOffset,
+        ),
+        (
+            "today-b",
+            "date-customer",
+            utc("2026-06-10T21:59:00Z"),
+            common::DashboardDateForm::SqliteText,
+        ),
+        (
+            "yesterday",
+            "date-customer",
+            utc("2026-06-09T21:59:00Z"),
+            common::DashboardDateForm::IntegerMilliseconds,
+        ),
+        (
+            "other",
+            "other-customer",
+            utc("2026-06-01T00:00:00Z"),
+            common::DashboardDateForm::Zulu,
+        ),
+    ] {
+        let item = [common::DashboardItem {
+            id: &format!("{id}-item"),
+            product_id: "date-product",
+            batch_id: "date-batch",
+            quantity: 1,
+            unit_price: 10.0,
+        }];
+        common::seed_dashboard_sale(
+            &connection,
+            id,
+            "date-user",
+            customer,
+            if customer == "other-customer" {
+                "other"
+            } else {
+                INVENTORY_A
+            },
+            utc("2026-06-01T12:00:00Z"),
+            common::DashboardDateForm::Zulu,
+            due,
+            form,
+            0.0,
+            0.0,
+            &item,
+        )
+        .unwrap();
+    }
+    let clock = common::dashboard_clock_with_offset(
+        NaiveDate::from_ymd_opt(2026, 6, 10).unwrap(),
+        2 * 60 * 60,
+    );
+    let rows = figures::top_upcoming_paying_customers(&connection, INVENTORY_A, &clock).unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].amount_due, 30.0);
+    assert!(rows[0].overdue);
+}
+
+#[test]
+fn financial_figures_use_paid_cash_batch_cost_and_local_overdue_rules() {
+    let (_path, db) = common::dashboard_fresh_db().unwrap();
+    let connection = db.0.lock().unwrap();
+    common::seed_dashboard_inventory(&connection, INVENTORY_A, "A").unwrap();
+    common::seed_dashboard_user(&connection, "financial-user").unwrap();
+    common::seed_dashboard_customer(
+        &connection,
+        "financial-customer",
+        INVENTORY_A,
+        "Cash",
+        "Customer",
+        None,
+    )
+    .unwrap();
+    common::seed_dashboard_provider(
+        &connection,
+        "financial-provider",
+        INVENTORY_A,
+        "Cash Provider",
+        None,
+    )
+    .unwrap();
+    for (id, name, fallback) in [
+        ("p-main", "Main", 4.0),
+        ("p-weighted", "Weighted", 4.0),
+        ("p-future", "Future cost", 9.0),
+        ("p-no-purchase", "Fallback", 4.0),
+        ("p-zero-cost", "Zero cost", 0.0),
+        ("p-due", "Due purchases", 1.0),
+    ] {
+        common::seed_dashboard_product(&connection, id, name, INVENTORY_A, fallback).unwrap();
+    }
+    for batch in [
+        "b-main",
+        "b-weighted",
+        "b-future",
+        "b-fallback",
+        "b-zero",
+        "b-due",
+    ] {
+        let product = match batch {
+            "b-main" => "p-main",
+            "b-weighted" => "p-weighted",
+            "b-future" => "p-future",
+            "b-fallback" => "p-no-purchase",
+            "b-due" => "p-due",
+            _ => "p-zero-cost",
+        };
+        common::seed_dashboard_batch(&connection, batch, product, None, 0).unwrap();
+    }
+    let before = utc("2026-03-01T12:00:00Z");
+    let sale_date = utc("2026-04-01T12:00:00Z");
+    let after = utc("2026-05-01T12:00:00Z");
+    for (id, batch, purchase_date, quantity, price) in [
+        ("buy-main", "b-main", before, 3, 6.0),
+        ("buy-weighted-a", "b-weighted", before, 4, 5.0),
+        ("buy-weighted-b", "b-weighted", before, 6, 10.0),
+        ("buy-future-before", "b-future", before, 4, 5.0),
+        ("buy-future-after", "b-future", after, 6, 10.0),
+    ] {
+        let item = [common::DashboardItem {
+            id: &format!("{id}-item"),
+            product_id: match batch {
+                "b-main" => "p-main",
+                "b-weighted" => "p-weighted",
+                _ => "p-future",
+            },
+            batch_id: batch,
+            quantity,
+            unit_price: price,
+        }];
+        common::seed_dashboard_purchase(
+            &connection,
+            id,
+            "financial-user",
+            "financial-provider",
+            INVENTORY_A,
+            purchase_date,
+            common::DashboardDateForm::UtcOffset,
+            after,
+            common::DashboardDateForm::Zulu,
+            f64::from(quantity) * price,
+            0.0,
+            &item,
+        )
+        .unwrap();
+    }
+    let sale_due_today = utc("2026-06-09T22:00:00Z");
+    let sale_due_yesterday = utc("2026-06-09T21:59:00Z");
+    let sales = [
+        (
+            "sale-main",
+            "b-main",
+            "p-main",
+            3,
+            10.0,
+            2.0,
+            3.0,
+            sale_due_yesterday,
+        ), // profit 10
+        (
+            "sale-weighted",
+            "b-weighted",
+            "p-weighted",
+            1,
+            20.0,
+            0.0,
+            0.0,
+            sale_due_today,
+        ), // weighted cost 8, profit 12
+        (
+            "sale-future",
+            "b-future",
+            "p-future",
+            1,
+            20.0,
+            0.0,
+            0.0,
+            sale_due_today,
+        ), // only earlier cost 5, profit 15
+        (
+            "sale-fallback",
+            "b-fallback",
+            "p-no-purchase",
+            2,
+            3.0,
+            0.0,
+            0.0,
+            sale_due_today,
+        ), // fallback cost 4, profit -2
+        (
+            "sale-zero",
+            "b-zero",
+            "p-zero-cost",
+            1,
+            5.0,
+            0.0,
+            0.0,
+            sale_due_today,
+        ), // zero cost, profit 5
+        (
+            "sale-no-items",
+            "b-main",
+            "p-main",
+            0,
+            0.0,
+            7.0,
+            0.0,
+            sale_due_today,
+        ), // profit -discount
+        (
+            "sale-epsilon",
+            "b-main",
+            "p-main",
+            1,
+            10.0,
+            0.0,
+            9.996,
+            sale_due_yesterday,
+        ),
+        (
+            "sale-overpaid",
+            "b-main",
+            "p-main",
+            1,
+            10.0,
+            0.0,
+            20.0,
+            sale_due_yesterday,
+        ),
+    ];
+    for (id, batch, product, quantity, price, discount, paid, due) in sales {
+        let item_id = format!("{id}-item");
+        let items = if quantity == 0 {
+            Vec::new()
+        } else {
+            vec![common::DashboardItem {
+                id: &item_id,
+                product_id: product,
+                batch_id: batch,
+                quantity,
+                unit_price: price,
+            }]
+        };
+        common::seed_dashboard_sale(
+            &connection,
+            id,
+            "financial-user",
+            "financial-customer",
+            INVENTORY_A,
+            sale_date,
+            common::DashboardDateForm::Zulu,
+            due,
+            common::DashboardDateForm::SqliteText,
+            paid,
+            discount,
+            &items,
+        )
+        .unwrap();
+    }
+    let purchases = [
+        ("due-purchase", 2, 10.0, 5.0, 0.0, sale_due_yesterday),
+        ("epsilon-purchase", 1, 10.0, 9.996, 0.0, sale_due_yesterday),
+        ("overpaid-purchase", 1, 10.0, 20.0, 0.0, sale_due_yesterday),
+    ];
+    for (id, quantity, price, paid, discount, due) in purchases {
+        let item = [common::DashboardItem {
+            id: &format!("{id}-item"),
+            product_id: "p-due",
+            batch_id: "b-due",
+            quantity,
+            unit_price: price,
+        }];
+        common::seed_dashboard_purchase(
+            &connection,
+            id,
+            "financial-user",
+            "financial-provider",
+            INVENTORY_A,
+            sale_date,
+            common::DashboardDateForm::UtcOffset,
+            due,
+            common::DashboardDateForm::Zulu,
+            paid,
+            discount,
+            &item,
+        )
+        .unwrap();
+    }
+    let clock = common::dashboard_clock_with_offset(
+        NaiveDate::from_ymd_opt(2026, 6, 10).unwrap(),
+        2 * 60 * 60,
+    );
+    assert!((figures::total_sales_amount(&connection, INVENTORY_A).unwrap() - 32.996).abs() < 1e-9);
+    assert!(
+        (figures::total_purchases_amount(&connection, INVENTORY_A).unwrap() - 212.996).abs() < 1e-9
+    );
+    let profit = figures::total_profit(&connection, INVENTORY_A).unwrap();
+    assert!((profit - 41.0).abs() < 1e-9, "profit was {profit}");
+    assert!((figures::due_from_customers(&connection, INVENTORY_A).unwrap() - 76.0).abs() < 1e-9);
+    assert!((figures::due_to_providers(&connection, INVENTORY_A).unwrap() - 15.0).abs() < 1e-9);
+    let overdue = figures::all_overdue_payments(&connection, INVENTORY_A, &clock).unwrap();
+    assert_eq!(overdue.count, 1);
+    assert!((overdue.total_remaining_amount - 25.0).abs() < 1e-9);
+}
+
+#[test]
+fn sale_cost_uses_purchase_time_and_falls_back_for_missing_or_zero_quantity_costs() {
+    let (_path, db) = common::dashboard_fresh_db().unwrap();
+    let connection = db.0.lock().unwrap();
+    common::seed_dashboard_inventory(&connection, INVENTORY_A, "A").unwrap();
+    common::seed_dashboard_user(&connection, "cost-user").unwrap();
+    common::seed_dashboard_customer(
+        &connection,
+        "cost-customer",
+        INVENTORY_A,
+        "Cost",
+        "Customer",
+        None,
+    )
+    .unwrap();
+    common::seed_dashboard_provider(
+        &connection,
+        "cost-provider",
+        INVENTORY_A,
+        "Cost Provider",
+        None,
+    )
+    .unwrap();
+    for (id, price) in [
+        ("cost-exact", 7.0),
+        ("cost-zero-sum", 3.0),
+        ("cost-loss", 10.0),
+    ] {
+        common::seed_dashboard_product(&connection, id, id, INVENTORY_A, price).unwrap();
+    }
+    for (batch, product) in [
+        ("exact-batch", "cost-exact"),
+        ("zero-batch", "cost-zero-sum"),
+        ("loss-batch", "cost-loss"),
+    ] {
+        common::seed_dashboard_batch(&connection, batch, product, None, 0).unwrap();
+    }
+    let instant = utc("2026-04-01T12:00:00Z");
+    let purchase_item = [common::DashboardItem {
+        id: "same-item",
+        product_id: "cost-exact",
+        batch_id: "exact-batch",
+        quantity: 1,
+        unit_price: 2.0,
+    }];
+    common::seed_dashboard_purchase(
+        &connection,
+        "same-purchase",
+        "cost-user",
+        "cost-provider",
+        INVENTORY_A,
+        instant,
+        common::DashboardDateForm::SqliteText,
+        utc("2026-12-01T00:00:00Z"),
+        common::DashboardDateForm::Zulu,
+        2.0,
+        0.0,
+        &purchase_item,
+    )
+    .unwrap();
+    let zero_items = [
+        common::DashboardItem {
+            id: "zero-item-positive",
+            product_id: "cost-zero-sum",
+            batch_id: "zero-batch",
+            quantity: 1,
+            unit_price: 1.0,
+        },
+        common::DashboardItem {
+            id: "zero-item-negative",
+            product_id: "cost-zero-sum",
+            batch_id: "zero-batch",
+            quantity: -1,
+            unit_price: 2.0,
+        },
+    ];
+    common::seed_dashboard_purchase(
+        &connection,
+        "zero-purchase",
+        "cost-user",
+        "cost-provider",
+        INVENTORY_A,
+        utc("2026-03-01T00:00:00Z"),
+        common::DashboardDateForm::Zulu,
+        utc("2026-12-01T00:00:00Z"),
+        common::DashboardDateForm::Zulu,
+        -1.0,
+        0.0,
+        &zero_items,
+    )
+    .unwrap();
+    let definitions = [
+        ("exact-sale", "cost-exact", "exact-batch", 2, 10.0, 1.0),
+        ("zero-sale", "cost-zero-sum", "zero-batch", 2, 10.0, 0.0),
+        ("loss-sale", "cost-loss", "loss-batch", 1, 2.0, 0.0),
+    ];
+    for (id, product, batch, quantity, price, discount) in definitions {
+        let item = [common::DashboardItem {
+            id: &format!("{id}-item"),
+            product_id: product,
+            batch_id: batch,
+            quantity,
+            unit_price: price,
+        }];
+        common::seed_dashboard_sale(
+            &connection,
+            id,
+            "cost-user",
+            "cost-customer",
+            INVENTORY_A,
+            instant,
+            common::DashboardDateForm::Zulu,
+            utc("2026-12-01T00:00:00Z"),
+            common::DashboardDateForm::Zulu,
+            0.0,
+            discount,
+            &item,
+        )
+        .unwrap();
+    }
+    common::seed_dashboard_sale(
+        &connection,
+        "empty-sale",
+        "cost-user",
+        "cost-customer",
+        INVENTORY_A,
+        instant,
+        common::DashboardDateForm::Zulu,
+        utc("2026-12-01T00:00:00Z"),
+        common::DashboardDateForm::Zulu,
+        0.0,
+        5.0,
+        &[],
+    )
+    .unwrap();
+    assert!((figures::total_profit(&connection, INVENTORY_A).unwrap() - 16.0).abs() < 1e-9);
+    connection
+        .execute(
+            "UPDATE Purchase SET date = ?1 WHERE id = ?2",
+            params![
+                common::dashboard_date_value(
+                    utc("2026-05-01T12:00:00Z"),
+                    common::DashboardDateForm::UtcOffset
+                ),
+                "same-purchase"
+            ],
+        )
+        .unwrap();
+    assert!((figures::total_profit(&connection, INVENTORY_A).unwrap() - 6.0).abs() < 1e-9);
+}
+
+#[test]
+fn empty_inventory_financial_figures_are_zero() {
+    let (_path, db) = common::dashboard_fresh_db().unwrap();
+    let connection = db.0.lock().unwrap();
+    let clock = common::dashboard_clock_with_offset(
+        NaiveDate::from_ymd_opt(2026, 6, 10).unwrap(),
+        3 * 60 * 60,
+    );
+    assert_eq!(
+        figures::total_sales_amount(&connection, "empty").unwrap(),
+        0.0
+    );
+    assert_eq!(
+        figures::total_purchases_amount(&connection, "empty").unwrap(),
+        0.0
+    );
+    assert_eq!(figures::total_profit(&connection, "empty").unwrap(), 0.0);
+    assert_eq!(
+        figures::due_from_customers(&connection, "empty").unwrap(),
+        0.0
+    );
+    assert_eq!(
+        figures::due_to_providers(&connection, "empty").unwrap(),
+        0.0
+    );
+    assert_eq!(
+        figures::all_overdue_payments(&connection, "empty", &clock).unwrap(),
+        inventory_management::dashboard::OverduePayments {
+            count: 0,
+            total_remaining_amount: 0.0
+        }
+    );
+}
+
+#[test]
+fn overdue_card_uses_local_day_across_all_due_date_forms_and_utc_offsets() {
+    let (_path, db) = common::dashboard_fresh_db().unwrap();
+    let connection = db.0.lock().unwrap();
+    common::seed_dashboard_inventory(&connection, INVENTORY_A, "A").unwrap();
+    common::seed_dashboard_user(&connection, "overdue-user").unwrap();
+    common::seed_dashboard_customer(
+        &connection,
+        "overdue-customer",
+        INVENTORY_A,
+        "Overdue",
+        "Customer",
+        None,
+    )
+    .unwrap();
+    common::seed_dashboard_product(&connection, "overdue-product", "Item", INVENTORY_A, 1.0)
+        .unwrap();
+    common::seed_dashboard_batch(&connection, "overdue-batch", "overdue-product", None, 0).unwrap();
+    for offset in [2, 3] {
+        let inventory = format!("overdue-{offset}");
+        let customer = format!("overdue-customer-{offset}");
+        let product = format!("overdue-product-{offset}");
+        let batch = format!("overdue-batch-{offset}");
+        common::seed_dashboard_inventory(&connection, &inventory, &inventory).unwrap();
+        common::seed_dashboard_customer(
+            &connection,
+            &customer,
+            &inventory,
+            "Overdue",
+            &format!("Customer {offset}"),
+            None,
+        )
+        .unwrap();
+        common::seed_dashboard_product(&connection, &product, "Item", &inventory, 1.0).unwrap();
+        common::seed_dashboard_batch(&connection, &batch, &product, None, 0).unwrap();
+        let (today, yesterday) = if offset == 2 {
+            (utc("2026-06-09T22:30:00Z"), utc("2026-06-09T21:30:00Z"))
+        } else {
+            (utc("2026-06-09T21:30:00Z"), utc("2026-06-09T20:30:00Z"))
+        };
+        for (group, due) in [("today", today), ("yesterday", yesterday)] {
+            for (index, form) in [
+                common::DashboardDateForm::UtcOffset,
+                common::DashboardDateForm::Zulu,
+                common::DashboardDateForm::SqliteText,
+                common::DashboardDateForm::IntegerMilliseconds,
+            ]
+            .into_iter()
+            .enumerate()
+            {
+                let item_id = format!("{offset}-{group}-item-{index}");
+                let item = [common::DashboardItem {
+                    id: &item_id,
+                    product_id: &product,
+                    batch_id: &batch,
+                    quantity: 1,
+                    unit_price: 10.0,
+                }];
+                common::seed_dashboard_sale(
+                    &connection,
+                    &format!("{offset}-{group}-{index}"),
+                    "overdue-user",
+                    &customer,
+                    &inventory,
+                    utc("2026-06-01T12:00:00Z"),
+                    common::DashboardDateForm::Zulu,
+                    due,
+                    form,
+                    0.0,
+                    0.0,
+                    &item,
+                )
+                .unwrap();
+            }
+        }
+        let clock = common::dashboard_clock_with_offset(
+            NaiveDate::from_ymd_opt(2026, 6, 10).unwrap(),
+            offset * 60 * 60,
+        );
+        let overdue = figures::all_overdue_payments(&connection, &inventory, &clock).unwrap();
+        assert_eq!(overdue.count, 4, "UTC+{offset}");
+        assert_eq!(overdue.total_remaining_amount, 40.0, "UTC+{offset}");
+    }
+}
+
+#[test]
+fn dashboard_summary_queries_use_required_inventory_and_item_indexes() {
+    let (_path, db) = common::dashboard_fresh_db().unwrap();
+    let connection = db.0.lock().unwrap();
+    let sale_query = format!(
+        "EXPLAIN QUERY PLAN SELECT {} FROM Sale s LEFT JOIN (SELECT saleId, SUM(quantity * unitPrice) AS gross FROM SaleItem GROUP BY saleId) a ON a.saleId=s.id WHERE s.inventoryId=?1",
+        sql::sale_gross_profit_expression()
+    );
+    let purchase_query =
+        "EXPLAIN QUERY PLAN SELECT SUM(paidAmount) FROM Purchase WHERE inventoryId=?1";
+    let sale_plan = explain_details(&connection, &sale_query);
+    let purchase_plan = explain_details(&connection, purchase_query);
+    assert_plan_uses(&sale_plan, "Sale_inventoryId_idx");
+    assert_plan_uses(&sale_plan, "SaleItem_saleId_idx");
+    assert_plan_uses(&sale_plan, "PurchaseItem_batchId_idx");
+    assert_plan_uses(&purchase_plan, "Purchase_inventoryId_idx");
+
+    let purchase_gross_query = "EXPLAIN QUERY PLAN SELECT SUM(a.totalCost) FROM Purchase p LEFT JOIN (SELECT purchaseId, SUM(quantity * unitPrice) AS totalCost FROM PurchaseItem GROUP BY purchaseId) a ON a.purchaseId=p.id WHERE p.inventoryId=?1";
+    let purchase_gross_plan = explain_details(&connection, purchase_gross_query);
+    assert_plan_uses(&purchase_gross_plan, "Purchase_inventoryId_idx");
+    assert_plan_uses(&purchase_gross_plan, "PurchaseItem_purchaseId_idx");
+}
+
+fn explain_details(connection: &Connection, query: &str) -> Vec<String> {
+    connection
+        .prepare(query)
+        .unwrap()
+        .query_map([INVENTORY_A], |row| row.get::<_, String>(3))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+}
+
+fn assert_plan_uses(plan: &[String], index: &str) {
+    assert!(
+        plan.iter().any(|detail| detail.contains(index)),
+        "expected query plan to use {index}; plan: {plan:#?}"
+    );
+}
