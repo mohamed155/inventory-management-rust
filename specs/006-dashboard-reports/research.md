@@ -106,8 +106,9 @@ for the cost rule (it would load every purchase item).
   reuses them rather than redefining them (FR-004).
 - Unpaid records are few, so filtering their due dates in Rust costs nothing. Batches per inventory are
   at most a few thousand.
-- The overdue card and the top-5 `overdue` flag call the same Rust function (`is_overdue(due, today,
-  zone)`, in `dashboard/dates.rs`), so they cannot disagree (D7).
+- The overdue card and the top-5 `overdue` flag call the same Rust function (`is_overdue(due, clock)`,
+  in `dashboard/dates.rs`), so they cannot disagree (D7). `due` is the parsed instant, not the stored
+  text, because a date can be stored as integer milliseconds; `clock` carries today and the zone.
 - Ties: stock alerts and top-5 lists are ordered by name, then id, so duplicate names keep a stable
   order (D8). Names compare with SQLite's default binary order. The expiring list is ordered by expiry
   instant, then name, then batch id; the expired group by expiry instant (oldest first), then name,
@@ -161,7 +162,9 @@ untyped, untranslated error.
 - New message key: `'Expiry warning and low stock threshold must be whole numbers of 0 or more'` (en,
   ar).
 - The Dashboard shows the translated message in place of that list's empty state when its request
-  fails.
+  fails. The app's query client does not retry this error and does not add its "Database error" toast.
+- The expiring and stock-alert core functions validate their own argument, so tests through them also
+  cover what the commands do.
 - Risk: a user who saved 2.5 in Settings now sees this message instead of a list. Settings keeps its
   current validation (it is outside this spec).
 

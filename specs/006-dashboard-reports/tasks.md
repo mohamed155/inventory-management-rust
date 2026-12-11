@@ -173,7 +173,7 @@ daylight-saving change.
 
 ### Implementation for User Story 5
 
-- [ ] T026 [US5] Implement the monthly core function in `src-tauri/src/dashboard/dates.rs` per data-model.md "Figures" (`monthly`) and research R3: one row per sale (date, paid amount, gross profit from T023's expressions) and one per purchase (date, paid amount), then group by local year and month in Rust and sort, so T024 passes. Needs T023
+- [X] T026 [US5] Implement the monthly core function in `src-tauri/src/dashboard/dates.rs` per data-model.md "Figures" (`monthly`) and research R3: one row per sale (date, paid amount, gross profit from T023's expressions) and one per purchase (date, paid amount), then group by local year and month in Rust and sort, so T024 passes. Needs T023
 
 **Checkpoint**: both pages run on the new backend; no dashboard command rejects `NOT_IMPLEMENTED`.
 
@@ -181,10 +181,10 @@ daylight-saving change.
 
 ## Phase 8: Polish & Cross-Cutting Concerns
 
-- [ ] T027 Check SC-001 traceability: list every test of the current app's `tests/unit/prisma-actions/dashboard.test.ts` against its Rust equivalent (in `tests/dashboard.rs` or `tests/dashboard_dates.rs`) in a comment block at the top of `src-tauri/tests/dashboard.rs`; all 20 must map, with the D1 and D9 changes marked (research R8)
-- [ ] T028 In `src-tauri/tests/dashboard_fixture.rs`, add the consistency checks of data-model.md "Consistency rules" on the fixture: for every top-5 customer, `amountDue` equals the sum of remaining of their unpaid sales from spec 5's customer history, and for every top-5 provider the same against spec 4's provider history (SC-003); due from customers equals the sum of remaining ≥ 0.005 over spec 5's sales list, and due to providers the same over spec 4's purchases list; the sums of `sales`, `purchases` and `profit` over all months equal the three cards within 1e-6 (US5 AC1, FR-010)
-- [ ] T029 Check that `tests/unit/lib/backend.test.ts` leaves no dashboard method on `rejectNotImplemented`, and that the 4 new keys exist in both `en.ts` and `ar.ts` (`tests/unit/lib/i18n-keys.test.ts`)
-- [ ] T030 Run all required gates from `CLAUDE.md` (fmt, clippy and tests with and without `--all-features`, `git diff --exit-code src/lib/bindings.ts`, lint, `db:types` + typecheck, `bun run test`), check that no temporary casts remain in `src/services/dashboard.ts`, and update `specs/006-dashboard-reports/research.md` if any decision changed during implementation
+- [X] T027 Check SC-001 traceability: list every test of the current app's `tests/unit/prisma-actions/dashboard.test.ts` against its Rust equivalent (in `tests/dashboard.rs` or `tests/dashboard_dates.rs`) in a comment block at the top of `src-tauri/tests/dashboard.rs`; all 20 must map, with the D1 and D9 changes marked (research R8)
+- [X] T028 In `src-tauri/tests/dashboard_fixture.rs`, add the consistency checks of data-model.md "Consistency rules" on the fixture: for every top-5 customer, `amountDue` equals the sum of remaining of their unpaid sales from spec 5's customer history, and for every top-5 provider the same against spec 4's provider history (SC-003); due from customers equals the sum of remaining ≥ 0.005 over spec 5's sales list, and due to providers the same over spec 4's purchases list; the sums of `sales`, `purchases` and `profit` over all months equal the three cards within 1e-6 (US5 AC1, FR-010)
+- [X] T029 Check that `tests/unit/lib/backend.test.ts` leaves no dashboard method on `rejectNotImplemented`, and that the 4 new keys exist in both `en.ts` and `ar.ts` (`tests/unit/lib/i18n-keys.test.ts`)
+- [X] T030 Run all required gates from `CLAUDE.md` (fmt, clippy and tests with and without `--all-features`, `git diff --exit-code src/lib/bindings.ts`, lint, `db:types` + typecheck, `bun run test`), check that no temporary casts remain in `src/services/dashboard.ts`, and update `specs/006-dashboard-reports/research.md` if any decision changed during implementation
 - [ ] T031 Manually check quickstart.md §3 scenarios 1–9 with `bun run tauri dev` on a scratch copy of `electron-dashboard.db`, in English and Arabic (scenario 6 on Windows in `Africa/Cairo`), and record the results in `specs/006-dashboard-reports/validation.md`
 - [ ] T032 Run the real-data and speed check in quickstart.md §4 (SC-004, SC-005) with a `verify-db` build on copies of a production-sized database, including the hand-computed gross profit of at least 20 sales, and record the results in `specs/006-dashboard-reports/validation.md`
 
