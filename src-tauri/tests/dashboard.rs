@@ -1,5 +1,41 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
+// SC-001 parity map: the 20 cases in
+// /Volumes/external/inventory-management/tests/unit/prisma-actions/dashboard.test.ts
+// map to these real-SQLite Rust assertions:
+//  1. total sales returns zero without rows -> empty_inventory_financial_figures_are_zero.
+//  2. total sales sums paidAmount (D1 replaces the reference's paidAmount - discount) ->
+//     financial_figures_use_paid_cash_batch_cost_and_local_overdue_rules and the fixture
+//     sales-minus-discounts comparison in dashboard_fixture.rs.
+//  3. total purchases returns zero without rows -> empty_inventory_financial_figures_are_zero.
+//  4. total purchases sums paidAmount -> financial_figures_use_paid_cash_batch_cost_and_local_overdue_rules
+//     and dashboard_fixture_financial_cards_match_golden_adjustments.
+//  5. total profit used sales minus purchase cash (D9 replaces it with per-sale gross profit) ->
+//     financial_figures_use_paid_cash_batch_cost_and_local_overdue_rules and
+//     sale_cost_uses_purchase_time_and_falls_back_for_missing_or_zero_quantity_costs.
+//  6. customer due returns zero without sales -> empty_inventory_financial_figures_are_zero.
+//  7. customer due sums outstanding balances -> financial_figures_use_paid_cash_batch_cost_and_local_overdue_rules.
+//  8. provider due returns zero without purchases -> empty_inventory_financial_figures_are_zero.
+//  9. provider due sums outstanding balances -> financial_figures_use_paid_cash_batch_cost_and_local_overdue_rules.
+// 10. overdue includes past-due unpaid sales -> financial_figures_use_paid_cash_batch_cost_and_local_overdue_rules
+//     and overdue_card_uses_local_day_across_all_due_date_forms_and_utc_offsets.
+// 11. overdue excludes fully paid sales -> financial_figures_use_paid_cash_batch_cost_and_local_overdue_rules
+//     (overpayment and epsilon rows are seeded beside the one overdue unpaid row).
+// 12. expiry inside the warning window -> expiring_products_follow_local_window_quantity_and_ordering_rules
+//     in dashboard_dates.rs (today and the inclusive 90-day boundary are returned).
+// 13. expiry beyond the warning window -> expiring_products_follow_local_window_quantity_and_ordering_rules
+//     in dashboard_dates.rs (day 91 is excluded at 90 and included in the large window).
+// 14. stock at or below threshold -> low_stock_products_obey_threshold_order_and_inventory_rules.
+// 15. stock above threshold is excluded -> low_stock_products_obey_threshold_order_and_inventory_rules
+//     (16 is excluded at threshold 15).
+// 16. top five customers, earliest due first -> top_upcoming_customers_and_providers_group_unpaid_records_and_sort_by_due_instant.
+// 17. paid sale excluded from upcoming customers -> same test (a paid January record does not replace
+//     the unpaid customer's June 2 earliest due date; the fully-paid noise-only customer is absent).
+// 18. customer balance aggregates invoices and uses earliest due -> same test (amount 50, due June 2).
+// 19. top five providers, earliest due first -> same test (six providers seeded; first five asserted in order).
+// 20. provider balance aggregates purchases -> same test (amount 50 across two unpaid purchases).
+// The changed D1 and D9 expectations above are intentional spec decisions (research R8).
+
 mod common;
 
 use std::collections::HashMap;
@@ -768,7 +804,19 @@ fn top_upcoming_customers_and_providers_group_unpaid_records_and_sort_by_due_ins
     assert_eq!(customers[0].amount_due, 50.0);
     assert_eq!(customers[0].pay_due_date, "2026-06-02T22:00:00.000Z");
     assert!(!customers[0].overdue);
-    assert_eq!(customers[1].name, "Customer Tie");
+    assert_eq!(
+        customers
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "A 00",
+            "Customer Tie",
+            "Customer 02",
+            "Customer 03",
+            "Customer 04"
+        ]
+    );
     assert!(customers.iter().all(|row| row.name != "Noise Paid"));
     let providers =
         figures::top_upcoming_paying_providers(&connection, INVENTORY_A, &clock).unwrap();
@@ -777,6 +825,19 @@ fn top_upcoming_customers_and_providers_group_unpaid_records_and_sort_by_due_ins
     assert_eq!(providers[0].phone, None);
     assert_eq!(providers[0].amount_due, 50.0);
     assert!(!providers[0].overdue);
+    assert_eq!(
+        providers
+            .iter()
+            .map(|row| row.name.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "Provider 0",
+            "Provider 1",
+            "Provider 2",
+            "Provider 3",
+            "Provider 4"
+        ]
+    );
 }
 
 #[test]

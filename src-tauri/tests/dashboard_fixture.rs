@@ -6,7 +6,9 @@ use std::fs;
 use std::path::Path;
 
 use chrono::NaiveDate;
-use inventory_management::dashboard::figures;
+use inventory_management::dashboard::{dates, figures};
+use inventory_management::purchases::{self, PurchaseFilter, PurchaseListParams};
+use inventory_management::sales::{self, SaleFilter, SaleListParams};
 use inventory_management::{db::Db, startup::migrate};
 use rusqlite::Connection;
 use serde_json::Value;
@@ -157,4 +159,172 @@ fn dashboard_fixture_financial_cards_match_golden_adjustments() {
             "provider due inventory {id}"
         );
     }
+}
+
+#[test]
+fn dashboard_fixture_due_figures_and_top_histories_match_domain_lists() {
+    let (_path, db) = common::dashboard_fixture().expect("copy dashboard fixture");
+    let connection = db.0.lock().expect("lock dashboard fixture");
+    let golden = common::dashboard_golden().expect("read dashboard golden");
+    for inventory in golden["inventories"].as_array().expect("inventory array") {
+        let inventory_id = inventory["id"].as_str().expect("inventory id");
+        let sales = collect_fixture_sales(&connection, inventory_id);
+        let purchases = collect_fixture_purchases(&connection, inventory_id);
+        let due_from_list = sales
+            .iter()
+            .map(|row| row.remaining_cost)
+            .filter(|amount| *amount >= 0.005)
+            .sum::<f64>();
+        let due_to_list = purchases
+            .iter()
+            .map(|row| row.remaining_cost)
+            .filter(|amount| *amount >= 0.005)
+            .sum::<f64>();
+        assert!(
+            (due_from_list - figures::due_from_customers(&connection, inventory_id).unwrap()).abs()
+                < 1e-6,
+            "due from customers inventory {inventory_id}"
+        );
+        assert!(
+            (due_to_list - figures::due_to_providers(&connection, inventory_id).unwrap()).abs()
+                < 1e-6,
+            "due to providers inventory {inventory_id}"
+        );
+
+        for customer in inventory["topCustomers"].as_array().expect("top customers") {
+            let name = customer["name"].as_str().expect("customer name");
+            let customer_id: String = connection
+                .query_row(
+                    "SELECT id FROM Customer WHERE inventoryId = ?1 AND firstname || ' ' || lastname = ?2",
+                    (inventory_id, name),
+                    |row| row.get(0),
+                )
+                .expect("find top customer id");
+            let history = sales::list::get_customer_sales(&connection, inventory_id, &customer_id)
+                .expect("read customer history");
+            let history_due = history
+                .iter()
+                .map(|sale| sale.remaining_cost)
+                .filter(|amount| *amount >= 0.005)
+                .sum::<f64>();
+            assert!(
+                (history_due - customer["amountDue"].as_f64().unwrap()).abs() < 1e-6,
+                "customer history balance for {name} in {inventory_id}"
+            );
+        }
+
+        for provider in inventory["topProviders"].as_array().expect("top providers") {
+            let name = provider["name"].as_str().expect("provider name");
+            let provider_id: String = connection
+                .query_row(
+                    "SELECT id FROM Provider WHERE inventoryId = ?1 AND name = ?2",
+                    (inventory_id, name),
+                    |row| row.get(0),
+                )
+                .expect("find top provider id");
+            let history =
+                purchases::list::get_provider_purchases(&connection, inventory_id, &provider_id)
+                    .expect("read provider history");
+            let history_due = history
+                .iter()
+                .map(|purchase| purchase.remaining_cost)
+                .filter(|amount| *amount >= 0.005)
+                .sum::<f64>();
+            assert!(
+                (history_due - provider["amountDue"].as_f64().unwrap()).abs() < 1e-6,
+                "provider history balance for {name} in {inventory_id}"
+            );
+        }
+    }
+}
+
+#[test]
+fn dashboard_fixture_monthly_totals_add_up_to_summary_cards() {
+    let (_path, db) = common::dashboard_fixture().expect("copy dashboard fixture");
+    let connection = db.0.lock().expect("lock dashboard fixture");
+    let golden = common::dashboard_golden().expect("read dashboard golden");
+    let clock = common::dashboard_clock_with_offset(
+        NaiveDate::from_ymd_opt(2026, 1, 1).expect("valid clock date"),
+        0,
+    );
+    for inventory in golden["inventories"].as_array().expect("inventory array") {
+        let inventory_id = inventory["id"].as_str().expect("inventory id");
+        let monthly = dates::monthly_chart_data(&connection, inventory_id, &clock)
+            .expect("read monthly fixture totals");
+        let monthly_sales = monthly.iter().map(|month| month.sales).sum::<f64>();
+        let monthly_purchases = monthly.iter().map(|month| month.purchases).sum::<f64>();
+        let monthly_profit = monthly.iter().map(|month| month.profit).sum::<f64>();
+        for (label, monthly, card) in [
+            (
+                "sales",
+                monthly_sales,
+                figures::total_sales_amount(&connection, inventory_id).unwrap(),
+            ),
+            (
+                "purchases",
+                monthly_purchases,
+                figures::total_purchases_amount(&connection, inventory_id).unwrap(),
+            ),
+            (
+                "profit",
+                monthly_profit,
+                figures::total_profit(&connection, inventory_id).unwrap(),
+            ),
+        ] {
+            assert!(
+                (monthly - card).abs() < 1e-6,
+                "monthly {label} {monthly} does not match card {card} for inventory {inventory_id}"
+            );
+        }
+    }
+}
+
+fn collect_fixture_sales(
+    connection: &Connection,
+    inventory_id: &str,
+) -> Vec<inventory_management::sales::SaleRow> {
+    let mut rows = Vec::new();
+    for page in 1..=100 {
+        let result = sales::list::list_paginated(
+            connection,
+            inventory_id,
+            &SaleListParams {
+                page,
+                sort: None,
+                direction: None,
+                filter: SaleFilter::default(),
+            },
+        )
+        .expect("list fixture sales");
+        if result.data.is_empty() {
+            break;
+        }
+        rows.extend(result.data);
+    }
+    rows
+}
+
+fn collect_fixture_purchases(
+    connection: &Connection,
+    inventory_id: &str,
+) -> Vec<inventory_management::purchases::PurchaseRow> {
+    let mut rows = Vec::new();
+    for page in 1..=100 {
+        let result = purchases::list::list_paginated(
+            connection,
+            inventory_id,
+            &PurchaseListParams {
+                page,
+                sort: None,
+                direction: None,
+                filter: PurchaseFilter::default(),
+            },
+        )
+        .expect("list fixture purchases");
+        if result.data.is_empty() {
+            break;
+        }
+        rows.extend(result.data);
+    }
+    rows
 }
