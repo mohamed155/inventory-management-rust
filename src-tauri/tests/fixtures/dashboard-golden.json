@@ -1,0 +1,312 @@
+{
+  "inventories": [
+    {
+      "id": "default",
+      "name": "Default inventory",
+      "totalPurchases": 85,
+      "totalSales": 22,
+      "totalSalesDiscount": 4,
+      "dueFromCustomers": 60,
+      "dueToProviders": 136,
+      "lowStockProducts": [
+        {
+          "name": "A Manual Stock Product",
+          "totalQuantity": 3
+        },
+        {
+          "name": "A Side Product 1",
+          "totalQuantity": 6
+        },
+        {
+          "name": "A Side Product 2",
+          "totalQuantity": 7
+        },
+        {
+          "name": "A Side Product 3",
+          "totalQuantity": 11
+        },
+        {
+          "name": "A Main Product",
+          "totalQuantity": 14
+        }
+      ],
+      "topCustomers": [
+        {
+          "name": "Fixture Customer A1",
+          "phone": "+2010000011",
+          "amountDue": 12,
+          "payDueDate": "2026-04-10T10:00:00.000Z"
+        },
+        {
+          "name": "Fixture Customer A2",
+          "phone": null,
+          "amountDue": 12,
+          "payDueDate": "2026-06-11T09:00:00.000Z"
+        },
+        {
+          "name": "Fixture Customer A3",
+          "phone": "+2010000013",
+          "amountDue": 13,
+          "payDueDate": "2026-07-12T09:00:00.000Z"
+        },
+        {
+          "name": "Fixture Customer A4",
+          "phone": null,
+          "amountDue": 12,
+          "payDueDate": "2026-08-13T09:00:00.000Z"
+        },
+        {
+          "name": "Fixture Customer A5",
+          "phone": "+2010000015",
+          "amountDue": 11,
+          "payDueDate": "2026-09-14T09:00:00.000Z"
+        }
+      ],
+      "topProviders": [
+        {
+          "name": "Fixture Provider A1",
+          "phone": "+2020000011",
+          "amountDue": 39,
+          "payDueDate": "2026-02-01T10:00:00.000Z"
+        },
+        {
+          "name": "Fixture Provider A2",
+          "phone": null,
+          "amountDue": 28,
+          "payDueDate": "2026-03-02T10:00:00.000Z"
+        },
+        {
+          "name": "Fixture Provider A3",
+          "phone": "+2020000013",
+          "amountDue": 48,
+          "payDueDate": "2026-05-03T09:00:00.000Z"
+        },
+        {
+          "name": "Fixture Provider A4",
+          "phone": null,
+          "amountDue": 16,
+          "payDueDate": "2026-06-04T09:00:00.000Z"
+        },
+        {
+          "name": "Fixture Provider A5",
+          "phone": "+2020000015",
+          "amountDue": 5,
+          "payDueDate": "2026-07-05T09:00:00.000Z"
+        }
+      ],
+      "monthly": [
+        {
+          "month": "2026-01",
+          "sales": 0,
+          "salesDiscount": 0,
+          "purchases": 0
+        },
+        {
+          "month": "2026-02",
+          "sales": 0,
+          "salesDiscount": 0,
+          "purchases": 20
+        },
+        {
+          "month": "2026-03",
+          "sales": 1,
+          "salesDiscount": 1,
+          "purchases": 0
+        },
+        {
+          "month": "2026-04",
+          "sales": 0,
+          "salesDiscount": 0,
+          "purchases": 0
+        },
+        {
+          "month": "2026-05",
+          "sales": -1,
+          "salesDiscount": 2,
+          "purchases": 2
+        },
+        {
+          "month": "2026-06",
+          "sales": 2,
+          "salesDiscount": 0,
+          "purchases": 30
+        },
+        {
+          "month": "2026-07",
+          "sales": 3,
+          "salesDiscount": 0,
+          "purchases": 33
+        },
+        {
+          "month": "2026-08",
+          "sales": 4,
+          "salesDiscount": 0,
+          "purchases": 0
+        },
+        {
+          "month": "2026-10",
+          "sales": 13,
+          "salesDiscount": 1,
+          "purchases": 0
+        }
+      ]
+    },
+    {
+      "id": "dashboard-inventory-b",
+      "name": "Dashboard Inventory B",
+      "totalPurchases": 62,
+      "totalSales": 19,
+      "totalSalesDiscount": 1,
+      "dueFromCustomers": 39,
+      "dueToProviders": 8,
+      "lowStockProducts": [
+        {
+          "name": "B Side Product",
+          "totalQuantity": 5
+        },
+        {
+          "name": "B Main Product",
+          "totalQuantity": 9
+        }
+      ],
+      "topCustomers": [
+        {
+          "name": "Fixture Customer B1",
+          "phone": "+2010000021",
+          "amountDue": 10,
+          "payDueDate": "2026-08-10T09:00:00.000Z"
+        },
+        {
+          "name": "Fixture Customer B2",
+          "phone": null,
+          "amountDue": 8,
+          "payDueDate": "2026-09-11T09:00:00.000Z"
+        },
+        {
+          "name": "Fixture Customer B3",
+          "phone": "+2010000023",
+          "amountDue": 8,
+          "payDueDate": "2026-10-12T09:00:00.000Z"
+        },
+        {
+          "name": "Fixture Customer B4",
+          "phone": null,
+          "amountDue": 7,
+          "payDueDate": "2026-11-13T10:00:00.000Z"
+        },
+        {
+          "name": "Fixture Customer B5",
+          "phone": "+2010000025",
+          "amountDue": 6,
+          "payDueDate": "2026-12-14T10:00:00.000Z"
+        }
+      ],
+      "topProviders": [
+        {
+          "name": "Fixture Provider B1",
+          "phone": "+2020000021",
+          "amountDue": 2,
+          "payDueDate": "2026-02-01T10:00:00.000Z"
+        },
+        {
+          "name": "Fixture Provider B2",
+          "phone": null,
+          "amountDue": 1,
+          "payDueDate": "2026-03-02T10:00:00.000Z"
+        },
+        {
+          "name": "Fixture Provider B3",
+          "phone": "+2020000023",
+          "amountDue": 2,
+          "payDueDate": "2026-04-03T10:00:00.000Z"
+        },
+        {
+          "name": "Fixture Provider B4",
+          "phone": null,
+          "amountDue": 1,
+          "payDueDate": "2026-05-04T09:00:00.000Z"
+        },
+        {
+          "name": "Fixture Provider B5",
+          "phone": "+2020000025",
+          "amountDue": 2,
+          "payDueDate": "2026-06-05T09:00:00.000Z"
+        }
+      ],
+      "monthly": [
+        {
+          "month": "2026-01",
+          "sales": 0,
+          "salesDiscount": 0,
+          "purchases": 0
+        },
+        {
+          "month": "2026-02",
+          "sales": 0,
+          "salesDiscount": 0,
+          "purchases": 1
+        },
+        {
+          "month": "2026-03",
+          "sales": 0,
+          "salesDiscount": 0,
+          "purchases": 0
+        },
+        {
+          "month": "2026-04",
+          "sales": 0,
+          "salesDiscount": 0,
+          "purchases": 1
+        },
+        {
+          "month": "2026-05",
+          "sales": 0,
+          "salesDiscount": 0,
+          "purchases": 0
+        },
+        {
+          "month": "2026-06",
+          "sales": 0,
+          "salesDiscount": 0,
+          "purchases": 60
+        },
+        {
+          "month": "2026-07",
+          "sales": 0,
+          "salesDiscount": 0,
+          "purchases": 0
+        },
+        {
+          "month": "2026-08",
+          "sales": 0,
+          "salesDiscount": 1,
+          "purchases": 0
+        },
+        {
+          "month": "2026-09",
+          "sales": 2,
+          "salesDiscount": 0,
+          "purchases": 0
+        },
+        {
+          "month": "2026-10",
+          "sales": 3,
+          "salesDiscount": 0,
+          "purchases": 0
+        },
+        {
+          "month": "2026-11",
+          "sales": 4,
+          "salesDiscount": 0,
+          "purchases": 0
+        },
+        {
+          "month": "2026-12",
+          "sales": 10,
+          "salesDiscount": 0,
+          "purchases": 0
+        }
+      ]
+    }
+  ]
+}

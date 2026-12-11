@@ -14,11 +14,14 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
   `fixtures/electron-contacts.db` and `fixtures/contacts-golden.json` for customers/providers, and
   `fixtures/electron-products.db` and `fixtures/products-golden.json` for products/batches, and
   `fixtures/electron-purchases.db` and `fixtures/purchases-golden.json` for purchases, and
-  `fixtures/electron-sales.db` and `fixtures/sales-golden.json` for sales.
+  `fixtures/electron-sales.db` and `fixtures/sales-golden.json` for sales, and
+  `fixtures/electron-dashboard.db` and `fixtures/dashboard-golden.json` for the dashboard and reports.
 - `src-tauri/src/contacts.rs`, `customers/`, `providers/`: shared customer/provider rules and their
   domain repositories and commands.
 - `src-tauri/src/purchases/`: purchases (`list.rs` reads, `write.rs` transactions, `commands.rs` IPC).
 - `src-tauri/src/sales/`: sales, same layout; `write.rs` also allocates stock across batches.
+- `src-tauri/src/dashboard/`: read-only dashboard and report figures (`sql.rs` shared expressions,
+  `figures.rs` SQL figures, `dates.rs` local-date figures, `commands.rs` IPC).
 - `src/`: React frontend copied from the current app; backend calls pass through `src/services/*` and `src/lib/backend.ts`.
 - `tests/`: frontend tests; `scripts/`: repository tooling and fixture generation.
 
@@ -32,6 +35,8 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
 - Regenerate the purchases fixtures: `bun run scripts/make-purchases-fixtures.ts`. It runs the current app's own actions and overwrites only `electron-purchases.db` and `purchases-golden.json`; run it only on purpose.
 - Regenerate the sales fixtures: `bun run scripts/make-sales-fixtures.ts`. It runs the current app's own actions and
   overwrites only `electron-sales.db` and `sales-golden.json`; run it only on purpose.
+- Regenerate the dashboard fixtures: `bun run scripts/make-dashboard-fixtures.ts`. It runs the current app's own actions and
+  overwrites only `electron-dashboard.db` and `dashboard-golden.json`; run it only on purpose.
 - A new command needs three entries: `collect_commands!` in `lib.rs`, `AppManifest` in `build.rs` and `allow-<command>` in `capabilities/main.json` (`tests/commands_acl.rs` checks this).
 
 Only `src/lib/backend.ts` may import `@tauri-apps/api` or `src/lib/bindings.ts`.
