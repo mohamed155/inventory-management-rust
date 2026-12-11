@@ -6,8 +6,13 @@ import type {
   CustomerPick,
   Customer_Serialize as CustomerDto,
   BatchWithProduct_Serialize as BatchWithProductDto,
+  ExpiredBatch,
+  ExpiringBatch,
   Inventory as InventoryBinding,
   NewUser,
+  LowStockProduct,
+  MonthlyPoint,
+  OverduePayments,
   Page as IpcPage,
   PurchaseInput_Deserialize as PurchaseInput,
   PurchaseListParams_Deserialize as PurchaseListParams,
@@ -35,6 +40,7 @@ import type {
   CustomerSale as CustomerSaleDto,
   StockRow_Serialize as StockRowDto,
   UserUpdate,
+  UpcomingPayment_Serialize as UpcomingPaymentDto,
 } from './bindings.ts';
 export type {
   AppError,
@@ -43,9 +49,14 @@ export type {
   CustomerPick,
   Customer_Serialize as CustomerDto,
   BatchWithProduct_Serialize as BatchWithProductDto,
+  ExpiredBatch,
+  ExpiringBatch,
   ErrorCode,
   Inventory as InventoryDto,
   NewUser,
+  LowStockProduct,
+  MonthlyPoint,
+  OverduePayments,
   Page as IpcPage,
   PurchaseInput_Deserialize as PurchaseInput,
   PurchaseListParams_Deserialize as PurchaseListParams,
@@ -75,6 +86,7 @@ export type {
   CustomerSale as CustomerSaleDto,
   StockRow_Serialize as StockRowDto,
   UserUpdate,
+  UpcomingPayment_Serialize as UpcomingPaymentDto,
 } from './bindings.ts';
 export type { SaleSort } from './bindings.ts';
 export type Inventory = Omit<InventoryBinding, 'createdAt' | 'updatedAt'> & {
@@ -125,53 +137,30 @@ export interface BackendApi {
   deleteInventory: (id: string) => Promise<IpcResponse<void>>;
 
   // dashboard actions
-  getDueFromCustomers: (inventoryId: string) => Promise<IpcResponse<number>>;
-  getDueToProviders: (inventoryId: string) => Promise<IpcResponse<number>>;
-  getTotalProfit: (inventoryId: string) => Promise<IpcResponse<number>>;
+  getDueFromCustomers: (inventoryId: string) => Promise<IpcResponse<number | null>>;
+  getDueToProviders: (inventoryId: string) => Promise<IpcResponse<number | null>>;
+  getTotalProfit: (inventoryId: string) => Promise<IpcResponse<number | null>>;
   getTotalPurchasesAmount: (
     inventoryId: string,
-  ) => Promise<IpcResponse<number>>;
-  getTotalSalesAmount: (inventoryId: string) => Promise<IpcResponse<number>>;
+  ) => Promise<IpcResponse<number | null>>;
+  getTotalSalesAmount: (inventoryId: string) => Promise<IpcResponse<number | null>>;
   getAllOverduePayments: (
     inventoryId: string,
-  ) => Promise<IpcResponse<{ totalRemainingAmount: number; count: number }>>;
+  ) => Promise<IpcResponse<OverduePayments>>;
   getExpiringProducts: (
     inventoryId: string,
-    days?: number,
-  ) => Promise<
-    IpcResponse<{ name: string; expirationDate: string; quantity: number }[]>
-  >;
+    days: number,
+  ) => Promise<IpcResponse<ExpiringBatch[]>>;
+  getExpiredProducts: (inventoryId: string) => Promise<IpcResponse<ExpiredBatch[]>>;
   getLowStockProducts: (
     inventoryId: string,
-    threshold?: number,
-  ) => Promise<IpcResponse<{ name: string; totalQuantity: number }[]>>;
-  getTopUpcomingPayingCustomers: (inventoryId: string) => Promise<
-    IpcResponse<
-      {
-        name: string;
-        phone: string;
-        payDueDate: string;
-        amountDue: number;
-      }[]
-    >
-  >;
-  getTopUpcomingPayingProviders: (inventoryId: string) => Promise<
-    IpcResponse<
-      {
-        name: string;
-        phone: string;
-        payDueDate: string;
-        amountDue: number;
-      }[]
-    >
-  >;
+    threshold: number,
+  ) => Promise<IpcResponse<LowStockProduct[]>>;
+  getTopUpcomingPayingCustomers: (inventoryId: string) => Promise<IpcResponse<UpcomingPaymentDto[]>>;
+  getTopUpcomingPayingProviders: (inventoryId: string) => Promise<IpcResponse<UpcomingPaymentDto[]>>;
   getMonthlyChartData: (
     inventoryId: string,
-  ) => Promise<
-    IpcResponse<
-      { month: string; sales: number; purchases: number; profit: number }[]
-    >
-  >;
+  ) => Promise<IpcResponse<MonthlyPoint[]>>;
 
   // users actions
   getUsers: () => Promise<IpcResponse<SafeUser[]>>;
@@ -489,15 +478,28 @@ export const backend: BackendApi = {
     wrapCommandResult(commands.getSaleItems(saleId)),
   getSalesByCustomerId: (inventoryId, customerId) =>
     wrapCommandResult(commands.getCustomerSales(inventoryId, customerId)),
-  getDueFromCustomers: rejectNotImplemented,
-  getDueToProviders: rejectNotImplemented,
-  getTotalProfit: rejectNotImplemented,
-  getTotalPurchasesAmount: rejectNotImplemented,
-  getTotalSalesAmount: rejectNotImplemented,
-  getAllOverduePayments: rejectNotImplemented,
-  getExpiringProducts: rejectNotImplemented,
-  getLowStockProducts: rejectNotImplemented,
-  getTopUpcomingPayingCustomers: rejectNotImplemented,
-  getTopUpcomingPayingProviders: rejectNotImplemented,
-  getMonthlyChartData: rejectNotImplemented,
+  getDueFromCustomers: (inventoryId) =>
+    wrapCommandResult(commands.getDueFromCustomers(inventoryId)),
+  getDueToProviders: (inventoryId) =>
+    wrapCommandResult(commands.getDueToProviders(inventoryId)),
+  getTotalProfit: (inventoryId) =>
+    wrapCommandResult(commands.getTotalProfit(inventoryId)),
+  getTotalPurchasesAmount: (inventoryId) =>
+    wrapCommandResult(commands.getTotalPurchasesAmount(inventoryId)),
+  getTotalSalesAmount: (inventoryId) =>
+    wrapCommandResult(commands.getTotalSalesAmount(inventoryId)),
+  getAllOverduePayments: (inventoryId) =>
+    wrapCommandResult(commands.getAllOverduePayments(inventoryId)),
+  getExpiringProducts: (inventoryId, days) =>
+    wrapCommandResult(commands.getExpiringProducts(inventoryId, days)),
+  getExpiredProducts: (inventoryId) =>
+    wrapCommandResult(commands.getExpiredProducts(inventoryId)),
+  getLowStockProducts: (inventoryId, threshold) =>
+    wrapCommandResult(commands.getLowStockProducts(inventoryId, threshold)),
+  getTopUpcomingPayingCustomers: (inventoryId) =>
+    wrapCommandResult(commands.getTopUpcomingPayingCustomers(inventoryId)),
+  getTopUpcomingPayingProviders: (inventoryId) =>
+    wrapCommandResult(commands.getTopUpcomingPayingProviders(inventoryId)),
+  getMonthlyChartData: (inventoryId) =>
+    wrapCommandResult(commands.getMonthlyChartData(inventoryId)),
 };

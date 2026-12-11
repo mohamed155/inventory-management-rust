@@ -99,6 +99,7 @@ const bridgeMethods = [
   'getTotalSalesAmount',
   'getAllOverduePayments',
   'getExpiringProducts',
+  'getExpiredProducts',
   'getLowStockProducts',
   'getTopUpcomingPayingCustomers',
   'getTopUpcomingPayingProviders',
@@ -107,17 +108,6 @@ const bridgeMethods = [
 ] as const;
 
 const outOfScopeMethods = [
-  'getDueFromCustomers',
-  'getDueToProviders',
-  'getTotalProfit',
-  'getTotalPurchasesAmount',
-  'getTotalSalesAmount',
-  'getAllOverduePayments',
-  'getExpiringProducts',
-  'getLowStockProducts',
-  'getTopUpcomingPayingCustomers',
-  'getTopUpcomingPayingProviders',
-  'getMonthlyChartData',
   'getAllProductsPaginated',
   'getProductById',
   'getProductBatchById',
@@ -163,6 +153,59 @@ describe('backend adapter', () => {
       { username: 'ada', password: 'secret' },
       undefined,
     );
+  });
+
+  it('wires dashboard methods to their generated commands with their result shapes', async () => {
+    const inventoryId = 'inventory-1';
+    const results = [
+      125,
+      80,
+      30,
+      12,
+      8,
+      { totalRemainingAmount: 20, count: 2 },
+      [{ name: 'Tea', expirationDate: '2026-12-11T00:00:00.000Z', quantity: 3 }],
+      [{ name: 'Coffee', expirationDate: '2026-12-09T00:00:00.000Z', quantity: 1, daysSinceExpiry: 1 }],
+      [{ name: 'Rice', totalQuantity: 4 }],
+      [{ name: 'Ada Lovelace', phone: null, payDueDate: '2026-12-11T00:00:00.000Z', amountDue: 5, overdue: false }],
+      [{ name: 'Supplier', phone: '123', payDueDate: '2026-12-09T00:00:00.000Z', amountDue: 7, overdue: true }],
+      [{ month: '2026-12', sales: 50, purchases: 20, profit: 10 }],
+    ];
+    for (const result of results) tauri.invoke.mockResolvedValueOnce(result);
+
+    const actual = await Promise.all([
+      backend.getTotalSalesAmount(inventoryId),
+      backend.getTotalPurchasesAmount(inventoryId),
+      backend.getTotalProfit(inventoryId),
+      backend.getDueFromCustomers(inventoryId),
+      backend.getDueToProviders(inventoryId),
+      backend.getAllOverduePayments(inventoryId),
+      backend.getExpiringProducts(inventoryId, 30),
+      backend.getExpiredProducts(inventoryId),
+      backend.getLowStockProducts(inventoryId, 5),
+      backend.getTopUpcomingPayingCustomers(inventoryId),
+      backend.getTopUpcomingPayingProviders(inventoryId),
+      backend.getMonthlyChartData(inventoryId),
+    ]);
+
+    expect(actual).toEqual(results.map((data) => ({ success: true, data })));
+    const expectedCommands = [
+      ['get_total_sales_amount', { inventoryId }],
+      ['get_total_purchases_amount', { inventoryId }],
+      ['get_total_profit', { inventoryId }],
+      ['get_due_from_customers', { inventoryId }],
+      ['get_due_to_providers', { inventoryId }],
+      ['get_all_overdue_payments', { inventoryId }],
+      ['get_expiring_products', { inventoryId, days: 30 }],
+      ['get_expired_products', { inventoryId }],
+      ['get_low_stock_products', { inventoryId, threshold: 5 }],
+      ['get_top_upcoming_paying_customers', { inventoryId }],
+      ['get_top_upcoming_paying_providers', { inventoryId }],
+      ['get_monthly_chart_data', { inventoryId }],
+    ] as const;
+    expectedCommands.forEach(([command, args], index) => {
+      expect(tauri.invoke).toHaveBeenNthCalledWith(index + 1, command, args, undefined);
+    });
   });
 
   it('maps rejected AppErrors and unknown command failures to translated BackendErrors', async () => {

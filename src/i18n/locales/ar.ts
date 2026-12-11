@@ -62,7 +62,11 @@ export default {
   'Expiration Date is required': 'تاريخ انتهاء الصلاحية مطلوب',
   'Expire Date': 'تاريخ انتهاء الصلاحية',
   Expired: 'منتهي الصلاحية',
+  'Expired products': 'منتجات منتهية الصلاحية',
+  'Expiry warning and low stock threshold must be whole numbers of 0 or more':
+    'يجب أن يكون تحذير انتهاء الصلاحية وحد المخزون المنخفض أعدادًا صحيحة تساوي 0 أو أكثر',
   Expires: 'ينتهي',
+  ago: 'مضت',
   'Failed to delete purchase': 'فشل حذف المشتريات',
   'Failed to load purchase': 'فشل تحميل المشتريات',
   'Failed to load sale': 'فشل تحميل المبيعة',

@@ -1,11 +1,22 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { stubBackend } from '../../setup/backend.ts';
-import { BackendError, type BackendErrorCode } from '@/lib/backend-errors.ts';
+import { BackendError } from '@/lib/backend-errors.ts';
+import i18n from 'i18next';
+import ar from '../../../src/i18n/locales/ar.ts';
+import en from '../../../src/i18n/locales/en.ts';
 
 const ok = <T>(data: T) => ({ success: true as const, data });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+beforeAll(async () => {
+  await i18n.init({
+    resources: { en: { translation: en }, ar: { translation: ar } },
+    lng: 'en',
+    fallbackLng: 'en',
+  });
 });
 
 describe('dashboard service', () => {
@@ -99,15 +110,9 @@ describe('dashboard service', () => {
         daysSinceExpiry: 1,
       }])),
     });
-    const service = await import('../../../src/services/dashboard.ts');
-    const getExpiredProducts = (service as unknown as {
-      getExpiredProducts: () => Promise<Array<{
-        name: string;
-        expirationDate: Date | string;
-        quantity: number;
-        daysSinceExpiry: number;
-      }>>;
-    }).getExpiredProducts;
+    const { getExpiredProducts } = await import(
+      '../../../src/services/dashboard.ts'
+    );
     const [product] = await getExpiredProducts();
 
     expect(mock.getExpiredProducts).toHaveBeenCalledWith('');
@@ -116,7 +121,7 @@ describe('dashboard service', () => {
   });
 
   it('preserves a translated invalid dashboard setting backend error', async () => {
-    const code = 'INVALID_DASHBOARD_SETTING' as BackendErrorCode;
+    const code = 'INVALID_DASHBOARD_SETTING';
     const error = new BackendError(code, 'days');
     const mock = stubBackend({
       getExpiringProducts: vi.fn().mockRejectedValue(error),
@@ -153,8 +158,7 @@ describe('dashboard service', () => {
     const { getTopUpcomingPayingCustomers } = await import(
       '../../../src/services/dashboard.ts'
     );
-    const [customerResult] = await getTopUpcomingPayingCustomers();
-    const customer = customerResult as typeof customerResult & { overdue: boolean };
+    const [customer] = await getTopUpcomingPayingCustomers();
     expect(mock.getTopUpcomingPayingCustomers).toHaveBeenCalledOnce();
     expect(customer.payDueDate).toBeInstanceOf(Date);
     expect(customer.phone).toBeNull();
@@ -171,8 +175,7 @@ describe('dashboard service', () => {
     const { getTopUpcomingPayingProviders } = await import(
       '../../../src/services/dashboard.ts'
     );
-    const [providerResult] = await getTopUpcomingPayingProviders();
-    const provider = providerResult as typeof providerResult & { overdue: boolean };
+    const [provider] = await getTopUpcomingPayingProviders();
     expect(mock.getTopUpcomingPayingProviders).toHaveBeenCalledOnce();
     expect(provider.payDueDate).toBeInstanceOf(Date);
     expect(provider.phone).toBeNull();

@@ -2,10 +2,7 @@ import i18n from 'i18next';
 import { beforeAll, describe, expect, it } from 'vitest';
 import ar from '../../../src/i18n/locales/ar.ts';
 import en from '../../../src/i18n/locales/en.ts';
-import {
-  BackendError,
-  type BackendErrorCode,
-} from '../../../src/lib/backend-errors.ts';
+import { BackendError } from '../../../src/lib/backend-errors.ts';
 
 beforeAll(async () => {
   await i18n.init({
@@ -42,6 +39,17 @@ describe('purchase backend error translations', () => {
   ] as const)('%s has its %s translation', async (code, language, message) => {
     await i18n.changeLanguage(language);
 
-    expect(new BackendError(code as BackendErrorCode).message).toBe(message);
+    expect(new BackendError(code).message).toBe(message);
+  });
+
+  it.each([
+    ['en', 'Expiry warning and low stock threshold must be whole numbers of 0 or more'],
+    ['ar', 'يجب أن يكون تحذير انتهاء الصلاحية وحد المخزون المنخفض أعدادًا صحيحة تساوي 0 أو أكثر'],
+  ] as const)('INVALID_DASHBOARD_SETTING has its %s translation', async (language, message) => {
+    await i18n.changeLanguage(language);
+
+    expect(
+      new BackendError('INVALID_DASHBOARD_SETTING', 'days').message,
+    ).toBe(message);
   });
 });

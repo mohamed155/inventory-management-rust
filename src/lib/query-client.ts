@@ -7,13 +7,16 @@ import '@/i18n/i18n.ts';
 const isNotImplemented = (error: unknown) =>
   error instanceof BackendError && error.code === 'NOT_IMPLEMENTED';
 
+const isInvalidDashboardSetting = (error: unknown) =>
+  error instanceof BackendError && error.code === 'INVALID_DASHBOARD_SETTING';
+
 const showDatabaseError = (error: Error) => {
   toast.error(i18n.t('Database error'), { description: error.message });
 };
 
 /** A page that is not ported yet opens with empty widgets: loading it is not an error to report. */
 const onQueryError = (error: Error) => {
-  if (isNotImplemented(error)) return;
+  if (isNotImplemented(error) || isInvalidDashboardSetting(error)) return;
   showDatabaseError(error);
 };
 
@@ -33,7 +36,9 @@ export const createAppQueryClient = () =>
     defaultOptions: {
       queries: {
         retry: (failureCount, error) =>
-          !isNotImplemented(error) && failureCount < 3,
+          !isNotImplemented(error) &&
+          !isInvalidDashboardSetting(error) &&
+          failureCount < 3,
       },
     },
   });

@@ -90,7 +90,7 @@ separate "Expired" group for expired batches that still have stock.
 ### Implementation for User Story 1
 
 - [ ] T011 [US1] Implement the expiring and expired core functions in `src-tauri/src/dashboard/dates.rs` per data-model.md "Figures" (`expiring`, `expired`) and research R1/R3: one SQL read of the inventory's batches with an expiration date and quantity > 0 with the product name, after `validate_setting`, then filter, order and compute `daysSinceExpiry` in Rust on local dates (`checked_add_days` overflow → no upper end); data-model.md `ProductBatch.expirationDate` read through `time::parse_db`; quantities that do not fit 32 bits → `INTERNAL`, so T009 passes
-- [ ] T012 [US1] In `src/services/dashboard.ts`, hydrate `expirationDate` for both lists, add `getExpiredProducts()` with its query key, and remove the temporary casts for them; in `src/pages/dashboard.tsx`, add the Expired group per plan.md (same layout as the expiring entries, logical properties, shown only when non-empty) and show the error message in place of the expiring list when its request fails; in `src/lib/query-client.ts`, make `INVALID_DASHBOARD_SETTING` neither retry nor show the global "Database error" toast, since the page shows the message itself (red test first in `tests/unit/lib/query-client.test.tsx`); add `Expired products`, `Expired` and `ago` to `tests/unit/lib/i18n-keys.test.ts`, `src/i18n/locales/en.ts` and `src/i18n/locales/ar.ts` with plan.md's Arabic, so T010 passes
+- [X] T012 [US1] In `src/services/dashboard.ts`, hydrate `expirationDate` for both lists, add `getExpiredProducts()` with its query key, and remove the temporary casts for them; in `src/pages/dashboard.tsx`, add the Expired group per plan.md (same layout as the expiring entries, logical properties, shown only when non-empty) and show the error message in place of the expiring list when its request fails; in `src/lib/query-client.ts`, make `INVALID_DASHBOARD_SETTING` neither retry nor show the global "Database error" toast, since the page shows the message itself (red test first in `tests/unit/lib/query-client.test.tsx`); add `Expired products`, `Expired` and `ago` to `tests/unit/lib/i18n-keys.test.ts`, `src/i18n/locales/en.ts` and `src/i18n/locales/ar.ts` with plan.md's Arabic, so T010 passes
 
 **Checkpoint**: expiring and expired stock show on the Dashboard by local day.
 
@@ -111,7 +111,7 @@ lowest total first, ties by name.
 ### Implementation for User Story 2
 
 - [ ] T015 [US2] Implement the stock-alerts core function in `src-tauri/src/dashboard/figures.rs` per data-model.md "Figures" (`stock alerts`) and research R3: products `LEFT JOIN` batches, `COALESCE(SUM(quantity), 0) <= ?` with the validated threshold bound as `REAL`, ordered by total, name, id, so T013 passes
-- [ ] T016 [US2] In `src/services/dashboard.ts`, remove the temporary cast for the stock alerts; in `src/pages/dashboard.tsx`, show the error message in place of the stock alerts when their request fails, so T014 passes
+- [X] T016 [US2] In `src/services/dashboard.ts`, remove the temporary cast for the stock alerts; in `src/pages/dashboard.tsx`, show the error message in place of the stock alerts when their request fails, so T014 passes
 
 **Checkpoint**: both inventory alert lists work; US1 + US2 make the MVP.
 
@@ -132,7 +132,7 @@ amount due and an `overdue` flag from the backend.
 ### Implementation for User Story 3
 
 - [ ] T019 [US3] Implement both top-5 core functions in `src-tauri/src/dashboard/figures.rs` per data-model.md "Figures" (`top customers`, `top providers`) and research R3: unpaid records grouped by customer or provider id with `MIN(instant_ms(payDueDate))` and `SUM(remaining)`, ordered by that instant, name, id, `LIMIT 5`; `payDueDate` returned in the bridge form; `overdue` from `dates::is_overdue`, so T017 passes
-- [ ] T020 [US3] In `src/services/dashboard.ts`, hydrate `payDueDate` for both lists and remove their temporary casts; in `src/pages/dashboard.tsx`, replace the page's `new Date(payDueDate) < new Date()` with the row's `overdue` (FR-004), so T018 passes
+- [X] T020 [US3] In `src/services/dashboard.ts`, hydrate `payDueDate` for both lists and remove their temporary casts; in `src/pages/dashboard.tsx`, replace the page's `new Date(payDueDate) < new Date()` with the row's `overdue` (FR-004), so T018 passes
 
 **Checkpoint**: every Dashboard figure comes from the new backend.
 

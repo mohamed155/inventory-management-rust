@@ -15,7 +15,7 @@ const toast = vi.hoisted(() => ({
 vi.mock('sonner', () => ({ toast }));
 import { stubBackend } from '../../setup/backend.ts';
 import { createAppQueryClient } from '@/lib/query-client.ts';
-import { BackendError, type BackendErrorCode } from '@/lib/backend-errors.ts';
+import { BackendError } from '@/lib/backend-errors.ts';
 import Dashboard from '@/pages/dashboard.tsx';
 import i18n from 'i18next';
 import '@/i18n/i18n.ts';
@@ -32,7 +32,7 @@ const dashboardMethods = [
 const rejectedMethod = () =>
   Promise.reject(new BackendError('NOT_IMPLEMENTED'));
 const invalidSetting = (detail: string) =>
-  new BackendError('INVALID_DASHBOARD_SETTING' as BackendErrorCode, detail);
+  new BackendError('INVALID_DASHBOARD_SETTING', detail);
 
 const renderDashboard = (queryClient = createAppQueryClient()) => {
   render(

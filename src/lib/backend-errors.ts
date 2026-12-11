@@ -23,6 +23,8 @@ const errorKeys = {
   DB_BUSY: 'The database is busy, please try again',
   DATABASE: 'Something went wrong, please try again',
   INTERNAL: 'Something went wrong, please try again',
+  INVALID_DASHBOARD_SETTING:
+    'Expiry warning and low stock threshold must be whole numbers of 0 or more',
 } satisfies Record<ErrorCode, string> & Record<string, string>;
 
 export type BackendErrorCode = keyof typeof errorKeys;

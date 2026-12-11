@@ -42,6 +42,13 @@ describe('i18n translation key coverage', () => {
     ['Sale not found in this inventory', 'عملية البيع غير موجودة في هذا المخزن'],
     ['Payment Amount', 'المبلغ المدفوع'],
     ['Expired units to be sold', 'وحدات منتهية الصلاحية سيتم بيعها'],
+    ['Expired products', 'منتجات منتهية الصلاحية'],
+    ['Expired', 'منتهي الصلاحية'],
+    ['ago', 'مضت'],
+    [
+      'Expiry warning and low stock threshold must be whole numbers of 0 or more',
+      'يجب أن يكون تحذير انتهاء الصلاحية وحد المخزون المنخفض أعدادًا صحيحة تساوي 0 أو أكثر',
+    ],
     [
       'New paid amount cannot exceed remaining cost',
       'لا يمكن أن يتجاوز المبلغ المدفوع الجديد التكلفة المتبقية',

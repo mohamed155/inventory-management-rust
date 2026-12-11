@@ -12,6 +12,7 @@ import {
 } from '@/components/ui/alert';
 import { formatDate } from '@/lib/format-date.ts';
 import {
+  getExpiredProducts,
   getExpiringProducts,
   getLowStockProducts,
   getTopUpcomingPayingCustomers,
@@ -27,12 +28,17 @@ function Dashboard() {
   const currency = useCurrentSettings((s) => s.currency);
   const dateFormat = useCurrentSettings((s) => s.dateFormat);
 
-  const { data: expiringProducts } = useQuery({
+  const { data: expiredProducts } = useQuery({
+    queryKey: ['expiredProducts'],
+    queryFn: getExpiredProducts,
+  });
+
+  const { data: expiringProducts, error: expiringProductsError } = useQuery({
     queryKey: ['expiringProducts', expiryWarningDays],
     queryFn: () => getExpiringProducts(expiryWarningDays),
   });
 
-  const { data: lowStockProducts } = useQuery({
+  const { data: lowStockProducts, error: lowStockProductsError } = useQuery({
     queryKey: ['lowStockProducts', lowStockThreshold],
     queryFn: () => getLowStockProducts(lowStockThreshold),
   });
@@ -70,8 +76,30 @@ function Dashboard() {
       </div>
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="flex flex-col gap-4 bg-white rounded-lg p-4 border border-solid">
+          {expiredProducts && expiredProducts.length > 0 && (
+            <section className="flex flex-col gap-4">
+              <h6 className="font-normal">{t('Expired products')}</h6>
+              {expiredProducts.map((product) => (
+                <Alert
+                  key={`${product.name}-${product.expirationDate}`}
+                  className="bg-red-50 border-red-200"
+                >
+                  <AlertTitle>{product.name}</AlertTitle>
+                  <AlertDescription>
+                    {t('Expired')}: {formatDate(product.expirationDate, dateFormat)}
+                  </AlertDescription>
+                  <AlertBadge className="bg-red-100 border-red-200 text-black">
+                    {product.daysSinceExpiry}{' '}
+                    {product.daysSinceExpiry === 1 ? t('day') : t('days')} {t('ago')}
+                  </AlertBadge>
+                </Alert>
+              ))}
+            </section>
+          )}
           <h6 className="font-normal">{t('Products about to expire')}</h6>
-          {expiringProducts?.length === 0 && (
+          {expiringProductsError ? (
+            <p className="text-sm text-destructive">{expiringProductsError.message}</p>
+          ) : expiringProducts?.length === 0 && (
             <p className="text-sm text-muted-foreground">
               {t('No products about to expire')}
             </p>
@@ -100,7 +128,9 @@ function Dashboard() {
         </div>
         <div className="flex flex-col gap-4 bg-white rounded-lg p-4 border border-solid">
           <h6 className="font-normal">{t('Stock alerts')}</h6>
-          {lowStockProducts?.length === 0 && (
+          {lowStockProductsError ? (
+            <p className="text-sm text-destructive">{lowStockProductsError.message}</p>
+          ) : lowStockProducts?.length === 0 && (
             <p className="text-sm text-muted-foreground">
               {t('No stock alerts')}
             </p>
@@ -144,8 +174,7 @@ function Dashboard() {
             </p>
           )}
           {topCustomers?.map((customer) => {
-            const isOverdue = new Date(customer.payDueDate) < new Date();
-            const dueLabel = `${t('Due')}: ${formatDate(customer.payDueDate, dateFormat)}${isOverdue ? ` (${t('Overdue')})` : ''}`;
+            const dueLabel = `${t('Due')}: ${formatDate(customer.payDueDate, dateFormat)}${customer.overdue ? ` (${t('Overdue')})` : ''}`;
             return (
               <Alert
                 key={`${customer.name}-${customer.payDueDate}`}
@@ -172,8 +201,7 @@ function Dashboard() {
             </p>
           )}
           {topProviders?.map((provider) => {
-            const isOverdue = new Date(provider.payDueDate) < new Date();
-            const dueLabel = `${t('Due')}: ${formatDate(provider.payDueDate, dateFormat)}${isOverdue ? ` (${t('Overdue')})` : ''}`;
+            const dueLabel = `${t('Due')}: ${formatDate(provider.payDueDate, dateFormat)}${provider.overdue ? ` (${t('Overdue')})` : ''}`;
             return (
               <Alert
                 key={`${provider.name}-${provider.payDueDate}`}

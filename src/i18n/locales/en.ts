@@ -62,7 +62,11 @@ export default {
   'Expiration Date is required': 'Expiration Date is required',
   'Expire Date': 'Expire Date',
   Expired: 'Expired',
+  'Expired products': 'Expired products',
+  'Expiry warning and low stock threshold must be whole numbers of 0 or more':
+    'Expiry warning and low stock threshold must be whole numbers of 0 or more',
   Expires: 'Expires',
+  ago: 'ago',
   'Failed to delete purchase': 'Failed to delete purchase',
   'Failed to load purchase': 'Failed to load purchase',
   'Failed to load sale': 'Failed to load sale',

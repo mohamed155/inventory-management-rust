@@ -13,14 +13,14 @@ const toast = vi.hoisted(() => ({
 }));
 vi.mock('sonner', () => ({ toast }));
 
-import { BackendError, type BackendErrorCode } from '@/lib/backend-errors.ts';
+import { BackendError } from '@/lib/backend-errors.ts';
 import { createAppQueryClient } from '@/lib/query-client.ts';
 import i18n from 'i18next';
 import '@/i18n/i18n.ts';
 
 const databaseQuery = vi.fn(() => Promise.reject(new BackendError('DATABASE')));
 const invalidDashboardSettingQuery = vi.fn(() =>
-  Promise.reject(new BackendError('INVALID_DASHBOARD_SETTING' as BackendErrorCode, 'days')),
+  Promise.reject(new BackendError('INVALID_DASHBOARD_SETTING', 'days')),
 );
 
 function FailingDatabaseQuery() {

@@ -1,5 +1,10 @@
 import { unwrap } from '@/lib/ipc.ts';
 import { backend } from '@/lib/backend.ts';
+import type {
+  ExpiredBatch,
+  ExpiringBatch,
+  UpcomingPaymentDto,
+} from '@/lib/backend.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 
 const getInventoryId = () =>
@@ -20,6 +25,8 @@ export const dashboardKeys = {
     ['dashboard', 'overduePayments', inventoryId] as const,
   expiringProducts: (inventoryId: string, days?: number) =>
     ['dashboard', 'expiringProducts', inventoryId, days] as const,
+  expiredProducts: (inventoryId: string) =>
+    ['dashboard', 'expiredProducts', inventoryId] as const,
   lowStock: (inventoryId: string, threshold?: number) =>
     ['dashboard', 'lowStock', inventoryId, threshold] as const,
   topPayingCustomers: (inventoryId: string) =>
@@ -48,17 +55,51 @@ export const getDueToProviders = () =>
 export const getAllOverduePayments = () =>
   backend.getAllOverduePayments(getInventoryId()).then(unwrap);
 
-export const getExpiringProducts = (days: number) =>
-  backend.getExpiringProducts(getInventoryId(), days).then(unwrap);
+type ExpiringProduct = Omit<ExpiringBatch, 'expirationDate'> & {
+  expirationDate: Date;
+};
+
+type ExpiredProduct = Omit<ExpiredBatch, 'expirationDate'> & {
+  expirationDate: Date;
+};
+
+type UpcomingPayment = Omit<UpcomingPaymentDto, 'payDueDate'> & {
+  payDueDate: Date;
+};
+
+const hydrateExpirationDates = <T extends { expirationDate: string }>(
+  rows: T[],
+) => rows.map((row) => ({ ...row, expirationDate: new Date(row.expirationDate) }));
+
+const hydratePayDueDates = (rows: UpcomingPaymentDto[]): UpcomingPayment[] =>
+  rows.map((row) => ({ ...row, payDueDate: new Date(row.payDueDate) }));
+
+export const getExpiringProducts = (days: number): Promise<ExpiringProduct[]> =>
+  backend
+    .getExpiringProducts(getInventoryId(), days)
+    .then(unwrap)
+    .then(hydrateExpirationDates);
+
+export const getExpiredProducts = (): Promise<ExpiredProduct[]> =>
+  backend
+    .getExpiredProducts(getInventoryId())
+    .then(unwrap)
+    .then(hydrateExpirationDates);
 
 export const getLowStockProducts = (threshold: number) =>
   backend.getLowStockProducts(getInventoryId(), threshold).then(unwrap);
 
-export const getTopUpcomingPayingCustomers = () =>
-  backend.getTopUpcomingPayingCustomers(getInventoryId()).then(unwrap);
+export const getTopUpcomingPayingCustomers = (): Promise<UpcomingPayment[]> =>
+  backend
+    .getTopUpcomingPayingCustomers(getInventoryId())
+    .then(unwrap)
+    .then(hydratePayDueDates);
 
-export const getTopUpcomingPayingProviders = () =>
-  backend.getTopUpcomingPayingProviders(getInventoryId()).then(unwrap);
+export const getTopUpcomingPayingProviders = (): Promise<UpcomingPayment[]> =>
+  backend
+    .getTopUpcomingPayingProviders(getInventoryId())
+    .then(unwrap)
+    .then(hydratePayDueDates);
 
 export const getMonthlyChartData = () =>
   backend.getMonthlyChartData(getInventoryId()).then(unwrap);
