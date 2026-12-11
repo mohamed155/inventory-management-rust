@@ -118,6 +118,9 @@ function Dashboard() {
                 className="bg-yellow-50 border-yellow-200"
               >
                 <AlertTitle>{product.name}</AlertTitle>
+                <AlertSubtitle>
+                  {product.quantity} {t('units')}
+                </AlertSubtitle>
                 <AlertDescription>
                   {t('Expires')}:{' '}
                   {formatDate(product.expirationDate, dateFormat)}

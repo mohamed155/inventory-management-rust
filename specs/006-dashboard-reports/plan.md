@@ -157,7 +157,7 @@ New message keys (en; Arabic is written in the same change):
 
 `Expired` already exists (`منتهي الصلاحية`, also used on the Inventory page) and is reused unchanged.
 
-The Expired entry follows the expiring entry's layout, with a quantity line added (US1/AC7): title =
+The expiring and Expired entries share one layout, with a quantity line (US1, US1/AC7). Expired: title =
 product name, subtitle = `<quantity> units`, description = `Expired: <date>`, badge = `<n> day(s) ago` built from the existing `day`/`days` keys and `ago`.
 
 **Structure Decision**: one `dashboard/` domain folder. `figures.rs` holds the SQL-only figures and

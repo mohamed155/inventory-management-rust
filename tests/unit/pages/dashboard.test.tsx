@@ -158,6 +158,7 @@ describe('Dashboard', () => {
     expect(screen.getByText('2 units')).toBeTruthy();
     expect(screen.getByText('1 units')).toBeTruthy();
     expect(screen.getByText('Soon Tea')).toBeTruthy();
+    expect(screen.getByText('4 units')).toBeTruthy();
     const expiredHeading = screen.getByText('Expired products');
     const expiringHeading = screen.getByText('Products about to expire');
     expect(expiredHeading.compareDocumentPosition(expiringHeading) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

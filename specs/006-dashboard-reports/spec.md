@@ -33,8 +33,8 @@ This is the sixth spec of the rewrite of the current (Electron) app. It builds o
 status), the 0.005 money tolerance and spec 5's definition of "expired". It moves the eleven dashboard
 figures to the new backend and drives two existing pages: the **Dashboard** and **Reports**. The
 current app is the reference for every behavior, except where this spec names a fix. There are no
-schema changes, the only layout change is the Dashboard's new "Expired" group (D10), and nothing in this
-spec writes to the database.
+schema changes, the only layout changes are on the Dashboard (the new "Expired" group, D10, and the batch
+quantity on each expiring entry), and nothing in this spec writes to the database.
 
 Every figure is scoped to the **active inventory**.
 
@@ -76,7 +76,7 @@ Terms (computed only on the backend, FR-004):
 
 On the Dashboard the user sees the active inventory's batches that expire soon, so they can sell or
 discount them first. Each entry shows the product name, the expiration date, the batch quantity and the
-days left (as today).
+days left. Today the quantity is not shown.
 
 **Why this priority**: Expired stock is lost money; this list is the main reason to open the Dashboard.
 
