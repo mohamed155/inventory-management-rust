@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-due-from-customers"
+description = "Enables the get_due_from_customers command without any pre-configured scope."
+commands.allow = ["get_due_from_customers"]
+
+[[permission]]
+identifier = "deny-get-due-from-customers"
+description = "Denies the get_due_from_customers command without any pre-configured scope."
+commands.deny = ["get_due_from_customers"]

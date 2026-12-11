@@ -51,6 +51,18 @@ export const commands = {
 	deleteSale: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Sale>("delete_sale", { id }, options),
 	getSaleItems: (saleId: string, options?: InvokeOptions) => __TAURI_INVOKE<SaleItemRow_Serialize[]>("get_sale_items", { saleId }, options),
 	getCustomerSales: (inventoryId: string, customerId: string, options?: InvokeOptions) => __TAURI_INVOKE<CustomerSale[]>("get_customer_sales", { inventoryId, customerId }, options),
+	getTotalSalesAmount: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("get_total_sales_amount", { inventoryId }, options),
+	getTotalPurchasesAmount: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("get_total_purchases_amount", { inventoryId }, options),
+	getTotalProfit: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("get_total_profit", { inventoryId }, options),
+	getDueFromCustomers: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("get_due_from_customers", { inventoryId }, options),
+	getDueToProviders: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("get_due_to_providers", { inventoryId }, options),
+	getAllOverduePayments: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<OverduePayments>("get_all_overdue_payments", { inventoryId }, options),
+	getExpiringProducts: (inventoryId: string, days: number | null, options?: InvokeOptions) => __TAURI_INVOKE<ExpiringBatch[]>("get_expiring_products", { inventoryId, days }, options),
+	getExpiredProducts: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<ExpiredBatch[]>("get_expired_products", { inventoryId }, options),
+	getLowStockProducts: (inventoryId: string, threshold: number | null, options?: InvokeOptions) => __TAURI_INVOKE<LowStockProduct[]>("get_low_stock_products", { inventoryId, threshold }, options),
+	getTopUpcomingPayingCustomers: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<UpcomingPayment_Serialize[]>("get_top_upcoming_paying_customers", { inventoryId }, options),
+	getTopUpcomingPayingProviders: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<UpcomingPayment_Serialize[]>("get_top_upcoming_paying_providers", { inventoryId }, options),
+	getMonthlyChartData: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<MonthlyPoint[]>("get_monthly_chart_data", { inventoryId }, options),
 	platform: (options?: InvokeOptions) => __TAURI_INVOKE<PlatformValue>("platform", undefined, options),
 	isMaximized: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_maximized", undefined, options),
 	restoreWindow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_window", undefined, options),
@@ -216,7 +228,22 @@ export type DayRange = {
 };
 
 /**  Stable error codes returned across the backend boundary. */
-export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "CUSTOMER_NOT_IN_INVENTORY" | "SALE_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "DB_BUSY" | "DATABASE" | "INTERNAL";
+export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "CUSTOMER_NOT_IN_INVENTORY" | "SALE_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "DB_BUSY" | "DATABASE" | "INVALID_DASHBOARD_SETTING" | "INTERNAL";
+
+/**  A product batch whose expiration date has passed. */
+export type ExpiredBatch = {
+	name: string,
+	expirationDate: string,
+	quantity: number,
+	daysSinceExpiry: number,
+};
+
+/**  A product batch expiring within the configured window. */
+export type ExpiringBatch = {
+	name: string,
+	expirationDate: string,
+	quantity: number,
+};
 
 /**  An inventory returned across the IPC boundary. */
 export type Inventory = {
@@ -224,6 +251,20 @@ export type Inventory = {
 	name: string,
 	createdAt: string,
 	updatedAt: string,
+};
+
+/**  A product whose total stock is at or below the configured threshold. */
+export type LowStockProduct = {
+	name: string,
+	totalQuantity: number,
+};
+
+/**  Paid amounts and gross profit for one local calendar month. */
+export type MonthlyPoint = {
+	month: string,
+	sales: number | null,
+	purchases: number | null,
+	profit: number | null,
 };
 
 /**  New user fields accepted by the create command. */
@@ -245,6 +286,12 @@ export type NewUser_Serialize = {
 	username: string,
 	password: string,
 	role: string | null,
+};
+
+/**  Total remaining balance and count of overdue sales. */
+export type OverduePayments = {
+	totalRemainingAmount: number | null,
+	count: number,
 };
 
 /**  A page of results and its total count. */
@@ -893,6 +940,27 @@ export type StockRow_Serialize = {
 	expirationDate: string | null,
 	createdAt: string,
 	totalQuantity: number,
+};
+
+/**  A customer or provider with an upcoming unpaid balance. */
+export type UpcomingPayment = UpcomingPayment_Serialize | UpcomingPayment_Deserialize;
+
+/**  A customer or provider with an upcoming unpaid balance. */
+export type UpcomingPayment_Deserialize = {
+	name: string,
+	phone?: string | null,
+	payDueDate: string,
+	amountDue: number | null,
+	overdue: boolean,
+};
+
+/**  A customer or provider with an upcoming unpaid balance. */
+export type UpcomingPayment_Serialize = {
+	name: string,
+	phone: string | null,
+	payDueDate: string,
+	amountDue: number | null,
+	overdue: boolean,
 };
 
 /**  User fields accepted by a partial update. */

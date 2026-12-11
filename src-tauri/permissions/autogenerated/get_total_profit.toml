@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-total-profit"
+description = "Enables the get_total_profit command without any pre-configured scope."
+commands.allow = ["get_total_profit"]
+
+[[permission]]
+identifier = "deny-get-total-profit"
+description = "Denies the get_total_profit command without any pre-configured scope."
+commands.deny = ["get_total_profit"]

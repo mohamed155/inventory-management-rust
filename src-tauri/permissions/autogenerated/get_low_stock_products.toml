@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-low-stock-products"
+description = "Enables the get_low_stock_products command without any pre-configured scope."
+commands.allow = ["get_low_stock_products"]
+
+[[permission]]
+identifier = "deny-get-low-stock-products"
+description = "Denies the get_low_stock_products command without any pre-configured scope."
+commands.deny = ["get_low_stock_products"]

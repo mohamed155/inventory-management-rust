@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-total-purchases-amount"
+description = "Enables the get_total_purchases_amount command without any pre-configured scope."
+commands.allow = ["get_total_purchases_amount"]
+
+[[permission]]
+identifier = "deny-get-total-purchases-amount"
+description = "Denies the get_total_purchases_amount command without any pre-configured scope."
+commands.deny = ["get_total_purchases_amount"]

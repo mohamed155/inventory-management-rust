@@ -4,6 +4,7 @@ use tauri::Manager;
 
 pub mod contacts;
 pub mod customers;
+pub mod dashboard;
 pub mod db;
 pub mod error;
 pub mod inventories;
@@ -65,6 +66,18 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         sales::commands::delete_sale,
         sales::commands::get_sale_items,
         sales::commands::get_customer_sales,
+        dashboard::commands::get_total_sales_amount,
+        dashboard::commands::get_total_purchases_amount,
+        dashboard::commands::get_total_profit,
+        dashboard::commands::get_due_from_customers,
+        dashboard::commands::get_due_to_providers,
+        dashboard::commands::get_all_overdue_payments,
+        dashboard::commands::get_expiring_products,
+        dashboard::commands::get_expired_products,
+        dashboard::commands::get_low_stock_products,
+        dashboard::commands::get_top_upcoming_paying_customers,
+        dashboard::commands::get_top_upcoming_paying_providers,
+        dashboard::commands::get_monthly_chart_data,
         shell::platform,
         shell::is_maximized,
         shell::restore_window,

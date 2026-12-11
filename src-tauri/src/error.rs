@@ -26,6 +26,7 @@ pub enum ErrorCode {
     NotImplemented,
     DbBusy,
     Database,
+    InvalidDashboardSetting,
     Internal,
 }
 
