@@ -155,6 +155,8 @@ describe('Dashboard', () => {
     expect(screen.getByText('Expired: 09/12/2026')).toBeTruthy();
     expect(screen.getByText('1 day ago')).toBeTruthy();
     expect(screen.getByText('3 days ago')).toBeTruthy();
+    expect(screen.getByText('2 units')).toBeTruthy();
+    expect(screen.getByText('1 units')).toBeTruthy();
     expect(screen.getByText('Soon Tea')).toBeTruthy();
     const expiredHeading = screen.getByText('Expired products');
     const expiringHeading = screen.getByText('Products about to expire');
