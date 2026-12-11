@@ -68,7 +68,7 @@ comparison through `instant_ms`; no rounding of money (R5); values bound as para
 fixed column names formatted into SQL; `unwrap`/`expect` forbidden outside tests.
 
 **Scale/Scope**: up to tens of thousands of sales and purchases and a few thousand batches per
-inventory. 12 commands, 1 new error code, 4 new message keys.
+inventory. 12 commands, 1 new error code, 3 new message keys (and the existing `Expired`).
 
 ## Constitution Check
 
@@ -82,7 +82,7 @@ inventory. 12 commands, 1 new error code, 4 new message keys.
 | **IV. Typed IPC Contract** | 12 commands in `bindings.ts`; closed result types; `INVALID_DASHBOARD_SETTING` with `detail`; dates as ISO strings, hydrated in the service; money stays `REAL`, unrounded (R5) | ✅ (pages still import Prisma types where they did: spec 1 deviation) |
 | **V. Transactional Integrity, Safe Rust** | Read-only: each figure is one statement or one read pass; all values bound; the date helper formats only fixed column names | ✅ |
 | **VI. Test-First Parity** (NON-NEGOTIABLE) | Fixtures and golden output first; translated tests, rules and golden replay written red before the module; frontend tests red before the service, adapter and page changes | ✅ |
-| **VII. i18n and RTL** | 4 new keys in en and ar; the Expired group reuses the existing alert layout and logical properties; manual RTL check (quickstart §3.8) | ✅ |
+| **VII. i18n and RTL** | 3 new keys in en and ar; the Expired group reuses the existing alert layout and logical properties; manual RTL check (quickstart §3.8) | ✅ |
 | **VIII. Lightweight** | No new dependencies; `chrono-tz` rejected (R1) | ✅ |
 
 **Gate result (pre-research)**: PASS.
@@ -125,7 +125,8 @@ src-tauri/
 └── tests/
     ├── fixtures/electron-dashboard.db, dashboard-golden.json   # NEW (R7)
     ├── common/mod.rs              # + fixed-offset and two-season converters, dashboard seed helpers
-    ├── dashboard.rs               # NEW: translated tests + rules + time zones + validation + plans
+    ├── dashboard.rs               # NEW: shared helpers, SQL figures, validation, plans
+    ├── dashboard_dates.rs         # NEW: expiring, expired and monthly, by local date
     └── dashboard_fixture.rs       # NEW: golden replay, SC-003 consistency with specs 4 and 5
 
 scripts/
@@ -151,12 +152,13 @@ New message keys (en; Arabic is written in the same change):
 | Key | Arabic |
 |-----|--------|
 | `Expired products` | `منتجات منتهية الصلاحية` |
-| `Expired` | `انتهت` |
 | `ago` | `مضت` |
 | `Expiry warning and low stock threshold must be whole numbers of 0 or more` | `يجب أن يكون تحذير انتهاء الصلاحية وحد المخزون المنخفض أعدادًا صحيحة تساوي 0 أو أكثر` |
 
-The Expired entry follows the expiring entry's layout: title = product name, description =
-`Expired: <date>`, badge = `<n> day(s) ago` built from the existing `day`/`days` keys and `ago`.
+`Expired` already exists (`منتهي الصلاحية`, also used on the Inventory page) and is reused unchanged.
+
+The Expired entry follows the expiring entry's layout, with a quantity line added (US1/AC7): title =
+product name, subtitle = `<quantity> units`, description = `Expired: <date>`, badge = `<n> day(s) ago` built from the existing `day`/`days` keys and `ago`.
 
 **Structure Decision**: one `dashboard/` domain folder. `figures.rs` holds the SQL-only figures and
 `dates.rs` holds the figures that need local dates and `is_overdue`, which `figures.rs` calls, so the
