@@ -223,3 +223,12 @@ Each changed test carries a comment naming the D-number.
 - `EXPLAIN QUERY PLAN` tests pin index use for: the cost subquery (`PurchaseItem(batchId)`), the gross
   subqueries (`SaleItem(saleId)`, `PurchaseItem(purchaseId)`), and the inventory filters.
 - The manual timing check (quickstart §4) compares both apps on the same copy.
+
+## R10. List keys on the Dashboard
+
+The current app keys its rows by name and date (or by name). Two batches of one product with the same
+expiration date, two products with one name, or two customers with one name and due date then share a
+key, and React can keep a row that a refetch removed (seen after a refetch and after an inventory
+switch). The results carry no ids (the contract is closed), so every row's key now ends with its
+position in the list. Rows hold no state, so reusing them by position is safe. This is a deliberate
+difference from the current app, checked in `tests/unit/pages/dashboard.test.tsx` (T033).

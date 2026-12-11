@@ -79,9 +79,9 @@ function Dashboard() {
           {expiredProducts && expiredProducts.length > 0 && (
             <section className="flex flex-col gap-4">
               <h6 className="font-normal">{t('Expired products')}</h6>
-              {expiredProducts.map((product) => (
+              {expiredProducts.map((product, index) => (
                 <Alert
-                  key={`${product.name}-${product.expirationDate}`}
+                  key={`${product.name}-${product.expirationDate}-${index}`}
                   className="bg-red-50 border-red-200"
                 >
                   <AlertTitle>{product.name}</AlertTitle>
@@ -107,14 +107,14 @@ function Dashboard() {
               {t('No products about to expire')}
             </p>
           )}
-          {expiringProducts?.map((product) => {
+          {expiringProducts?.map((product, index) => {
             const daysLeft = Math.ceil(
               (new Date(product.expirationDate).getTime() - Date.now()) /
                 (1000 * 60 * 60 * 24),
             );
             return (
               <Alert
-                key={`${product.name}-${product.expirationDate}`}
+                key={`${product.name}-${product.expirationDate}-${index}`}
                 className="bg-yellow-50 border-yellow-200"
               >
                 <AlertTitle>{product.name}</AlertTitle>
@@ -141,11 +141,11 @@ function Dashboard() {
               {t('No stock alerts')}
             </p>
           )}
-          {lowStockProducts?.map((product) => {
+          {lowStockProducts?.map((product, index) => {
             const isOutOfStock = product.totalQuantity === 0;
             return (
               <Alert
-                key={product.name}
+                key={`${product.name}-${index}`}
                 className={
                   isOutOfStock
                     ? 'bg-red-50 border-red-200'
@@ -179,11 +179,11 @@ function Dashboard() {
               {t('No upcoming customer payments')}
             </p>
           )}
-          {topCustomers?.map((customer) => {
+          {topCustomers?.map((customer, index) => {
             const dueLabel = `${t('Due')}: ${formatDate(customer.payDueDate, dateFormat)}${customer.overdue ? ` (${t('Overdue')})` : ''}`;
             return (
               <Alert
-                key={`${customer.name}-${customer.payDueDate}`}
+                key={`${customer.name}-${customer.payDueDate}-${index}`}
                 className="bg-red-50 border-red-200"
               >
                 <AlertTitle>{customer.name}</AlertTitle>
@@ -206,11 +206,11 @@ function Dashboard() {
               {t('No upcoming provider payments')}
             </p>
           )}
-          {topProviders?.map((provider) => {
+          {topProviders?.map((provider, index) => {
             const dueLabel = `${t('Due')}: ${formatDate(provider.payDueDate, dateFormat)}${provider.overdue ? ` (${t('Overdue')})` : ''}`;
             return (
               <Alert
-                key={`${provider.name}-${provider.payDueDate}`}
+                key={`${provider.name}-${provider.payDueDate}-${index}`}
                 className="bg-red-50 border-red-200"
               >
                 <AlertTitle>{provider.name}</AlertTitle>

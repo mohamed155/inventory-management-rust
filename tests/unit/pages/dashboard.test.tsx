@@ -165,6 +165,72 @@ describe('Dashboard', () => {
     queryClient.clear();
   });
 
+  it('keeps every list in step with a refetch when entries share a name and date', async () => {
+    const day = '2026-12-12T00:00:00.000Z';
+    const rows = (name: string, quantities: number[]) =>
+      quantities.map((quantity) => ({ name, expirationDate: day, quantity }));
+    const expiredRows = (name: string, quantities: number[]) =>
+      quantities.map((quantity) => ({
+        name,
+        expirationDate: '2026-12-01T00:00:00.000Z',
+        quantity,
+        daysSinceExpiry: 9,
+      }));
+    const payments = (name: string, amounts: number[]) =>
+      amounts.map((amountDue) => ({
+        name,
+        phone: null,
+        payDueDate: day,
+        amountDue,
+        overdue: false,
+      }));
+    const ok = (data: unknown[]) => ({ success: true, data });
+    stubBackend({
+      getExpiringProducts: vi
+        .fn()
+        .mockResolvedValueOnce(ok([...rows('Tea', [41, 47]), ...rows('Milk', [11])]))
+        .mockResolvedValue(ok([...rows('Rice', [21]), ...rows('Tea', [47]), ...rows('Milk', [11])])),
+      getExpiredProducts: vi
+        .fn()
+        .mockResolvedValueOnce(ok([...expiredRows('Old Tea', [51, 57]), ...expiredRows('Old Milk', [31])]))
+        .mockResolvedValue(ok([...expiredRows('Old Rice', [61]), ...expiredRows('Old Tea', [57]), ...expiredRows('Old Milk', [31])])),
+      getLowStockProducts: vi
+        .fn()
+        .mockResolvedValueOnce(ok([{ name: 'Salt', totalQuantity: 3 }, { name: 'Salt', totalQuantity: 5 }, { name: 'Oil', totalQuantity: 6 }]))
+        .mockResolvedValue(ok([{ name: 'Flour', totalQuantity: 2 }, { name: 'Salt', totalQuantity: 5 }, { name: 'Oil', totalQuantity: 6 }])),
+      getTopUpcomingPayingCustomers: vi
+        .fn()
+        .mockResolvedValueOnce(ok([...payments('Ann', [701, 707]), ...payments('Bob', [711])]))
+        .mockResolvedValue(ok([...payments('Cy', [721]), ...payments('Ann', [707]), ...payments('Bob', [711])])),
+      getTopUpcomingPayingProviders: vi
+        .fn()
+        .mockResolvedValueOnce(ok([...payments('Dan', [801, 807]), ...payments('Eve', [811])]))
+        .mockResolvedValue(ok([...payments('Fay', [821]), ...payments('Dan', [807]), ...payments('Eve', [811])])),
+    });
+    const queryClient = renderDashboard();
+    expect(await screen.findByText('41 units')).toBeTruthy();
+
+    await queryClient.invalidateQueries();
+    expect(await screen.findByText('21 units')).toBeTruthy();
+    expect(await screen.findByText('61 units')).toBeTruthy();
+    expect(await screen.findByText('Flour')).toBeTruthy();
+    expect(await screen.findByText('Cy')).toBeTruthy();
+    expect(await screen.findByText('Fay')).toBeTruthy();
+
+    for (const gone of ['41 units', '51 units', '3 units']) {
+      expect(screen.queryByText(gone)).toBeNull();
+    }
+    for (const gone of [/\b701\b/, /\b801\b/]) {
+      expect(screen.queryByText(gone)).toBeNull();
+    }
+    expect(screen.getAllByText('Tea')).toHaveLength(1);
+    expect(screen.getAllByText('Old Tea')).toHaveLength(1);
+    expect(screen.getAllByText('Salt')).toHaveLength(1);
+    expect(screen.getAllByText('Ann')).toHaveLength(1);
+    expect(screen.getAllByText('Dan')).toHaveLength(1);
+    queryClient.clear();
+  });
+
   it('hides the expired products group when the list is empty', async () => {
     stubBackend({
       getExpiredProducts: vi.fn().mockResolvedValue({ success: true, data: [] }),
