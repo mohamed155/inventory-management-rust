@@ -418,20 +418,47 @@ const replayUpdateStatus = (
   });
 };
 
+/**
+ * One native subscription per event, however often the UI subscribes (a component can remount). The newest
+ * callback replaces the earlier one, because the earlier component is gone and its callback would only
+ * repeat the work.
+ */
+const latestSubscriber = <T>(
+  listen: (dispatch: (payload: T) => void) => Promise<unknown>,
+): ((callback: (payload: T) => void) => void) => {
+  let latest: ((payload: T) => void) | undefined;
+  let listening = false;
+  return (callback) => {
+    latest = callback;
+    if (!listening) {
+      listening = true;
+      safelyInvoke(() => listen((payload) => latest?.(payload)));
+    }
+  };
+};
+
+const subscribeUpdateAvailable = latestSubscriber<void>((dispatch) =>
+  events.updateAvailable.listen(() => dispatch()),
+);
+const subscribeUpdateDownloaded = latestSubscriber<void>((dispatch) =>
+  events.updateDownloaded.listen(() => dispatch()),
+);
+const subscribeUpdateError = latestSubscriber<{ stage: 'download' | 'install' }>(
+  (dispatch) => events.updateError.listen((event) => dispatch(event.payload)),
+);
+
 const onUpdateAvailable: BackendApi['onUpdateAvailable'] = (callback) => {
-  safelyInvoke(() => events.updateAvailable.listen(() => callback()));
+  subscribeUpdateAvailable(callback);
   replayUpdateStatus(['available', 'downloading'], callback);
 };
 
 const onUpdateDownloaded: BackendApi['onUpdateDownloaded'] = (callback) => {
-  safelyInvoke(() => events.updateDownloaded.listen(() => callback()));
+  subscribeUpdateDownloaded(callback);
   replayUpdateStatus(['downloaded'], callback);
 };
 
 const onUpdateError: BackendApi['onUpdateError'] = (callback) => {
-  safelyInvoke(() =>
-    events.updateError.listen((event) => callback(event.payload)),
-  );
+  subscribeUpdateError(callback);
 };
 
 export const backend: BackendApi = {

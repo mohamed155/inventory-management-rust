@@ -365,7 +365,7 @@ are never reported, and reporting is off in development.
 
   T042 must pass
 - [X] T045 [US6] Create `src/lib/error-reporting.ts` (the options and the allowlist `beforeSend`). Use it from `src/main.tsx`, replacing the current `Sentry.init` that has `sendDefaultPii: true` (D3). T043 must pass
-- [X] T046 [US6] Add a release-only test hook behind the existing `fault-injection` feature. It raises one backend `Internal` error and one panic carrying SC-005's sample data, for quickstart §5.1. Its frontend counterpart throws from a test-only route only when the same build flag is set. Neither is reachable in a normal build
+- [X] T046 [US6] Add a release-only test hook behind the existing `fault-injection` feature. It raises one backend `Internal` error and one panic carrying SC-005's sample data, for quickstart §5.1. Its frontend counterpart throws once at startup only when the build sets `VITE_REPORT_TEST=1`; the backend hook also needs `INVENTORY_REPORT_TEST` at run time. Neither is reachable in a normal build
 
 **Checkpoint**: the allowlists are proven by tests with 0 matches; reporting is off in dev.
 

@@ -358,7 +358,11 @@ describe('backend adapter', () => {
   describe('updates', () => {
     type Handler = (event: { payload?: unknown }) => void;
     const handlers = new Map<string, Handler>();
-    beforeEach(() => {
+    // The adapter keeps one native subscription per event in module state, so each test gets a fresh module.
+    let fresh: typeof backend;
+    beforeEach(async () => {
+      vi.resetModules();
+      fresh = (await import('@/lib/backend.ts')).backend;
       handlers.clear();
       tauri.listen.mockImplementation(
         async (event: string, callback: Handler) => {
@@ -371,7 +375,7 @@ describe('backend adapter', () => {
     it('subscribes to update-available and calls back when the event arrives', async () => {
       tauri.invoke.mockResolvedValueOnce('idle');
       const callback = vi.fn();
-      backend.onUpdateAvailable(callback);
+      fresh.onUpdateAvailable(callback);
       await vi.waitFor(() =>
         expect(handlers.has('update-available')).toBe(true),
       );
@@ -383,7 +387,7 @@ describe('backend adapter', () => {
     it('replays an available update to a subscriber that arrives late', async () => {
       tauri.invoke.mockResolvedValueOnce('available');
       const callback = vi.fn();
-      backend.onUpdateAvailable(callback);
+      fresh.onUpdateAvailable(callback);
       await vi.waitFor(() => expect(callback).toHaveBeenCalledTimes(1));
       expect(tauri.invoke).toHaveBeenCalledWith(
         'get_update_status',
@@ -396,8 +400,8 @@ describe('backend adapter', () => {
       tauri.invoke.mockResolvedValue('downloaded');
       const available = vi.fn();
       const downloaded = vi.fn();
-      backend.onUpdateAvailable(available);
-      backend.onUpdateDownloaded(downloaded);
+      fresh.onUpdateAvailable(available);
+      fresh.onUpdateDownloaded(downloaded);
       await vi.waitFor(() => expect(downloaded).toHaveBeenCalledTimes(1));
       expect(available).not.toHaveBeenCalled();
       tauri.invoke.mockReset();
@@ -406,7 +410,7 @@ describe('backend adapter', () => {
     it('does not replay anything when the status check fails', async () => {
       tauri.invoke.mockRejectedValueOnce(new Error('not a webview'));
       const callback = vi.fn();
-      backend.onUpdateAvailable(callback);
+      fresh.onUpdateAvailable(callback);
       await vi.waitFor(() =>
         expect(handlers.has('update-available')).toBe(true),
       );
@@ -416,10 +420,26 @@ describe('backend adapter', () => {
 
     it('passes the typed update-error payload to the subscriber', async () => {
       const callback = vi.fn();
-      backend.onUpdateError(callback);
+      fresh.onUpdateError(callback);
       await vi.waitFor(() => expect(handlers.has('update-error')).toBe(true));
       handlers.get('update-error')?.({ payload: { stage: 'download' } });
       expect(callback).toHaveBeenCalledWith({ stage: 'download' });
+    });
+
+    it('subscribes to each native event once, however often the app subscribes', async () => {
+      tauri.invoke.mockResolvedValue('idle');
+      const first = vi.fn();
+      const second = vi.fn();
+      fresh.onUpdateError(first);
+      fresh.onUpdateError(second);
+      await vi.waitFor(() => expect(handlers.has('update-error')).toBe(true));
+      expect(
+        tauri.listen.mock.calls.filter(([name]) => name === 'update-error'),
+      ).toHaveLength(1);
+      handlers.get('update-error')?.({ payload: { stage: 'install' } });
+      expect(first).not.toHaveBeenCalled();
+      expect(second).toHaveBeenCalledTimes(1);
+      tauri.invoke.mockReset();
     });
 
     it.each([
@@ -427,7 +447,7 @@ describe('backend adapter', () => {
       ['installUpdate', 'install_update'],
     ] as const)('%s invokes the %s command', async (method, command) => {
       tauri.invoke.mockResolvedValueOnce(undefined);
-      backend[method]();
+      fresh[method]();
       await Promise.resolve();
       expect(tauri.invoke).toHaveBeenCalledWith(command, undefined, undefined);
     });

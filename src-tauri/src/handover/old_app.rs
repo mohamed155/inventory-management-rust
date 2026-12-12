@@ -238,11 +238,13 @@ fn data_dir(db: &Db) -> Result<PathBuf, AppError> {
 #[specta::specta]
 pub async fn get_old_app_status(db: State<'_, Db>) -> Result<OldAppStatus, AppError> {
     let directory = data_dir(&db)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         get_old_app_status_with(&directory, crate::win::reg_query_value)
     })
     .await
-    .map_err(|error| AppError::internal(format!("old app status task failed: {error}")))?
+    .map_err(|error| AppError::internal(format!("old app status task failed: {error}")))
+    .and_then(|result| result);
+    reported(result)
 }
 
 /// Answers the old-app removal offer and starts the safe uninstaller only on acceptance.
@@ -253,7 +255,7 @@ pub async fn answer_old_app_removal(
     accept: bool,
 ) -> Result<OldAppRemoval, AppError> {
     let directory = data_dir(&db)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let executable = std::env::current_exe().map_err(|error| {
             AppError::internal(format!("could not resolve app executable: {error}"))
         })?;
@@ -266,5 +268,15 @@ pub async fn answer_old_app_removal(
         )
     })
     .await
-    .map_err(|error| AppError::internal(format!("old app removal task failed: {error}")))?
+    .map_err(|error| AppError::internal(format!("old app removal task failed: {error}")))
+    .and_then(|result| result);
+    reported(result)
+}
+
+/// These commands do not go through `Db::run`, so they report their own unexpected errors (FR-021).
+fn reported<T>(result: Result<T, AppError>) -> Result<T, AppError> {
+    if let Err(error) = &result {
+        crate::reporting::capture_app_error(error);
+    }
+    result
 }

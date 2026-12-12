@@ -120,9 +120,15 @@ Before starting, record on each machine:
 
 ## 5. Error reporting and budgets (US6, SC-005, SC-006)
 
-1. Release build with `SENTRY_DSN` and the test-only `fault-injection` feature (never shipped).
-   Trigger its test errors, which carry the sample data of §0. Expected: the reports arrive with the
-   version, OS and code only; searching for each sample value finds 0 matches.
+1. Make a **release** build for testing only (debug builds never report, and this build is never shipped):
+   - set `SENTRY_DSN` and `VITE_SENTRY_DSN` to a test project's addresses, and `VITE_REPORT_TEST=1`;
+   - build the backend with `--features fault-injection`;
+   - run the built app with `INVENTORY_REPORT_TEST=1` in its environment.
+
+   At startup the backend raises one `Internal` error and one panic, and the frontend throws one error.
+   All three carry the sample data of §0. Expected: the reports arrive with the version, OS and code only;
+   searching for each sample value finds 0 matches. The release workflow sets none of these switches
+   (`tests/unit/lib/release-workflow.test.ts` checks this).
 2. Trigger a phone conflict and an insufficient-stock error. Expected: no report.
 3. Block the reporting host with a firewall rule. Expected: no slowdown.
 4. On one Windows 10 machine, measure against 2.2.1:

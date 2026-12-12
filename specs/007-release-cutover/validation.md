@@ -1,6 +1,6 @@
 # Validation: Release and cutover
 
-Recorded on 2026-12-13 on macOS (Darwin 27.2.0), at branch `007-release-cutover` (HEAD `6221bef`). Only
+Recorded on 2026-12-13 on macOS (Darwin 27.2.0), at branch `007-release-cutover` (see `git log` for the exact commit). Only
 what was observed is recorded. Nothing here was run on Windows, and nothing was pushed.
 
 ## 0. Automated checks (quickstart section 0)
@@ -28,7 +28,9 @@ Not run yet. It needs the maintainer: create the release repository, generate th
 (with an offline backup), add the four CI secrets, put the public key in `tauri.conf.json` (it is a
 placeholder), and **confirm the database folder on a real 2.2.1 install** (research R9; the
 `TODO(FR-011)` comment in `paths.rs`). Until the folder is confirmed, the order of the folder probe is a
-best guess.
+best guess. Evidence from the reference code (not a real install): `productName` is set only under the
+electron-builder `build` key, not at the top level of `package.json`, and the code never calls
+`app.setName` or overrides `userData`, so Electron most likely names the folder `inventory-management`.
 
 ## 2. Installer (T041, T052)
 
