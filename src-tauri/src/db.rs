@@ -61,6 +61,8 @@ impl Db {
             if matches!(error.code, ErrorCode::Database | ErrorCode::Internal) {
                 report::log_runtime_error(command_name, error);
             }
+            // Spec 007: only unexpected errors (not rule outcomes) are reported, with their code only.
+            crate::reporting::capture_app_error(error);
         }
         result
     }

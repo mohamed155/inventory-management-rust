@@ -9,7 +9,7 @@ and nothing is pushed. It changes nothing but the items below (FR-003).
 | Condition at launch | What the app does |
 |---------------------|-------------------|
 | `<userData>\app.db.adopted` exists (the new app has adopted the database) | Opens the window with `?screen=moved` **without** opening the database (FR-009a). |
-| Launched with `?move=failed` by itself after a failed install | Opens normally, with the database, and shows the "move did not finish" message. |
+| The window re-created after a failed install (`?move=failed&reason=…`) | The database is already open; the move screen opens on the failed state. |
 | Otherwise | Opens normally, with the database, and shows the move screen over the first screen. It is offered at every launch until the move is done (US1/AC2). |
 
 ## IPC added to the preload bridge (`window.electronAPI`)
@@ -32,15 +32,24 @@ The renderer never reads or writes files itself.
 
 ## Closing and the installer run
 
-- **Close**: the main process closes every window and disconnects the database client, and stays
-  alive. Today the window's `close` handler calls `app.quit()`, and Electron quits when the last window
-  closes. During the move, a "moving" flag suppresses both (`close` handler and `window-all-closed`).
-- **Run**: a hidden, non-elevated PowerShell runs `Start-Process "<installer>" -ArgumentList '/P','/R'
+- **Close**: the main process closes every window and stays alive. Today the window's `close` handler
+  calls `app.quit()`, and Electron quits when the last window closes. A move phase suppresses both
+  only after the windows were closed on purpose for the installer. Closing the window while the move is
+  still exporting or downloading cancels it (the download is aborted and its partial file deleted) and
+  quits as usual, so the app is never left running without a window.
+- **Database**: it is not disconnected. `initPrismaActions` binds 67 handlers to one client and cannot
+  run twice, and nothing writes during the install. On success the old app starts the new app and exits
+  within seconds, inside the new app's 5-second wait (research R3).
+- **Run**: a hidden, non-elevated PowerShell runs `Start-Process "<installer>" -ArgumentList '/P'
   -Verb RunAs -Wait -PassThru`, and the main process waits for it (research R5). A declined prompt
-  exits with `1223`.
+  exits with `1223`. The installer is **not** asked to relaunch the app (`/R`): if an administrator typed
+  their own password at the prompt, the installer would start the new app under that other account, which
+  adopts that account's empty data folder.
 - **Result**: success means `HKLM\…\Uninstall\Inventory Management` reports `DisplayVersion ==
-  BridgeTarget.version` (32- and 64-bit registry views), read after PowerShell exits. On success the
-  app quits at once. Otherwise it re-opens its window with `?move=failed`.
+  BridgeTarget.version` (32- and 64-bit registry views), read after PowerShell exits. On success the old
+  app starts the new app itself, without administrator rights (the `DisplayIcon` path of `openNewApp`),
+  then quits. Otherwise it re-opens its window with `?move=failed&reason=<reason>`, so the failed screen
+  does not depend on an event reaching a window that is still loading.
 
 ## Screens and texts (en and ar, right-to-left in Arabic, FR-008, FR-027)
 

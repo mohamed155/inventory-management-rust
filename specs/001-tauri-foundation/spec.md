@@ -50,7 +50,8 @@ disagree, the current app wins, unless the difference is listed under
 ### User Story 1 - Existing user upgrades without losing anything (Priority: P1)
 
 An existing user installs the new version and opens it. The app finds the database the current app
-used (`app.db` in the current app's user-data folder, `%APPDATA%\Inventory Management\` on Windows),
+used (`app.db` in the current app's user-data folder, expected to be `%APPDATA%\inventory-management\` on
+Windows; spec 007 FR-011 requires confirming it on a real 2.2.1 install),
 makes a timestamped backup copy next to it, and opens it. The user signs in with their existing
 username and password and sees all their inventories and data.
 
@@ -255,8 +256,9 @@ contains data in every domain and check that exactly that data is gone.
 **Database adoption and startup**
 
 - **FR-001**: In production the app MUST use, in place and permanently, the database at the location
-  the current app uses (`app.db` in the current app's user-data folder,
-  `%APPDATA%\Inventory Management\` on Windows), including on fresh installs. It MUST NOT copy or
+  the current app uses (`app.db` in the current app's user-data folder, expected to be
+  `%APPDATA%\inventory-management\` on Windows; spec 007 research R9 gives the order in which the folder
+  is chosen), including on fresh installs. It MUST NOT copy or
   move the database to its own data folder. In development it MUST use the project-local development
   database.
 - **FR-002**: The first time the new app opens an existing database from the current app, it MUST

@@ -181,10 +181,12 @@ a quickstart step.
   `.sig`.
 - **Endpoint**: `https://github.com/<owner>/<new-repo>/releases/latest/download/latest.json`.
   GitHub's "latest" never points at a pre-release, which covers US7/AC4.
-- **Install on Windows**: the plugin runs the NSIS installer in passive mode and exits the app. If
-  the installed plugin version does not pass `/R` itself, set
-  `plugins.updater.windows.installerArgs = ["/R"]` so the app restarts (FR-017; verify, quickstart
-  §4). A per-machine install shows an administrator prompt on every update; this is expected.
+- **Install on Windows**: the plugin runs the NSIS installer in passive mode and exits the app.
+  **Checked in T039** (`tauri-plugin-updater` 2.14.1, `src/updater.rs` and `src/config.rs`): in passive
+  mode with the default `restart_after_install = true` it passes `/P /UPDATE /R /ARGS ...`, so the
+  app restarts and no `installerArgs` override is needed. The real restart is still checked on
+  Windows (quickstart §4). A per-machine install shows an administrator prompt on every update; this
+  is expected.
 - **Development builds**: debug builds never check, so `bun run tauri dev` stays offline.
 - **Alternative considered**: `@tauri-apps/plugin-updater` from the frontend. It would bypass the
   typed seam and put the 6-hour schedule in UI code.

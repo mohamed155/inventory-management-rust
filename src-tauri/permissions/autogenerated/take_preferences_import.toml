@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-take-preferences-import"
+description = "Enables the take_preferences_import command without any pre-configured scope."
+commands.allow = ["take_preferences_import"]
+
+[[permission]]
+identifier = "deny-take-preferences-import"
+description = "Denies the take_preferences_import command without any pre-configured scope."
+commands.deny = ["take_preferences_import"]

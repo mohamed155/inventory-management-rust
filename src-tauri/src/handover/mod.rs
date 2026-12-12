@@ -1,5 +1,8 @@
 //! Durable one-time records for preferences import and the old-app removal offer.
 
+pub mod old_app;
+pub mod preferences;
+
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};

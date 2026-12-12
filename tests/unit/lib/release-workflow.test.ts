@@ -58,6 +58,10 @@ describe('release workflow (FR-025, FR-026, D4, A4)', () => {
     expect(release).not.toMatch(/ingest\.sentry\.io|untrusted comment|BEGIN [A-Z ]*PRIVATE KEY/);
   });
 
+  it('never turns on the error-reporting test hooks (quickstart 5.1)', () => {
+    expect(release).not.toMatch(/VITE_REPORT_TEST|INVENTORY_REPORT_TEST|fault-injection/);
+  });
+
   it('can write the release and its update information', () => {
     expect(release).toMatch(/permissions:\s*\n\s+contents:\s*write/);
   });

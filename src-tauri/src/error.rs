@@ -30,6 +30,37 @@ pub enum ErrorCode {
     Internal,
 }
 
+impl ErrorCode {
+    /// Whether an unexpected error with this code is sent to the maintainer (spec 007, FR-021, FR-023).
+    ///
+    /// Exhaustive on purpose: a new code must be classified here. Everything except `Database`,
+    /// `Internal` and `DbBusy` is an expected, user-facing outcome (a conflict, a rule, a missing record).
+    pub const fn is_reported(self) -> bool {
+        match self {
+            Self::Database | Self::Internal | Self::DbBusy => true,
+            Self::PhoneConflict
+            | Self::CustomerHasSales
+            | Self::ProviderHasPurchases
+            | Self::ProviderNotInInventory
+            | Self::CustomerNotInInventory
+            | Self::SaleNotInInventory
+            | Self::PurchaseNotInInventory
+            | Self::PurchaseStockSold
+            | Self::InsufficientStock
+            | Self::ProductNotInInventory
+            | Self::BatchInUse
+            | Self::UsernameTaken
+            | Self::LastAdminDemote
+            | Self::LastAdminDelete
+            | Self::LastInventory
+            | Self::UserHasRecords
+            | Self::NotFound
+            | Self::NotImplemented
+            | Self::InvalidDashboardSetting => false,
+        }
+    }
+}
+
 /// An error safe to serialize over IPC.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Type)]
 pub struct AppError {

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-confirm-preferences-import"
+description = "Enables the confirm_preferences_import command without any pre-configured scope."
+commands.allow = ["confirm_preferences_import"]
+
+[[permission]]
+identifier = "deny-confirm-preferences-import"
+description = "Denies the confirm_preferences_import command without any pre-configured scope."
+commands.deny = ["confirm_preferences_import"]

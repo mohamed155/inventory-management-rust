@@ -101,3 +101,16 @@ type ReportingEnvironment = {
 export const shouldInitReporting = (
   env: ReportingEnvironment,
 ) => env.PROD && Boolean(env.VITE_SENTRY_DSN?.trim());
+
+/**
+ * Quickstart section 5.1: throws one error that carries SC-005's sample customer data, so the maintainer
+ * can check that none of it arrives. Only a build made with `VITE_REPORT_TEST=1` calls it; the release
+ * workflow never sets that variable.
+ */
+export const throwReportTestError = (): void => {
+  setTimeout(() => {
+    throw new Error(
+      'Sample Person +1-555-0100 12 Sample Street sample-user sample-password 1234.56 C:\\Users\\Sample Person\\AppData\\Roaming\\app.db',
+    );
+  }, 0);
+};

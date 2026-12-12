@@ -71,6 +71,13 @@
     "allow-get-top-upcoming-paying-providers",
     "allow-get-monthly-chart-data",
     "allow-platform",
+    "allow-take-preferences-import",
+    "allow-confirm-preferences-import",
+    "allow-get-old-app-status",
+    "allow-answer-old-app-removal",
+    "allow-get-update-status",
+    "allow-download-update",
+    "allow-install-update",
     "allow-is-maximized",
     "allow-restore-window"
   ]

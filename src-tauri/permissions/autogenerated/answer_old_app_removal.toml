@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-answer-old-app-removal"
+description = "Enables the answer_old_app_removal command without any pre-configured scope."
+commands.allow = ["answer_old_app_removal"]
+
+[[permission]]
+identifier = "deny-answer-old-app-removal"
+description = "Denies the answer_old_app_removal command without any pre-configured scope."
+commands.deny = ["answer_old_app_removal"]

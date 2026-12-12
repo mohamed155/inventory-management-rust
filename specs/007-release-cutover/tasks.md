@@ -110,7 +110,7 @@ preferences once.
 
 ### Tests for User Story 1 ⚠️
 
-- [ ] T009 [P] [US1] In new `src-tauri/tests/preferences.rs`, write the red tests for parsing and validation (data-model.md "PreferencesExport"), each field on its own:
+- [X] T009 [P] [US1] In new `src-tauri/tests/preferences.rs`, write the red tests for parsing and validation (data-model.md "PreferencesExport"), each field on its own:
   - `PreferencesExport.formatVersion`: missing or not `1` ignores the whole file → `unsupportedVersion`;
   - `PreferencesExport.lang`;
   - `PreferencesExport.settings.primaryColor`, `.currency`, `.dateFormat`, `.expiryWarningDays` (accept `0` and `1000`; reject `-3`, `2.5`, `"90"`, `null`), `.lowStockThreshold` (same cases) and `.purchaseSaleEditMode`;
@@ -118,7 +118,7 @@ preferences once.
   - `PreferencesExport.activeInventoryId`, kept only when the inventory exists in a fresh migrated database;
   - unknown fields are ignored, including a stray `user`, which is never returned;
   - an unreadable file → `unreadable`; a missing file → `missing`.
-- [ ] T010 [P] [US1] In `src-tauri/tests/preferences.rs`, write the red tests for the two-phase import (contracts/ipc-commands.md "Preferences import", data-model.md "HandoverState.preferencesImport" transitions):
+- [X] T010 [P] [US1] In `src-tauri/tests/preferences.rs`, write the red tests for the two-phase import (contracts/ipc-commands.md "Preferences import", data-model.md "HandoverState.preferencesImport" transitions):
   - the first `take` with a valid file returns `apply` and records nothing;
   - `confirm` records `imported`;
   - a later `take` returns `none`;
@@ -138,21 +138,21 @@ preferences once.
   - `apply` sets the `lang`, `app-settings` and `inventory` stores before the first render, then calls `confirmPreferencesImport` once;
   - `none` changes nothing and does not confirm;
   - a rejected `takePreferencesImport` still renders with the current stores.
-- [ ] T013 [P] [US1] In `<bridge>/tests/unit/bridge/export.test.ts`, write the red tests:
+- [X] T013 [P] [US1] In `<bridge>/tests/unit/bridge/export.test.ts`, write the red tests:
   - from `localStorage` records `lang`, `app-settings`, `inventory` and `user` (zustand `{state, version}` shape, research R10), the export holds exactly the fields of data-model.md "PreferencesExport", with `formatVersion: 1`, `exportedBy` set to the package version, and no `user` or session data;
   - missing records give `null` or absent fields, never a throw.
-- [ ] T014 [P] [US1] In `<bridge>/tests/unit/bridge/move.test.ts`, write the red tests for the pure move logic (research R5, R6; contracts/bridge-release.md):
+- [X] T014 [P] [US1] In `<bridge>/tests/unit/bridge/move.test.ts`, write the red tests for the pure move logic (research R5, R6; contracts/bridge-release.md):
   - the size and SHA-256 check against data-model.md "BridgeTarget.size" and "BridgeTarget.sha256" (match; wrong size; wrong hash; the file is deleted on mismatch);
   - the free-space check against `BridgeTarget.size`;
   - "BridgeTarget.url" must be `https:`;
   - the install-result decision: the registry `DisplayVersion` equals "BridgeTarget.version" → success; a different or missing version → `failed`; exit `1223` → `cancelled`;
   - the failure `reason` mapping for network, disk, verification, cancelled and failed;
   - the step order export → download → verify → close → install, with no later step after a failure.
-- [ ] T015 [P] [US1] In `<bridge>/tests/unit/bridge/i18n.test.ts`, write the red test that every move-offer, progress and move-failed text of contracts/bridge-release.md "Screens and texts" has a key in both `<bridge>/src/i18n/locales/en.ts` and `ar.ts`
+- [X] T015 [P] [US1] In `<bridge>/tests/unit/bridge/i18n.test.ts`, write the red test that every move-offer, progress and move-failed text of contracts/bridge-release.md "Screens and texts" has a key in both `<bridge>/src/i18n/locales/en.ts` and `ar.ts`
 
 ### Implementation for User Story 1
 
-- [ ] T016 [US1] Create `src-tauri/src/handover/preferences.rs`:
+- [X] T016 [US1] Create `src-tauri/src/handover/preferences.rs`:
   - parsing and per-field validation per data-model.md "PreferencesExport" (all fields as cited in T009), returning `ImportedPreferences`;
   - the commands `take_preferences_import` and `confirm_preferences_import`, with the `PreferencesImport` and `ImportedPreferences` types of contracts/ipc-commands.md;
   - the state recorded through `handover::` per data-model.md "HandoverState.preferencesImport".
@@ -165,9 +165,9 @@ preferences once.
   - update the adapter mapping in `tests/unit/lib/backend.test.ts`.
 
   T012 must pass
-- [ ] T019 [P] [US1] In `<bridge>/src/bridge/target.ts`, add the `BridgeTarget` constant (data-model.md "BridgeTarget.version", "BridgeTarget.url", "BridgeTarget.size", "BridgeTarget.sha256"). Use placeholder values and an `isConfigured` guard that keeps the move offer hidden until real values are set (rollout step 2, quickstart §3)
-- [ ] T020 [US1] In `<bridge>/src/bridge/export.ts`, implement the export (T013): pure `buildExport(storage)`, plus a main-process `writeExport(userDataDir, data)` that writes `preferences-export.json` through a temp file and a rename
-- [ ] T021 [US1] Implement the move steps (T014):
+- [X] T019 [P] [US1] In `<bridge>/src/bridge/target.ts`, add the `BridgeTarget` constant (data-model.md "BridgeTarget.version", "BridgeTarget.url", "BridgeTarget.size", "BridgeTarget.sha256"). Use placeholder values and an `isConfigured` guard that keeps the move offer hidden until real values are set (rollout step 2, quickstart §3)
+- [X] T020 [US1] In `<bridge>/src/bridge/export.ts`, implement the export (T013): pure `buildExport(storage)`, plus a main-process `writeExport(userDataDir, data)` that writes `preferences-export.json` through a temp file and a rename
+- [X] T021 [US1] Implement the move steps (T014):
   - `<bridge>/src/bridge/move.ts`:
     - download with progress over `https` to `%TEMP%\inventory-management-move\`;
     - the size and SHA-256 check with Node `crypto`;
@@ -178,21 +178,23 @@ preferences once.
   - `<bridge>/src/bridge/detect.ts`: `isRunning('inventory-management.exe')` via `tasklist`, filtered to the current user, with `windowsHide`.
 
   T014 must pass
-- [ ] T022 [US1] Wire the move into the main process, `<bridge>/src/electron.ts` and `<bridge>/src/preload.ts` (contracts/bridge-release.md "IPC added to the preload bridge" and "Closing and the installer run"):
+- [X] T022 [US1] Wire the move into the main process, `<bridge>/src/electron.ts` and `<bridge>/src/preload.ts` (contracts/bridge-release.md "IPC added to the preload bridge" and "Closing and the installer run"):
   - `startMove`, `onMoveProgress` and `onMoveFailed`;
   - a `moving` flag that stops the window `close` handler and a new `window-all-closed` handler from quitting;
-  - closing every window and disconnecting Prisma before the install;
+  - closing every window before the install (the database is not disconnected: contracts/bridge-release.md "Closing and the installer run");
   - quitting on success;
-  - on failure, re-creating the window with `?move=failed`.
+  - on failure, re-creating the window with `?move=failed&reason=<reason>`;
+  - closing the window while exporting or downloading cancels the move and quits (U1);
+  - on success the old app starts the new app itself, without `/R` (U2).
 
   Add the new methods to `window.electronAPI`'s type in `<bridge>/src/types.d.ts`
-- [ ] T023 [US1] Add the move screens, `<bridge>/src/components/bridge/move-dialog.tsx` (offer, progress, failed), mounted in `<bridge>/src/App.tsx`:
+- [X] T023 [US1] Add the move screens, `<bridge>/src/components/bridge/move-dialog.tsx` (offer, progress, failed), mounted in `<bridge>/src/App.tsx`:
   - shown at every launch while the move is not done and `isConfigured` is true;
   - "Move now" reads `localStorage` and calls `startMove`; "Later" closes it;
   - `?move=failed` opens it on the failed state with "Try again".
 
   Texts per contracts/bridge-release.md "Screens and texts", including the "Unknown publisher" and SmartScreen lines (FR-008, FR-019). Use logical Tailwind properties only (Constitution VII). Add the en and ar texts to `<bridge>/src/i18n/locales/{en,ar}.ts`; T015 must pass
-- [ ] T024 [US1] Report failed move steps in `<bridge>/src/electron.ts` with the existing Sentry client, as the fixed message `MOVE_<STEP>_<REASON>`, with no paths or data (contracts/bridge-release.md "Error reporting in the bridge release")
+- [X] T024 [US1] Report failed move steps in `<bridge>/src/electron.ts` with the existing Sentry client, as the fixed message `MOVE_<STEP>_<REASON>`, with no paths or data (contracts/bridge-release.md "Error reporting in the bridge release")
 
 **Checkpoint**: the new app imports preferences once and picks the right folder (automated). The
 bridge release builds and its tests pass. The end-to-end move waits for Windows (Polish phase).
@@ -207,8 +209,8 @@ only its own update information.
 **Independent Test**: quickstart §3, scenarios 3 and 19.
 
 - [X] T025 [P] [US2] In `tests/unit/lib/updater-endpoint.test.ts`, write a red test that reads `src-tauri/tauri.conf.json` and checks that every `plugins.updater.endpoints` entry is an `https://github.com/<owner>/inventory-management-desktop/releases/latest/download/latest.json` URL, and that no endpoint names the current app's repository `inventory-management/` (FR-014). Make it pass by fixing T002's values if needed
-- [ ] T026 [P] [US2] In `<bridge>/.github/workflows/publish.yml`, change the trigger from `push: branches: [master]` to `workflow_dispatch` only (FR-013, research R11)
-- [ ] T027 [P] [US2] In `<bridge>/package.json`, set `"version": "2.3.0"` (FR-002, research R11). In `<bridge>/README.md`, add a short notice at the top in English and Arabic: the app has moved, with the link `https://github.com/mohamed155/inventory-management-desktop/releases/latest`
+- [X] T026 [P] [US2] In `<bridge>/.github/workflows/publish.yml`, change the trigger from `push: branches: [master]` to `workflow_dispatch` only (FR-013, research R11)
+- [X] T027 [P] [US2] In `<bridge>/package.json`, set `"version": "2.3.0"` (FR-002, research R11). In `<bridge>/README.md`, add a short notice at the top in English and Arabic: the app has moved, with the link `https://github.com/mohamed155/inventory-management-desktop/releases/latest`
 
 **Checkpoint**: no merge to the current app's `master` can publish a release, and the new app's
 endpoint is the new repository only.
@@ -225,7 +227,7 @@ first sign-in, the new app offers once to remove the current app.
 
 ### Tests for User Story 3 ⚠️
 
-- [ ] T028 [P] [US3] In new `src-tauri/tests/old_app.rs`, write the red tests:
+- [X] T028 [P] [US3] In new `src-tauri/tests/old_app.rs`, write the red tests:
   - the startup wait: a fake probe that reports "running" N times then "stopped" lets startup go on with no dialog when N·500 ms ≤ 5 s; past 5 s it asks the dialog. Retry checks again; Quit stops startup without opening the database (research R3);
   - `get_old_app_status`: `installed` comes from the uninstall entry `fc82edd6-7b54-5f8e-8608-0a18c69841f7` (fake registry), and `offerAnswered` from data-model.md "HandoverState.oldAppRemovalOffer"; an `Unreadable` state hides the offer;
   - `answer_old_app_removal(false)` records `declined`;
@@ -236,7 +238,7 @@ first sign-in, the new app offers once to remove the current app.
   - "Keep it" calls `answerOldAppRemoval(false)` and closes;
   - "Remove" shows a toast for each result (`removed` → "The old app was removed."; `cancelled`/`failed` → "The old app was not removed.");
   - never blocks the app (it closes on every result).
-- [ ] T030 [P] [US3] In `<bridge>/tests/unit/bridge/launch.test.ts`, write the red tests for the launch decision (contracts/bridge-release.md "Launch decision"):
+- [X] T030 [P] [US3] In `<bridge>/tests/unit/bridge/launch.test.ts`, write the red tests for the launch decision (contracts/bridge-release.md "Launch decision"):
   - `app.db.adopted` present → `moved` without opening the database;
   - `?move=failed` → normal plus the message;
   - otherwise normal;
@@ -245,21 +247,21 @@ first sign-in, the new app offers once to remove the current app.
 
 ### Implementation for User Story 3
 
-- [ ] T031 [US3] Create `src-tauri/src/handover/old_app.rs`:
+- [X] T031 [US3] Create `src-tauri/src/handover/old_app.rs`:
   - the startup wait and dialog loop, with an injectable probe and dialog (research R3);
   - `get_old_app_status` and `answer_old_app_removal`, with the `OldAppStatus` and `OldAppRemoval` types;
   - the removal script per research R2, run through `win::run_powershell_elevated_and_wait`;
   - recording per data-model.md "HandoverState.oldAppRemovalOffer".
 
   Register both commands and regenerate the bindings. T028 must pass
-- [ ] T032 [US3] In `src-tauri/src/startup/mod.rs`, call the old-app wait in `launch_startup` before the database is opened. Use the bilingual native dialog of contracts/ipc-commands.md (amendment A1), through `tauri-plugin-dialog`. On Quit, exit cleanly without touching `app.db`. Make sure the probe never runs in tests or debug builds that point at `dev.db`
+- [X] T032 [US3] In `src-tauri/src/startup/mod.rs`, call the old-app wait in `launch_startup` before the database is opened. Use the bilingual native dialog of contracts/ipc-commands.md (amendment A1), through `tauri-plugin-dialog`. On Quit, exit cleanly without touching `app.db`. Make sure the probe never runs in tests or debug builds that point at `dev.db`
 - [ ] T033 [US3] Add the removal dialog:
   - `src/components/dialogs/old-app-removal-dialog.tsx`, opened after a successful sign-in;
   - `src/lib/backend.ts` methods `getOldAppStatus` and `answerOldAppRemoval`;
   - the keys of contracts/ipc-commands.md "New message keys" (the removal ones) in `src/i18n/locales/{en,ar}.ts`, and in `tests/unit/lib/i18n-keys.test.ts` first.
 
   Use logical properties only. T029 must pass
-- [ ] T034 [US3] In the bridge release, implement the launch decision and the moved screen (T030):
+- [X] T034 [US3] In the bridge release, implement the launch decision and the moved screen (T030):
   - `<bridge>/src/bridge/launch.ts` (pure decision);
   - `<bridge>/src/electron.ts`: check `app.db.adopted` before `ensureDatabase`, and defer the database until `useOldAppAnyway` succeeds;
   - `openNewApp`;
@@ -282,7 +284,7 @@ only on click, and errors reset the button.
 
 ### Tests for User Story 4 ⚠️
 
-- [ ] T035 [P] [US4] In new `src-tauri/tests/updater.rs`, write the red tests for the state machine (data-model.md "UpdateState"), against a fake `UpdateSource`:
+- [X] T035 [P] [US4] In new `src-tauri/tests/updater.rs`, write the red tests for the state machine (data-model.md "UpdateState"), against a fake `UpdateSource`:
   - a check finding a newer version → `available` plus `update-available`; nothing is downloaded;
   - a check that fails or is offline → no change and no event;
   - `download_update` only in `available` → `downloading` → `downloaded` plus `update-downloaded`;
@@ -299,7 +301,7 @@ only on click, and errors reset the button.
 
 ### Implementation for User Story 4
 
-- [ ] T037 [US4] Create `src-tauri/src/updater.rs`:
+- [X] T037 [US4] Create `src-tauri/src/updater.rs`:
   - the `UpdateSource` trait and the real source over `tauri_plugin_updater::UpdaterExt`;
   - the state machine, and the schedule thread started after the main window is shown (not in debug builds);
   - the commands `get_update_status`, `download_update` and `install_update`;
@@ -343,7 +345,7 @@ are never reported, and reporting is off in development.
 
 ### Tests for User Story 6 ⚠️
 
-- [ ] T042 [P] [US6] In new `src-tauri/tests/reporting.rs`, write the red tests (research R8):
+- [X] T042 [P] [US6] In new `src-tauri/tests/reporting.rs`, write the red tests (research R8):
   - `ErrorCode::is_reported` is true for exactly `Database`, `Internal` and `DbBusy`;
   - the allowlist `before_send` turns an event filled with SC-005's sample data into one whose JSON contains none of the sample values (in the message, exception value, breadcrumbs, `user`, `request`, `extra`, `server_name`, `device`, tags or frame paths), yet keeps the release, OS name and version, the `error_code` tag, the exception type and the frames;
   - `C:\Users\Sample Person\…` frame paths become `C:\Users\<user>\…`;
@@ -355,7 +357,7 @@ are never reported, and reporting is off in development.
 
 ### Implementation for User Story 6
 
-- [ ] T044 [US6] Report unexpected backend errors:
+- [X] T044 [US6] Report unexpected backend errors:
   - add the exhaustive `ErrorCode::is_reported` in `src-tauri/src/error.rs`;
   - create `src-tauri/src/reporting.rs` with init from `option_env!("SENTRY_DSN")`, release builds only, the allowlist `before_send`, path rewriting and capture helpers;
   - call init first in `run()` in `src-tauri/src/lib.rs`, keep its guard alive, and flush for at most 2 s on exit;
@@ -363,7 +365,7 @@ are never reported, and reporting is off in development.
 
   T042 must pass
 - [X] T045 [US6] Create `src/lib/error-reporting.ts` (the options and the allowlist `beforeSend`). Use it from `src/main.tsx`, replacing the current `Sentry.init` that has `sendDefaultPii: true` (D3). T043 must pass
-- [ ] T046 [US6] Add a release-only test hook behind the existing `fault-injection` feature. It raises one backend `Internal` error and one panic carrying SC-005's sample data, for quickstart §5.1. Its frontend counterpart throws from a test-only route only when the same build flag is set. Neither is reachable in a normal build
+- [X] T046 [US6] Add a release-only test hook behind the existing `fault-injection` feature. It raises one backend `Internal` error and one panic carrying SC-005's sample data, for quickstart §5.1. Its frontend counterpart throws from a test-only route only when the same build flag is set. Neither is reachable in a normal build
 
 **Checkpoint**: the allowlists are proven by tests with 0 matches; reporting is off in dev.
 
@@ -398,7 +400,7 @@ maintainer step.
 
 ## Phase 10: Polish & Cross-Cutting Concerns
 
-- [ ] T049 Run every required gate from `CLAUDE.md`, plus `bun run test` and `bun run lint` in `<bridge>`. Confirm that `git -C /Volumes/external/inventory-management status --short` is unchanged from T004's record
+- [ ] T049 Run every required gate from `CLAUDE.md`, plus `bun run test` and `bunx tsc -b` in `<bridge>` (its `bun run lint` is already broken at v2.2.1). Confirm that `git -C /Volumes/external/inventory-management status --short` is unchanged from T004's record
 - [ ] T050 [P] Write `specs/007-release-cutover/validation.md`, with the automated results and one section per quickstart part (§1–§5). Mark each manual scenario "not run yet". Never record a result that was not observed
 - [ ] T051 Manual (maintainer): quickstart §1. Create the repository, generate the signing key (with an offline backup) and the secrets, and put the public key in `tauri.conf.json`. Confirm the database folder on a real 2.2.1 install. If the folder is not `inventory-management`, change research R9, `paths.rs` and spec 1's FR-001 and User Story 1 text together. Remove the `TODO(FR-011)`
 - [ ] T052 Manual (maintainer, Windows 10 and 11): quickstart §2–§5, recording each result in `validation.md`. Covers SC-001–SC-007; the timing of SC-007 involves a non-technical tester. Rollout order: pre-release `v3.0.0` → set `<bridge>/src/bridge/target.ts` → publish the bridge release with the manual workflow → promote `v3.0.0`

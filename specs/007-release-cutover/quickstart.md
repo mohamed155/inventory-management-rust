@@ -16,8 +16,11 @@ cargo test --manifest-path src-tauri/Cargo.toml            # preferences, hand-o
 bun run test                                               # sidebar update error, adapter, beforeSend, import, removal dialog
 ```
 
-Run every required gate from `CLAUDE.md`. In the bridge release's worktree: `bun run test` and
-`bun run lint`.
+Run every required gate from `CLAUDE.md`. In the bridge release's worktree run
+`DATABASE_URL=file:<scratch>.db bun run db:generate` once (the generated Prisma client is not committed),
+then `bun run test` and `bunx tsc -b`. `bun run lint` cannot run there: at v2.2.1 `typescript-eslint`
+does not support the TypeScript 7 the lockfile installs, and FR-003 forbids changing it in the bridge
+release.
 
 Expected:
 

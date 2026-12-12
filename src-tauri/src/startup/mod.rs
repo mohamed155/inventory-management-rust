@@ -315,6 +315,42 @@ fn write_adoption_marker(database_path: &Path) -> std::io::Result<()> {
 }
 
 pub fn launch_startup(app: tauri::AppHandle) {
+    #[cfg(not(debug_assertions))]
+    {
+        use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+
+        let started = std::time::Instant::now();
+        let outcome = crate::handover::old_app::wait_for_old_app(
+            || crate::win::process_running(crate::handover::old_app::OLD_APP_IMAGE_NAME),
+            || {
+                let retry = app
+                    .dialog()
+                    .message(concat!(
+                        "The old Inventory Management app is still open. Close it, then choose Retry.\n\n",
+                        "تطبيق إدارة المخزون القديم ما زال مفتوحًا. أغلقه ثم اختر إعادة المحاولة."
+                    ))
+                    .title("Inventory Management")
+                    .kind(MessageDialogKind::Warning)
+                    .buttons(MessageDialogButtons::OkCancelCustom(
+                        "Retry / إعادة المحاولة".to_owned(),
+                        "Quit / خروج".to_owned(),
+                    ))
+                    .blocking_show();
+                if retry {
+                    crate::handover::old_app::WaitAction::Retry
+                } else {
+                    crate::handover::old_app::WaitAction::Quit
+                }
+            },
+            std::thread::sleep,
+            || started.elapsed(),
+        );
+        if outcome == crate::handover::old_app::StartupWaitOutcome::Quit {
+            app.exit(0);
+            return;
+        }
+    }
+
     match run(&app) {
         Ok(db) => {
             if !app.manage(db) {
@@ -355,6 +391,14 @@ pub fn launch_startup(app: tauri::AppHandle) {
                     &app,
                     StartupError::new("DB_OPEN_FAILED", error.to_string(), None),
                 );
+            } else {
+                // Spec 007 FR-015: check for updates at start and every 6 hours. Never in debug builds,
+                // so `bun run tauri dev` stays offline.
+                #[cfg(not(debug_assertions))]
+                {
+                    let manager = app.state::<crate::updater::UpdateManager>().inner().clone();
+                    let _ = crate::updater::spawn_schedule(manager);
+                }
             }
         }
         Err(error) => show_startup_failure(&app, error),
@@ -363,6 +407,9 @@ pub fn launch_startup(app: tauri::AppHandle) {
 
 fn show_startup_failure(app: &tauri::AppHandle, error: StartupError) {
     let mut error = error;
+    // Spec 007 FR-021: the fixed failure code is reported, never the cause text or the paths.
+    crate::reporting::capture_code(error.code);
+    crate::reporting::flush();
     if error.log_path.is_none() {
         let database_dir = error
             .database_path

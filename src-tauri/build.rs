@@ -100,6 +100,13 @@ fn main() -> io::Result<()> {
             "platform",
             "is_maximized",
             "restore_window",
+            "take_preferences_import",
+            "confirm_preferences_import",
+            "get_old_app_status",
+            "answer_old_app_removal",
+            "get_update_status",
+            "download_update",
+            "install_update",
         ]),
     ))
     .map_err(io::Error::other)?;

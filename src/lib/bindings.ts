@@ -2,6 +2,7 @@
 
 import { invoke as __TAURI_INVOKE } from "@tauri-apps/api/core";
 import type { InvokeOptions } from "@tauri-apps/api/core";
+import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
@@ -66,6 +67,24 @@ export const commands = {
 	platform: (options?: InvokeOptions) => __TAURI_INVOKE<PlatformValue>("platform", undefined, options),
 	isMaximized: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_maximized", undefined, options),
 	restoreWindow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_window", undefined, options),
+	/**  Returns the pending preferences import using the managed database's parent directory. */
+	takePreferencesImport: (options?: InvokeOptions) => __TAURI_INVOKE<PreferencesImport_Serialize>("take_preferences_import", undefined, options),
+	/**  Records that the frontend applied preferences before its first render. */
+	confirmPreferencesImport: (options?: InvokeOptions) => __TAURI_INVOKE<null>("confirm_preferences_import", undefined, options),
+	/**  Gets whether the old app is installed and whether the removal offer was already answered. */
+	getOldAppStatus: (options?: InvokeOptions) => __TAURI_INVOKE<OldAppStatus>("get_old_app_status", undefined, options),
+	/**  Answers the old-app removal offer and starts the safe uninstaller only on acceptance. */
+	answerOldAppRemoval: (accept: boolean, options?: InvokeOptions) => __TAURI_INVOKE<OldAppRemoval>("answer_old_app_removal", { accept }, options),
+	getUpdateStatus: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateStatus>("get_update_status", undefined, options),
+	downloadUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<void>("download_update", undefined, options),
+	installUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<void>("install_update", undefined, options),
+};
+
+/** Events */
+export const events = {
+	updateAvailable: makeEvent<UpdateAvailable, UpdateAvailable>("update-available"),
+	updateDownloaded: makeEvent<UpdateDownloaded, UpdateDownloaded>("update-downloaded"),
+	updateError: makeEvent<UpdateError, UpdateError>("update-error"),
 };
 
 /* Types */
@@ -108,6 +127,9 @@ export type BatchWithProduct_Serialize = {
 	createdAt: string,
 	product: Product_Serialize,
 };
+
+/**  The imported currency setting. */
+export type CurrencyCode = "EGP" | "USD" | "EUR" | "SAR" | "AED" | "GBP";
 
 /**  Customer contact fields returned across the IPC boundary. */
 export type Customer = Customer_Serialize | Customer_Deserialize;
@@ -221,6 +243,9 @@ export type Customer_Serialize = {
 	updatedAt: string,
 };
 
+/**  The imported date format setting. */
+export type DateFormatPattern = "dd/MM/yyyy" | "MM/dd/yyyy" | "yyyy-MM-dd";
+
 /**  Inclusive UTC instants bounding one local calendar day. */
 export type DayRange = {
 	from: string,
@@ -245,6 +270,33 @@ export type ExpiringBatch = {
 	quantity: number,
 };
 
+/**  Preferences that can safely be applied to the current app stores. */
+export type ImportedPreferences = ImportedPreferences_Serialize | ImportedPreferences_Deserialize;
+
+/**  Preferences that can safely be applied to the current app stores. */
+export type ImportedPreferences_Deserialize = {
+	lang: Language,
+	settings: ImportedSettings,
+	activeInventoryId?: string | null,
+};
+
+/**  Preferences that can safely be applied to the current app stores. */
+export type ImportedPreferences_Serialize = {
+	lang: Language,
+	settings: ImportedSettings,
+	activeInventoryId: string | null,
+};
+
+/**  Validated application settings from a preferences export. */
+export type ImportedSettings = {
+	primaryColor: PrimaryColor,
+	currency: CurrencyCode,
+	dateFormat: DateFormatPattern,
+	expiryWarningDays: number,
+	lowStockThreshold: number,
+	purchaseSaleEditMode: PurchaseSaleEditMode,
+};
+
 /**  An inventory returned across the IPC boundary. */
 export type Inventory = {
 	id: string,
@@ -252,6 +304,9 @@ export type Inventory = {
 	createdAt: string,
 	updatedAt: string,
 };
+
+/**  The imported language setting. */
+export type Language = "en" | "ar";
 
 /**  A product whose total stock is at or below the configured threshold. */
 export type LowStockProduct = {
@@ -288,6 +343,13 @@ export type NewUser_Serialize = {
 	role: string | null,
 };
 
+export type OldAppRemoval = "declined" | "removed" | "cancelled" | "failed";
+
+export type OldAppStatus = {
+	installed: boolean,
+	offerAnswered: boolean,
+};
+
 /**  Total remaining balance and count of overdue sales. */
 export type OverduePayments = {
 	totalRemainingAmount: number | null,
@@ -301,6 +363,18 @@ export type Page<T> = {
 };
 
 export type PlatformValue = "win32" | "darwin" | "linux";
+
+/**  Result returned to the frontend's two-phase import flow. */
+export type PreferencesImport = PreferencesImport_Serialize | PreferencesImport_Deserialize;
+
+/**  Result returned to the frontend's two-phase import flow. */
+export type PreferencesImport_Deserialize = { kind: "none" } | { kind: "apply"; preferences: ImportedPreferences_Deserialize };
+
+/**  Result returned to the frontend's two-phase import flow. */
+export type PreferencesImport_Serialize = { kind: "none" } | { kind: "apply"; preferences: ImportedPreferences_Serialize };
+
+/**  The imported primary color setting. */
+export type PrimaryColor = "violet" | "blue" | "green" | "orange" | "red" | "zinc";
 
 /**  Product fields exposed on the IPC boundary. */
 export type Product = Product_Serialize | Product_Deserialize;
@@ -715,6 +789,9 @@ export type PurchaseRow = {
 	status: PurchaseStatus,
 };
 
+/**  The imported purchase and sale editing mode. */
+export type PurchaseSaleEditMode = "paymentOnly" | "fullEdit";
+
 /**  Allowed purchase list sort columns. */
 export type PurchaseSort = "date" | "payDueDate" | "paidAmount" | "discount" | "createdAt" | "providerName" | "purchasedBy" | "itemsCount" | "totalCost" | "remainingCost";
 
@@ -963,6 +1040,18 @@ export type UpcomingPayment_Serialize = {
 	overdue: boolean,
 };
 
+export type UpdateAvailable = null;
+
+export type UpdateDownloaded = null;
+
+export type UpdateError = {
+	stage: UpdateErrorStage,
+};
+
+export type UpdateErrorStage = "download" | "install";
+
+export type UpdateStatus = "idle" | "available" | "downloading" | "downloaded";
+
 /**  User fields accepted by a partial update. */
 export type UserUpdate = UserUpdate_Serialize | UserUpdate_Deserialize;
 
@@ -983,3 +1072,29 @@ export type UserUpdate_Serialize = {
 	role: string | null,
 	password: string | null,
 };
+
+/* Tauri Specta runtime */
+type EventEmit<T> = [T] extends [null] ? () => Promise<void> : (payload: T) => Promise<void>;
+
+type EventEmitTo<T> = [T] extends [null] ? (target: __TAURI_EVENT.EventTarget | string) => Promise<void> : (target: __TAURI_EVENT.EventTarget | string, payload: T) => Promise<void>;
+
+function makeEvent<TListen, TEmit = TListen>(name: string, serialize?: (payload: TEmit) => unknown, deserialize?: (payload: any) => TListen) {
+    const mapEvent = (cb: __TAURI_EVENT.EventCallback<TListen>) => (event: __TAURI_EVENT.Event<any>) => cb({ ...event, payload: deserialize ? deserialize(event.payload) : event.payload });
+    const mapPayload = (payload: TEmit) => serialize ? serialize(payload) : payload;
+
+    const base = {
+        listen: (cb: __TAURI_EVENT.EventCallback<TListen>) => __TAURI_EVENT.listen(name, mapEvent(cb)),
+        once: (cb: __TAURI_EVENT.EventCallback<TListen>) => __TAURI_EVENT.once(name, mapEvent(cb)),
+        emit: ((payload: TEmit) => __TAURI_EVENT.emit(name, mapPayload(payload)) as unknown) as EventEmit<TEmit>,
+        emitTo: ((to: __TAURI_EVENT.EventTarget | string, payload: TEmit) => __TAURI_EVENT.emitTo(to, name, mapPayload(payload)) as unknown) as EventEmitTo<TEmit>
+    };
+
+    const fn = (target: import("@tauri-apps/api/webview").Webview | import("@tauri-apps/api/window").Window) => ({
+        listen: (cb: __TAURI_EVENT.EventCallback<TListen>) => target.listen(name, mapEvent(cb)),
+        once: (cb: __TAURI_EVENT.EventCallback<TListen>) => target.once(name, mapEvent(cb)),
+        emit: ((payload: TEmit) => target.emit(name, mapPayload(payload)) as unknown) as EventEmit<TEmit>,
+        emitTo: ((to: __TAURI_EVENT.EventTarget | string, payload: TEmit) => target.emitTo(to, name, mapPayload(payload)) as unknown) as EventEmitTo<TEmit>
+    });
+
+    return Object.assign(fn, base);
+}
