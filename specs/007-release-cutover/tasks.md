@@ -49,8 +49,8 @@ address. The updater's public key is allowed in `tauri.conf.json`.
 
 **Purpose**: dependencies, configuration, documentation and the bridge worktree.
 
-- [ ] T001 Add `tauri-plugin-updater = "=2.14.1"` and `sentry = { version = "=0.49.6", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls"] }` to `src-tauri/Cargo.toml`, each with a one-line justification comment (plan.md "Primary Dependencies"). Run `cargo build --manifest-path src-tauri/Cargo.toml` and check with `cargo tree -d -e normal` that only one `reqwest` version is built (research R8)
-- [ ] T002 In `src-tauri/tauri.conf.json` (research R1, R7, R12):
+- [X] T001 Add `tauri-plugin-updater = "=2.14.1"` and `sentry = { version = "=0.49.6", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls"] }` to `src-tauri/Cargo.toml`, each with a one-line justification comment (plan.md "Primary Dependencies"). Run `cargo build --manifest-path src-tauri/Cargo.toml` and check with `cargo tree -d -e normal` that only one `reqwest` version is built (research R8)
+- [X] T002 In `src-tauri/tauri.conf.json` (research R1, R7, R12):
   - set `"mainBinaryName": "inventory-management"`;
   - `bundle.createUpdaterArtifacts: true`;
   - `bundle.windows.nsis`: `installMode: "perMachine"`, `languages: ["English", "Arabic"]`, `installerHooks: "windows/nsis-hooks.nsh"`;
@@ -58,14 +58,14 @@ address. The updater's public key is allowed in `tauri.conf.json`.
   - `plugins.updater`: `pubkey` set to the placeholder `REPLACE_WITH_UPDATER_PUBLIC_KEY`, `endpoints` set to `["https://github.com/mohamed155/inventory-management-desktop/releases/latest/download/latest.json"]`, `windows.installMode: "passive"`.
 
   Create an empty `src-tauri/windows/nsis-hooks.nsh` (filled in US5). Check that `bun run tauri dev` still starts
-- [ ] T003 [P] Update `CLAUDE.md`:
+- [X] T003 [P] Update `CLAUDE.md`:
   - the new modules `reporting.rs`, `updater.rs`, `handover/` and `win.rs`;
   - `windows/nsis-hooks.nsh`, and the release workflow `release.yml`;
   - the bridge worktree path and its rules (Path Conventions above);
   - the main binary name `inventory-management.exe`;
   - where secrets come from (CI secrets `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, `SENTRY_DSN`, `VITE_SENTRY_DSN`);
   - "never commit them".
-- [ ] T004 Create the bridge worktree without touching the current app's working tree: `git -C /Volumes/external/inventory-management worktree add /Volumes/external/inventory-management-bridge -b bridge-release v2.2.1`. Then run `bun install --frozen-lockfile` in `<bridge>`, and run `bun run test` and `bun run lint` there to record a green baseline. Check that `git -C /Volumes/external/inventory-management status --short` is unchanged before and after (research R11)
+- [X] T004 Create the bridge worktree without touching the current app's working tree: `git -C /Volumes/external/inventory-management worktree add /Volumes/external/inventory-management-bridge -b bridge-release v2.2.1`. Then run `bun install --frozen-lockfile` in `<bridge>`, and run `bun run test` and `bun run lint` there to record a green baseline. Check that `git -C /Volumes/external/inventory-management status --short` is unchanged before and after (research R11)
 
 ---
 

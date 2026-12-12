@@ -27,6 +27,10 @@ chrono = { version = "=0.4.45", default-features = false, features = ["std", "cl
 tauri-specta = { version = "=2.0.0-rc.29", features = ["derive", "typescript"] }
 specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 specta-typescript = "=0.0.15"
+# Signed updates are required by the constitution (Native features); official plugin (spec 007, FR-016).
+tauri-plugin-updater = "=2.14.1"
+# Error reporting for Rust is named by the constitution; shares reqwest 0.13 with the updater (spec 007, R8).
+sentry = { version = "=0.49.6", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls"] }
 
 [dev-dependencies]
 # Dev-only: the migration checksum test (data-model.md "Embedded migration set").

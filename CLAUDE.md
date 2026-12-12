@@ -22,6 +22,11 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
 - `src-tauri/src/sales/`: sales, same layout; `write.rs` also allocates stock across batches.
 - `src-tauri/src/dashboard/`: read-only dashboard and report figures (`sql.rs` shared expressions,
   `figures.rs` SQL figures, `dates.rs` local-date figures, `commands.rs` IPC).
+- `src-tauri/src/reporting.rs` (Sentry, allowlist `before_send`), `updater.rs` (update state machine),
+  `handover/` (`preferences.rs` import once, `old_app.rs` close-the-old-app wait and removal offer,
+  `mod.rs` `handover-state.json`) and `win.rs` (`tasklist`, `reg` and elevated PowerShell helpers; no `unsafe`).
+- `src-tauri/windows/nsis-hooks.nsh`: installer hooks. The main binary is `inventory-management.exe`.
+- `.github/workflows/release.yml`: a `v*` tag runs the gates, builds, signs and publishes a pre-release.
 - `src/`: React frontend copied from the current app; backend calls pass through `src/services/*` and `src/lib/backend.ts`.
 - `tests/`: frontend tests; `scripts/`: repository tooling and fixture generation.
 
@@ -38,6 +43,16 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
 - Regenerate the dashboard fixtures: `bun run scripts/make-dashboard-fixtures.ts`. It runs the current app's own actions and
   overwrites only `electron-dashboard.db` and `dashboard-golden.json`; run it only on purpose.
 - A new command needs three entries: `collect_commands!` in `lib.rs`, `AppManifest` in `build.rs` and `allow-<command>` in `capabilities/main.json` (`tests/commands_acl.rs` checks this).
+
+## Release and the bridge release (spec 007)
+
+- Secrets come only from CI secrets: `TAURI_SIGNING_PRIVATE_KEY`, `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`,
+  `SENTRY_DSN` (backend) and `VITE_SENTRY_DSN` (frontend). Never commit them, a private key or a DSN.
+- The bridge release (the current app's last release, 2.3.0) is built only in the git worktree
+  `/Volumes/external/inventory-management-bridge`, on branch `bridge-release` (from tag `v2.2.1`).
+  Never edit, switch or stash anything in `/Volumes/external/inventory-management` itself. Never push.
+  In the worktree run `DATABASE_URL=file:<scratch>.db bun run db:generate` once before `bun run test`.
+  `bun run lint` there is already broken at v2.2.1 (typescript-eslint does not support TS 7).
 
 Only `src/lib/backend.ts` may import `@tauri-apps/api` or `src/lib/bindings.ts`.
 Treat `/Volumes/external/inventory-management` as read-only reference code and data.
