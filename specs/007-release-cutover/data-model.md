@@ -39,8 +39,10 @@ Written once by the bridge release, with a temp file and a rename. UTF-8 JSON.
 ## HandoverState (`handover-state.json`)
 
 Owned by the new app; it is written with a temp file and a rename. A missing file means "nothing done
-yet". An unreadable file is treated as missing, reported once (FR-023), and then overwritten on the
-next write.
+yet". An unreadable file (present but not valid JSON) is **not** treated as missing. Reading it as
+missing would run the import again and overwrite preferences the user changed later (FR-005). In that
+case the app skips both the import and the removal offer, reports the problem once (FR-023), and
+leaves the file as it is.
 
 | Field | Type | Meaning |
 |-------|------|---------|

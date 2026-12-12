@@ -79,7 +79,7 @@ Before starting, record on each machine:
 
 | # | Scenario | Expected |
 |---|----------|----------|
-| 1 | 2.2.1 with data. Update from the sidebar, open the bridge release, then "Move now". | Progress, then an administrator prompt, the installer, and the new app opening on the sign-in screen. Sign in with the old password: row counts, language, settings and active inventory match (US1/AC1, SC-001). |
+| 1 | 2.2.1 with data. Update from the sidebar, open the bridge release, then "Move now". | Progress, then an administrator prompt ("Unknown publisher"), the installer, and the new app opening on the sign-in screen. The "close the old app" dialog never appears: the bridge release exits within the new app's 5-second wait. Sign in with the old password: row counts, language, settings and active inventory match (US1/AC1, SC-001). |
 | 2 | Same, in Arabic. | Every screen is in Arabic and right-to-left. |
 | 3 | An older version (for example 2.1.8) updates. | It is offered the bridge release (US1/AC8, SC-003), and then scenario 1 holds. |
 | 4 | "Later". | The app works normally. The offer returns at the next launch (US1/AC2). |
@@ -95,6 +95,8 @@ Before starting, record on each machine:
 | 14 | Start the new app twice. | The window comes to the front (US3/AC3). |
 | 15 | After the move, open the old app. | "Inventory Management has moved"; the database is not opened (US3/AC7). "Use the old app anyway" while the new app runs: blocked; after closing it: works (US3/AC8). |
 | 16 | First sign-in after the move. | The removal offer appears. "Keep it": never shown again. On another machine, "Remove": an administrator prompt, the old app gone, the shortcuts still open the new app, and `app.db`, the backups and the preferences file still there (US3/AC4–AC6). |
+| 16a | After "Remove": pin the new app to the taskbar before removing, and check it afterwards. Also run the removal with Defender real-time protection on. | The pin still opens the new app (the old uninstaller clears pins for its own app ID). Defender does not block the hidden PowerShell steps. |
+| 16b | Corrupt `handover-state.json` (invalid JSON), then start the new app. | No import and no removal offer; one report; the file is left as is. |
 | 17 | A second Windows user who used the old app opens the new app. | Their own database is adopted, with default preferences. |
 | 18 | A non-technical tester does scenario 1 without help. | It is done in under 5 minutes (SC-007). |
 | 19 | Publish `v3.0.1` as a normal release, then start an old 2.1.x copy that was offline. | It still finds the bridge release (SC-003). |

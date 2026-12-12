@@ -67,13 +67,10 @@ ImportedPreferences {
 | `answerOldAppRemoval(accept)` | `answer_old_app_removal(accept: boolean)` | `OldAppRemoval = "declined" \| "removed" \| "cancelled" \| "failed"` |
 
 - `accept = false` records `declined` and returns `declined`.
-- `accept = true` does the following, then records `accepted` only on `removed`:
-  1. runs the old app's `QuietUninstallString` (`/allusers /S`) with administrator rights, through
-     hidden PowerShell `Start-Process -Verb RunAs -Wait`;
-  2. never passes `--delete-app-data`;
-  3. treats a declined administrator prompt as `cancelled`;
-  4. checks the uninstall entry: `removed` if it is gone, `failed` if it is still there;
-  5. on `removed`, restores the shortcuts (R2).
+- `accept = true` runs research R2's single elevated script (one administrator prompt). The script runs
+  the old app's `QuietUninstallString` (`/allusers /S`), never with `--delete-app-data`. It waits until
+  the uninstall entry is gone, then re-creates the shortcuts. Its exit code gives the result: `0` →
+  `removed`, `1223` → `cancelled`, anything else → `failed`. Only `removed` records `accepted`.
 - The removal-offer dialog (`src/components/dialogs/old-app-removal-dialog.tsx`, new) opens after a
   successful sign-in when `installed && !offerAnswered`. It never blocks the app.
 

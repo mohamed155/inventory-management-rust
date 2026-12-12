@@ -49,10 +49,21 @@ a quickstart step.
 - The new app's installer creates `Inventory Management.lnk` in the all-users Start menu always, and
   on the desktop in passive mode. These overwrite the current app's links of the same name, so after
   the move the familiar icons open the new app.
-- Removing the current app deletes those same links (R1). **Decision**: after the current app's
-  uninstaller reports success, the new app checks both links. It re-creates any that are missing or
-  point elsewhere, targeting its own exe. A short hidden PowerShell call (`WScript.Shell`) does this
-  through `std::process::Command`.
+- Removing the current app deletes those same links (R1). The all-users Start menu
+  (`C:\ProgramData\Microsoft\Windows\Start Menu\Programs`) and the public desktop are writable only
+  with administrator rights. Also, an NSIS uninstaller usually copies itself to `%TEMP%` and
+  re-launches from there, so the process first started exits almost at once.
+- **Decision**: the removal is **one** elevated PowerShell script (one administrator prompt, through the
+  R5 mechanism). The script:
+  1. runs the current app's `QuietUninstallString`;
+  2. polls until the uninstall entry `…\Uninstall\fc82edd6-7b54-5f8e-8608-0a18c69841f7` is gone (both
+     registry views, every 500 ms, for up to 2 minutes);
+  3. re-creates `Inventory Management.lnk` in both places with `WScript.Shell`, pointing at the new
+     app's exe;
+  4. exits with `0` (removed), `2` (the entry is still there at the timeout, so failed), or `3` (the
+     shortcuts could not be written, reported as failed). A declined prompt gives `1223` (cancelled).
+
+  The result comes from that exit code only.
 - **Alternative considered**: the uninstaller's "keep shortcuts" flag. It was rejected because the flag
   is not documented, and the restore step is needed anyway if a user removes the old app by hand.
 
@@ -94,9 +105,18 @@ a quickstart step.
 
 ## R5. Running the installer from the bridge release, and coming back on failure (FR-006, FR-007)
 
-- Node's `child_process.spawn` cannot start an exe that requires administrator rights. electron-updater
-  solves this with `elevate.exe`, which electron-builder ships in `resources\` of every NSIS app
-  (`NsisUpdater` uses `process.resourcesPath\elevate.exe`).
+- Node's `child_process.spawn` cannot start an exe that requires administrator rights.
+  electron-updater uses the bundled `elevate.exe`, but it never waits for the installer (the app quits
+  straight away). Whether `elevate.exe` can wait, and report a declined prompt, could not be checked
+  here (the binary is not in the local cache).
+- **Decision**: one mechanism for both apps. A hidden, non-elevated Windows PowerShell 5.1 process
+  runs `Start-Process -FilePath <exe> -ArgumentList … -Verb RunAs -Wait -PassThru` and exits with:
+  - the child's exit code when it ran;
+  - a fixed code `1223` when the administrator prompt is declined (`Start-Process` throws).
+
+  The caller waits for PowerShell (Node `child_process.spawn` with `windowsHide`; Rust
+  `std::process::Command` with `CREATE_NO_WINDOW`). The script is passed with `-EncodedCommand`, so
+  quoting and execution policy do not interfere.
 - **Decision**: the bridge release runs these steps in its main process.
   1. **Export**: the move screen reads the three stored values and sends them over IPC. The main
      process writes the preferences file with a temp file and a rename.
@@ -105,19 +125,26 @@ a quickstart step.
   3. **Verify**: it checks the pinned size and SHA-256 (R6). On a mismatch it deletes the file and
      stops.
   4. **Close**: it closes every window and disconnects the database client, so `app.db` is no longer in
-     use. The main process stays alive without windows.
-  5. **Install**: it runs `elevate.exe <installer> /P /R` and waits for it to exit. `/P` is passive
-     mode, with progress and no questions. `/R` starts the new app when the install succeeds.
+     use. The main process stays alive without windows. Today the main window's `close` handler calls
+     `app.quit()`, and Electron also quits when the last window closes. During the move, both are
+     suppressed by a "moving" flag, which a `window-all-closed` handler and the `close` handler check;
+     otherwise the "re-open on failure" step could never run.
+  5. **Install**: it runs the installer with `/P /R` through the PowerShell step above, and waits.
+     `/P` is passive mode, with progress and no questions. `/R` starts the new app when the install
+     succeeds.
   6. **Check the result**: success means the new app's uninstall entry `…\Uninstall\Inventory
-     Management` reports `DisplayVersion` equal to the pinned version. The installer's exit code is not
-     trusted. On success, the bridge release exits. On failure, cancel, or a declined administrator
-     prompt, it re-opens its window with `?move=failed`. That shows the translated "the move did not
+     Management` reports `DisplayVersion` equal to the pinned version, read after PowerShell has
+     exited. A declined prompt (1223) is `cancelled`; any other outcome without the version is
+     `failed`. On success, the bridge release exits at once, well within the new app's 5-second wait
+     (R3). On failure, cancel, or a declined administrator prompt, it re-opens its window with
+     `?move=failed`. That shows the translated "the move did not
      finish" message, and the app works normally.
 - Each failure before step 4 leaves the app open and unchanged. A failure at steps 5–6 re-opens it
   (US1/AC3, SC-002).
 - **Alternatives considered**:
-  - Exiting first and letting a detached PowerShell script relaunch the app on failure: more moving
-    parts, and harder to test.
+  - `elevate.exe`: its wait and cancel behavior is unverified (see above).
+  - Exiting first and letting a detached script relaunch the app on failure: more moving parts, and
+    harder to test.
   - Starting the installer through the shell without waiting: cannot detect a cancel.
 - **Verify** (quickstart §3): a cancelled administrator prompt, a cancelled installer, and an
   installer failure each re-open the current app. The new app's 5-second grace (R3) covers the moment

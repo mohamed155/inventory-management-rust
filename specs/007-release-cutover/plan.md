@@ -56,8 +56,8 @@ release: TypeScript on Electron 43 (the current app's stack, unchanged).
 - No new npm packages (`@sentry/react` is already present); no `tauri-plugin-process` (R7).
 - Process, registry, elevation and shortcut work uses `tasklist`, `reg`, PowerShell and
   `std::process::Command`. There is no `unsafe` code and no `windows-sys` (Principle V).
-- The bridge release adds no dependencies: it uses Node `https`, `crypto` and `child_process`, plus the
-  bundled `elevate.exe`.
+- The bridge release adds no dependencies: it uses Node `https`, `crypto` and `child_process`, and
+  Windows PowerShell for the elevated, waited-for install (R5).
 
 **Storage**: `app.db` is unchanged; no migration. Two new JSON files sit next to it,
 `preferences-export.json` (written by the bridge release) and `handover-state.json` (written by the
@@ -192,7 +192,7 @@ tests/unit/...                       # frontend tests listed above
 src-tauri/tests/...                  # handover, updater, reporting, old_app tests
 
 # Current app's repository, worktree on branch bridge-release (from v2.2.1), outside this repository
-src/electron.ts                      # launch decision; move steps; elevate; result check
+src/electron.ts                      # launch decision; move steps; elevated install via PowerShell; result check
 src/preload.ts                       # startMove, onMoveProgress, onMoveFailed, openNewApp, useOldAppAnyway
 src/bridge/{target.ts,move.ts,detect.ts,export.ts}
 src/components/bridge/{move-dialog.tsx,moved-screen.tsx}
