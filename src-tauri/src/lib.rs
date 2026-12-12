@@ -7,6 +7,7 @@ pub mod customers;
 pub mod dashboard;
 pub mod db;
 pub mod error;
+pub mod handover;
 pub mod inventories;
 pub mod products;
 pub mod providers;
@@ -16,6 +17,7 @@ pub mod shell;
 pub mod startup;
 pub mod time;
 pub mod users;
+pub mod win;
 
 /// Builds the typed IPC exporter and command handler.
 pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {

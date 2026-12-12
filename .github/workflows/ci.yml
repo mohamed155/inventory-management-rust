@@ -2,7 +2,10 @@ name: CI
 
 on:
   push:
+    # Tags are built by release.yml, which calls this workflow first.
+    branches: ['**']
   pull_request:
+  workflow_call:
 
 jobs:
   checks:

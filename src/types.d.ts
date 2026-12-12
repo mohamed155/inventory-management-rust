@@ -6,3 +6,8 @@ declare module '@tanstack/react-table' {
     selectOptions?: string[];
   }
 }
+
+declare global {
+  /** Replaced by Vite at build time with the package.json version (spec 007, FR-021). */
+  const __APP_VERSION__: string;
+}

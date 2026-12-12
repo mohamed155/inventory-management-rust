@@ -1,0 +1,100 @@
+# Spec 007 (FR-025, FR-026, D4): a version tag runs every gate, then builds, signs and publishes a
+# PRE-RELEASE. The maintainer promotes it after testing (amendment A4), so the tested bytes are the
+# shipped bytes. Nothing is published unless every check below passes.
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: checks
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    env:
+      TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
+      VITE_SENTRY_DSN: ${{ secrets.VITE_SENTRY_DSN }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Refuse to build without the signing key
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrEmpty($env:TAURI_SIGNING_PRIVATE_KEY)) {
+            Write-Error "TAURI_SIGNING_PRIVATE_KEY is not set. Updates cannot be signed (FR-016)."
+            exit 1
+          }
+
+      - name: Refuse to build with the placeholder public key
+        shell: pwsh
+        run: |
+          if (Select-String -Path src-tauri/tauri.conf.json -Pattern 'REPLACE_WITH_UPDATER_PUBLIC_KEY' -Quiet) {
+            Write-Error "The updater public key in tauri.conf.json is still REPLACE_WITH_UPDATER_PUBLIC_KEY."
+            exit 1
+          }
+
+      - name: Refuse a tag that does not match the version
+        shell: pwsh
+        run: |
+          $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -ne "v$version") {
+            Write-Error "The tag $env:GITHUB_REF_NAME does not match the package.json version $version."
+            exit 1
+          }
+          if (-not (Select-String -Path src-tauri/Cargo.toml -Pattern "^version = `"$version`"" -Quiet)) {
+            Write-Error "src-tauri/Cargo.toml version does not match the package.json version $version."
+            exit 1
+          }
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install frontend dependencies
+        run: bun install --frozen-lockfile
+
+      # Created as a draft, so nothing is public until the checks after the build pass.
+      - uses: tauri-apps/tauri-action@v1.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: Inventory Management ${{ github.ref_name }}
+          releaseBody: Pre-release. Test it, then promote it to a normal release.
+          releaseDraft: true
+          prerelease: true
+          args: --bundles nsis
+
+      - name: Check the installer size budget (20 MB)
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem -Path src-tauri/target/release/bundle/nsis -Filter '*-setup.exe' | Select-Object -First 1
+          if (-not $setup) {
+            Write-Error "No setup exe was built."
+            exit 1
+          }
+          $limit = 20 * 1024 * 1024
+          Write-Host "$($setup.Name): $($setup.Length) bytes (limit $limit)"
+          if ($setup.Length -gt $limit) {
+            Write-Error "The installer is $($setup.Length) bytes, over the 20 MB budget."
+            exit 1
+          }
+
+      - name: Publish the pre-release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release edit "$env:GITHUB_REF_NAME" --draft=false --prerelease --repo "$env:GITHUB_REPOSITORY"

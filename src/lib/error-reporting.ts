@@ -1,0 +1,103 @@
+import type { ErrorEvent, EventHint } from '@sentry/react';
+import { isBackendErrorCode } from './backend-errors.ts';
+
+const rewriteUserProfilePath = (path: string) =>
+  path.replace(/C:\\Users\\[^\\]+\\/gi, 'C:\\Users\\<user>\\');
+
+const isBackendError = (value: unknown) =>
+  typeof value === 'object' &&
+  value !== null &&
+  'code' in value &&
+  typeof value.code === 'string' &&
+  isBackendErrorCode(value.code);
+
+const keepStringFields = <T extends Record<string, unknown>>(
+  value: T | undefined,
+  fields: readonly (keyof T)[],
+) => {
+  if (!value) return undefined;
+  const kept: Partial<T> = {};
+  for (const field of fields) {
+    if (typeof value[field] === 'string') kept[field] = value[field];
+  }
+  return kept;
+};
+
+export const beforeSend = (
+  event: ErrorEvent,
+  hint: EventHint,
+): ErrorEvent | null => {
+  if (isBackendError(hint.originalException)) return null;
+
+  const os = keepStringFields(event.contexts?.os, ['name', 'version']);
+  return {
+    type: undefined,
+    ...(event.event_id ? { event_id: event.event_id } : {}),
+    ...(typeof event.timestamp === 'number' ? { timestamp: event.timestamp } : {}),
+    ...(event.level ? { level: event.level } : {}),
+    ...(event.release ? { release: event.release } : {}),
+    ...(event.environment ? { environment: event.environment } : {}),
+    ...(os && Object.keys(os).length > 0 ? { contexts: { os } } : {}),
+    ...(typeof event.tags?.error_code === 'string'
+      ? { tags: { error_code: event.tags.error_code } }
+      : {}),
+    ...(event.exception?.values
+      ? {
+          exception: {
+            values: event.exception.values.map((exception) => ({
+              type: exception.type ?? 'Error',
+              value: 'Unexpected error',
+              ...(exception.stacktrace
+                ? {
+                    stacktrace: {
+                      ...(exception.stacktrace.frames
+                        ? {
+                            frames: exception.stacktrace.frames.map((frame) => ({
+                              ...(typeof frame.filename === 'string'
+                                ? {
+                                    filename: rewriteUserProfilePath(
+                                      frame.filename,
+                                    ),
+                                  }
+                                : {}),
+                              ...(typeof frame.function === 'string'
+                                ? { function: frame.function }
+                                : {}),
+                              ...(typeof frame.module === 'string'
+                                ? { module: frame.module }
+                                : {}),
+                              ...(typeof frame.lineno === 'number'
+                                ? { lineno: frame.lineno }
+                                : {}),
+                              ...(typeof frame.in_app === 'boolean'
+                                ? { in_app: frame.in_app }
+                                : {}),
+                            })),
+                          }
+                        : {}),
+                    },
+                  }
+                : {}),
+            })),
+          },
+        }
+      : {}),
+  };
+};
+
+export const reportingOptions = (dsn: string, release?: string) => ({
+  dsn,
+  ...(release ? { release } : {}),
+  sendDefaultPii: false,
+  maxBreadcrumbs: 0,
+  beforeSend,
+});
+
+type ReportingEnvironment = {
+  PROD: boolean;
+  VITE_SENTRY_DSN?: string;
+};
+
+export const shouldInitReporting = (
+  env: ReportingEnvironment,
+) => env.PROD && Boolean(env.VITE_SENTRY_DSN?.trim());

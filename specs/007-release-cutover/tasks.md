@@ -75,19 +75,19 @@ address. The updater's public key is allowed in `tauri.conf.json`.
 
 **⚠️ CRITICAL**: no story work starts before this phase is done.
 
-- [ ] T005 [P] In new `src-tauri/tests/handover.rs`, write the red tests for the hand-over state (data-model.md "HandoverState"). Cover:
+- [X] T005 [P] In new `src-tauri/tests/handover.rs`, write the red tests for the hand-over state (data-model.md "HandoverState"). Cover:
   - a missing file reads as empty;
   - a write then read round-trips `HandoverState.preferencesImport` (each `outcome`) and `HandoverState.oldAppRemovalOffer` (each `answer`) with their `at` times;
   - writes go through a temp file and a rename, leaving no temp file behind;
   - an existing but unreadable file (invalid JSON) returns an `Unreadable` state, is never treated as empty, and is never overwritten by a read (data-model.md "HandoverState", unreadable rule);
   - a set field is never cleared by a later write of the other field.
-- [ ] T006 Create `src-tauri/src/handover/mod.rs` with `HandoverState`, its load (`Empty | Loaded(state) | Unreadable`) and its atomic save, next to `app.db` (`pub mod handover;` in `src-tauri/src/lib.rs`), so T005 passes
-- [ ] T007 [P] In new `src-tauri/tests/win.rs`, write the red tests for the output parsers of the Windows helper (research R3, R5):
+- [X] T006 Create `src-tauri/src/handover/mod.rs` with `HandoverState`, its load (`Empty | Loaded(state) | Unreadable`) and its atomic save, next to `app.db` (`pub mod handover;` in `src-tauri/src/lib.rs`), so T005 passes
+- [X] T007 [P] In new `src-tauri/tests/win.rs`, write the red tests for the output parsers of the Windows helper (research R3, R5):
   - `tasklist /FO CSV /NH` output with 0, 1 and 3 rows, a localized "INFO: …" no-tasks line, and blank lines;
   - `reg query` output with a value of type `REG_SZ`, a missing key ("ERROR: …" on stderr), and both registry views;
   - the PowerShell RunAs wrapper script maps a declined prompt to exit code `1223` and otherwise passes the child's exit code through (test the generated script text and the exit-code mapping function);
   - `-EncodedCommand` encoding is UTF-16LE base64.
-- [ ] T008 Create `src-tauri/src/win.rs`:
+- [X] T008 Create `src-tauri/src/win.rs`:
   - `hidden_command`;
   - `process_running(image_name)`, filtered to the current user from `USERDOMAIN`/`USERNAME`;
   - `reg_query_value(path, name)`, which tries the 64-bit view, then the 32-bit view;
@@ -126,7 +126,7 @@ preferences once.
   - without a `confirm`, the next `take` returns `apply` again;
   - an `Unreadable` hand-over state returns `none` and records nothing;
   - nothing is imported after `imported`, even if the file changes (FR-005).
-- [ ] T011 [P] [US1] In `src-tauri/src/startup/paths.rs` tests, write the red tests for the folder choice (research R9):
+- [X] T011 [P] [US1] In `src-tauri/src/startup/paths.rs` tests, write the red tests for the folder choice (research R9):
   - a folder holding `app.db.adopted` wins;
   - otherwise the folder holding `preferences-export.json` wins;
   - otherwise `inventory-management`, then `Inventory Management`, whichever holds `app.db`;
@@ -158,7 +158,7 @@ preferences once.
   - the state recorded through `handover::` per data-model.md "HandoverState.preferencesImport".
 
   Register both commands and regenerate the bindings. T009 and T010 must pass
-- [ ] T017 [US1] Implement research R9's order in `src-tauri/src/startup/paths.rs` (`production_database_dir`), with the chosen folder logged as today, so T011 passes. Leave a `TODO(FR-011)` comment that names quickstart §1.4, the real-install check
+- [X] T017 [US1] Implement research R9's order in `src-tauri/src/startup/paths.rs` (`production_database_dir`), with the chosen folder logged as today, so T011 passes. Leave a `TODO(FR-011)` comment that names quickstart §1.4, the real-install check
 - [ ] T018 [US1] Wire the import into the frontend:
   - in `src/lib/backend.ts`: `takePreferencesImport` and `confirmPreferencesImport`;
   - in `src/main.tsx`: await `takePreferencesImport()` before `createRoot(...).render`. On `apply`, set `useCurrentLang`, `useCurrentSettings` and `useInventoryStore`, then confirm. On any error, render anyway;
@@ -206,7 +206,7 @@ only its own update information.
 
 **Independent Test**: quickstart §3, scenarios 3 and 19.
 
-- [ ] T025 [P] [US2] In `tests/unit/lib/updater-endpoint.test.ts`, write a red test that reads `src-tauri/tauri.conf.json` and checks that every `plugins.updater.endpoints` entry is an `https://github.com/<owner>/inventory-management-desktop/releases/latest/download/latest.json` URL, and that no endpoint names the current app's repository `inventory-management/` (FR-014). Make it pass by fixing T002's values if needed
+- [X] T025 [P] [US2] In `tests/unit/lib/updater-endpoint.test.ts`, write a red test that reads `src-tauri/tauri.conf.json` and checks that every `plugins.updater.endpoints` entry is an `https://github.com/<owner>/inventory-management-desktop/releases/latest/download/latest.json` URL, and that no endpoint names the current app's repository `inventory-management/` (FR-014). Make it pass by fixing T002's values if needed
 - [ ] T026 [P] [US2] In `<bridge>/.github/workflows/publish.yml`, change the trigger from `push: branches: [master]` to `workflow_dispatch` only (FR-013, research R11)
 - [ ] T027 [P] [US2] In `<bridge>/package.json`, set `"version": "2.3.0"` (FR-002, research R11). In `<bridge>/README.md`, add a short notice at the top in English and Arabic: the app has moved, with the link `https://github.com/mohamed155/inventory-management-desktop/releases/latest`
 
@@ -312,7 +312,7 @@ only on click, and errors reset the button.
   - add `Update failed` and `Check your connection and try again.` to `tests/unit/lib/i18n-keys.test.ts`, then to `src/i18n/locales/{en,ar}.ts`.
 
   T036 must pass
-- [ ] T039 [US4] Verify the restart after install. Read `tauri-plugin-updater` 2.14.1's Windows installer arguments in the cargo registry source. If `/R` is not passed, set `plugins.updater.windows.installerArgs: ["/R"]` in `src-tauri/tauri.conf.json` (research R7). Record the finding in `specs/007-release-cutover/research.md` R7
+- [X] T039 [US4] Verify the restart after install. Read `tauri-plugin-updater` 2.14.1's Windows installer arguments in the cargo registry source. If `/R` is not passed, set `plugins.updater.windows.installerArgs: ["/R"]` in `src-tauri/tauri.conf.json` (research R7). Record the finding in `specs/007-release-cutover/research.md` R7
 
 **Checkpoint**: updates work against the fake source, and the sidebar handles errors.
 
@@ -325,7 +325,7 @@ own folder when the current app is in the default one.
 
 **Independent Test**: quickstart §2.
 
-- [ ] T040 [US5] Write `src-tauri/windows/nsis-hooks.nsh` with `NSIS_HOOK_PREINSTALL` (research R1): if `$INSTDIR\Uninstall Inventory Management.exe` exists, then `StrCpy $INSTDIR "$INSTDIR App"` and `SetOutPath $INSTDIR`. In `tests/unit/lib/installer-config.test.ts` (new; red first), check:
+- [X] T040 [US5] Write `src-tauri/windows/nsis-hooks.nsh` with `NSIS_HOOK_PREINSTALL` (research R1): if `$INSTDIR\Uninstall Inventory Management.exe` exists, then `StrCpy $INSTDIR "$INSTDIR App"` and `SetOutPath $INSTDIR`. In `tests/unit/lib/installer-config.test.ts` (new; red first), check:
   - the hook file contains this rule;
   - `tauri.conf.json` has `installMode: "perMachine"`, both languages, the hooks path, `mainBinaryName: "inventory-management"` and the bootstrapper WebView2 mode (FR-020).
 - [ ] T041 [US5] Build the installer locally (`bun run tauri build --bundles nsis`; on macOS only the config checks run) or in CI. Record the setup exe size in `specs/007-release-cutover/validation.md`. If NSIS cannot be built here, note it for the Windows run (quickstart §2.6)
@@ -348,7 +348,7 @@ are never reported, and reporting is off in development.
   - the allowlist `before_send` turns an event filled with SC-005's sample data into one whose JSON contains none of the sample values (in the message, exception value, breadcrumbs, `user`, `request`, `extra`, `server_name`, `device`, tags or frame paths), yet keeps the release, OS name and version, the `error_code` tag, the exception type and the frames;
   - `C:\Users\Sample Person\…` frame paths become `C:\Users\<user>\…`;
   - init returns no client when no address was compiled in, or in debug builds.
-- [ ] T043 [P] [US6] In new `tests/unit/lib/error-reporting.test.ts`, write the red tests:
+- [X] T043 [P] [US6] In new `tests/unit/lib/error-reporting.test.ts`, write the red tests:
   - the frontend `beforeSend` keeps only the allowlisted fields, with the same sample data and 0 matches;
   - errors that carry a backend `code` are dropped (the backend reports them);
   - the init options have `sendDefaultPii: false` and `maxBreadcrumbs: 0`, and are not applied when `import.meta.env.PROD` is false or `VITE_SENTRY_DSN` is empty.
@@ -362,7 +362,7 @@ are never reported, and reporting is off in development.
   - capture reported `AppError`s where they are built, plus panics, startup failures (adoption, migration), an unreadable preferences file and an unreadable hand-over state.
 
   T042 must pass
-- [ ] T045 [US6] Create `src/lib/error-reporting.ts` (the options and the allowlist `beforeSend`). Use it from `src/main.tsx`, replacing the current `Sentry.init` that has `sendDefaultPii: true` (D3). T043 must pass
+- [X] T045 [US6] Create `src/lib/error-reporting.ts` (the options and the allowlist `beforeSend`). Use it from `src/main.tsx`, replacing the current `Sentry.init` that has `sendDefaultPii: true` (D3). T043 must pass
 - [ ] T046 [US6] Add a release-only test hook behind the existing `fault-injection` feature. It raises one backend `Internal` error and one panic carrying SC-005's sample data, for quickstart §5.1. Its frontend counterpart throws from a test-only route only when the same build flag is set. Neither is reachable in a normal build
 
 **Checkpoint**: the allowlists are proven by tests with 0 matches; reporting is off in dev.
@@ -376,7 +376,7 @@ publishes a pre-release to the new repository.
 
 **Independent Test**: quickstart §2.1–§2.2.
 
-- [ ] T047 [US7] Add `workflow_call:` to the triggers in `.github/workflows/ci.yml`. Create `.github/workflows/release.yml` (research R11):
+- [X] T047 [US7] Add `workflow_call:` to the triggers in `.github/workflows/ci.yml`. Create `.github/workflows/release.yml` (research R11):
   - on `push: tags: ['v*']`, the job `checks` uses `./.github/workflows/ci.yml`;
   - the job `release` (`needs: checks`, `windows-latest`):
     - fails at once if `TAURI_SIGNING_PRIVATE_KEY` is empty;
@@ -384,7 +384,7 @@ publishes a pre-release to the new repository.
     - fails if the tag does not equal `v` + `package.json` version;
     - builds with `tauri-apps/tauri-action` (pinned to a version tag), passing `SENTRY_DSN` and `VITE_SENTRY_DSN` from secrets as environment variables, and `prerelease: true`;
     - fails if the setup exe is larger than 20 MB (`20 * 1024 * 1024` bytes).
-- [ ] T048 [P] [US7] In new `tests/unit/lib/release-workflow.test.ts` (red first), parse both workflow files and check:
+- [X] T048 [P] [US7] In new `tests/unit/lib/release-workflow.test.ts` (red first), parse both workflow files and check:
   - the tag trigger, with no branch trigger;
   - `needs: checks`;
   - the key, placeholder, tag/version and size guards come before the build step;
