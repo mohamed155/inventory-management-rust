@@ -58,6 +58,35 @@ describe('release workflow (FR-025, FR-026, D4, A4)', () => {
     expect(release).not.toMatch(/ingest\.sentry\.io|untrusted comment|BEGIN [A-Z ]*PRIVATE KEY/);
   });
 
+  it('pins every third-party action to a full commit SHA', () => {
+    const uses = [...release.matchAll(/^\s*-?\s*uses:\s*(\S+)/gm)].map((m) => m[1]);
+    expect(uses.length).toBeGreaterThan(0);
+    for (const action of uses.filter((name) => !name.startsWith('./'))) {
+      expect(action, `${action} should be pinned`).toMatch(/@[0-9a-f]{40}$/);
+    }
+  });
+
+  it('pins the bun version', () => {
+    expect(release).not.toMatch(/bun-version:\s*latest/);
+    expect(release).toMatch(/bun-version:\s*\d+\.\d+\.\d+/);
+  });
+
+  it('gives the signing key only to the steps that need it, not to the whole job', () => {
+    const steps = release.indexOf('steps:');
+    expect(release.slice(0, steps)).not.toMatch(/TAURI_SIGNING_PRIVATE_KEY/);
+    // The dependency install runs lockfile scripts, so it must not see the key.
+    const install = release.indexOf('- name: Install frontend dependencies');
+    const afterInstall = release.indexOf('- uses: tauri-apps/tauri-action');
+    expect(install).toBeGreaterThan(0);
+    expect(afterInstall).toBeGreaterThan(install);
+    expect(release.slice(install, afterInstall)).not.toMatch(/secrets\./);
+    // The build step has all four secrets.
+    const build = release.slice(afterInstall, release.indexOf('- name: Check the installer size'));
+    for (const name of ['TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWORD', 'SENTRY_DSN', 'VITE_SENTRY_DSN']) {
+      expect(build).toContain(`${name}: \${{ secrets.${name} }}`);
+    }
+  });
+
   it('never turns on the error-reporting test hooks (quickstart 5.1)', () => {
     expect(release).not.toMatch(/VITE_REPORT_TEST|INVENTORY_REPORT_TEST|fault-injection/);
   });
