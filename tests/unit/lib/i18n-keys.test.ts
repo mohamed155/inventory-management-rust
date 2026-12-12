@@ -38,6 +38,17 @@ describe('i18n translation key coverage', () => {
   });
 
   it.each([
+    ['Update failed', 'فشل التحديث'],
+    ['Check your connection and try again.', 'تحقق من الاتصال ثم حاول مرة أخرى.'],
+    ['Remove the old app?', 'إزالة التطبيق القديم؟'],
+    [
+      'Your data has moved to this app. The old app is no longer needed. Your data stays on this computer.',
+      'انتقلت بياناتك إلى هذا التطبيق، ولم تعد بحاجة إلى التطبيق القديم. تبقى بياناتك على هذا الجهاز.',
+    ],
+    ['Remove', 'إزالة'],
+    ['Keep it', 'الإبقاء عليه'],
+    ['The old app was removed.', 'تمت إزالة التطبيق القديم.'],
+    ['The old app was not removed.', 'لم تتم إزالة التطبيق القديم.'],
     ['Customer not found in this inventory', 'العميل غير موجود في هذا المخزن'],
     ['Sale not found in this inventory', 'عملية البيع غير موجودة في هذا المخزن'],
     ['Payment Amount', 'المبلغ المدفوع'],

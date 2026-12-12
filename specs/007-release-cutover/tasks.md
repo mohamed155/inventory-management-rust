@@ -134,7 +134,7 @@ preferences once.
   - when both hold `app.db` and neither has a marker or the file, `inventory-management` is chosen and the choice is logged.
 
   Replace the existing test `prefers_inventory_management_when_both_database_folders_exist`
-- [ ] T012 [P] [US1] In new `tests/unit/lib/preferences-import.test.ts`, write the red tests:
+- [X] T012 [P] [US1] In new `tests/unit/lib/preferences-import.test.ts`, write the red tests:
   - `apply` sets the `lang`, `app-settings` and `inventory` stores before the first render, then calls `confirmPreferencesImport` once;
   - `none` changes nothing and does not confirm;
   - a rejected `takePreferencesImport` still renders with the current stores.
@@ -159,7 +159,7 @@ preferences once.
 
   Register both commands and regenerate the bindings. T009 and T010 must pass
 - [X] T017 [US1] Implement research R9's order in `src-tauri/src/startup/paths.rs` (`production_database_dir`), with the chosen folder logged as today, so T011 passes. Leave a `TODO(FR-011)` comment that names quickstart §1.4, the real-install check
-- [ ] T018 [US1] Wire the import into the frontend:
+- [X] T018 [US1] Wire the import into the frontend:
   - in `src/lib/backend.ts`: `takePreferencesImport` and `confirmPreferencesImport`;
   - in `src/main.tsx`: await `takePreferencesImport()` before `createRoot(...).render`. On `apply`, set `useCurrentLang`, `useCurrentSettings` and `useInventoryStore`, then confirm. On any error, render anyway;
   - update the adapter mapping in `tests/unit/lib/backend.test.ts`.
@@ -233,7 +233,7 @@ first sign-in, the new app offers once to remove the current app.
   - `answer_old_app_removal(false)` records `declined`;
   - `answer_old_app_removal(true)` maps the script exit codes `0` → `removed` (records `accepted`), `1223` → `cancelled`, and `2`/`3`/other → `failed` (records nothing) (contracts/ipc-commands.md "Old app", plan amendment A3);
   - the generated removal script contains `QuietUninstallString`, never `--delete-app-data`, polls the uninstall entry, and re-creates both `Inventory Management.lnk` files for the new app's exe (research R2).
-- [ ] T029 [P] [US3] In new `tests/unit/components/old-app-removal-dialog.test.tsx`, write the red tests:
+- [X] T029 [P] [US3] In new `tests/unit/components/old-app-removal-dialog.test.tsx`, write the red tests:
   - shown after a successful sign-in only when `installed && !offerAnswered`;
   - "Keep it" calls `answerOldAppRemoval(false)` and closes;
   - "Remove" shows a toast for each result (`removed` → "The old app was removed."; `cancelled`/`failed` → "The old app was not removed.");
@@ -255,7 +255,7 @@ first sign-in, the new app offers once to remove the current app.
 
   Register both commands and regenerate the bindings. T028 must pass
 - [X] T032 [US3] In `src-tauri/src/startup/mod.rs`, call the old-app wait in `launch_startup` before the database is opened. Use the bilingual native dialog of contracts/ipc-commands.md (amendment A1), through `tauri-plugin-dialog`. On Quit, exit cleanly without touching `app.db`. Make sure the probe never runs in tests or debug builds that point at `dev.db`
-- [ ] T033 [US3] Add the removal dialog:
+- [X] T033 [US3] Add the removal dialog:
   - `src/components/dialogs/old-app-removal-dialog.tsx`, opened after a successful sign-in;
   - `src/lib/backend.ts` methods `getOldAppStatus` and `answerOldAppRemoval`;
   - the keys of contracts/ipc-commands.md "New message keys" (the removal ones) in `src/i18n/locales/{en,ar}.ts`, and in `tests/unit/lib/i18n-keys.test.ts` first.
@@ -293,7 +293,7 @@ only on click, and errors reset the button.
   - checks are skipped in `downloading`/`downloaded`;
   - the schedule asks for checks at 0 h and then every 6 h, with an injected clock (D1);
   - `get_update_status` returns the current state.
-- [ ] T036 [P] [US4] In `tests/unit/components/sidenav.test.tsx` (new), write the red tests:
+- [X] T036 [P] [US4] In `tests/unit/components/sidenav.test.tsx` (new), write the red tests:
   - the button goes "Download update" → "Downloading..." → "Update now" as today;
   - on `onUpdateError` it shows the toast `Update failed` with `Check your connection and try again.` and returns to "Download update" (D2).
 
@@ -308,7 +308,7 @@ only on click, and errors reset the button.
   - the events `update-available`, `update-downloaded` and `update-error`, through tauri-specta (contracts/ipc-commands.md "Updates").
 
   Register the plugin, commands and events in `src-tauri/src/lib.rs`, and regenerate the bindings. T035 must pass
-- [ ] T038 [US4] Wire the updates into the frontend:
+- [X] T038 [US4] Wire the updates into the frontend:
   - in `src/lib/backend.ts`, replace the four update no-ops with the commands and events, plus the status replay, and add `onUpdateError` to `BackendApi`;
   - in `src/components/sidenav.tsx`, handle the error toast and the reset;
   - add `Update failed` and `Check your connection and try again.` to `tests/unit/lib/i18n-keys.test.ts`, then to `src/i18n/locales/{en,ar}.ts`.

@@ -1,4 +1,13 @@
 export default {
+  'Update failed': 'Update failed',
+  'Check your connection and try again.': 'Check your connection and try again.',
+  'Remove the old app?': 'Remove the old app?',
+  'Your data has moved to this app. The old app is no longer needed. Your data stays on this computer.':
+    'Your data has moved to this app. The old app is no longer needed. Your data stays on this computer.',
+  Remove: 'Remove',
+  'Keep it': 'Keep it',
+  'The old app was removed.': 'The old app was removed.',
+  'The old app was not removed.': 'The old app was not removed.',
   Actions: 'Actions',
   'Add Customer': 'Add Customer',
   'Add Product': 'Add Product',

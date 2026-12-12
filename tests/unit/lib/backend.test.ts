@@ -30,8 +30,13 @@ const bridgeMethods = [
   'onWindowMaximized',
   'onUpdateAvailable',
   'onUpdateDownloaded',
+  'onUpdateError',
   'downloadUpdate',
   'installUpdate',
+  'takePreferencesImport',
+  'confirmPreferencesImport',
+  'getOldAppStatus',
+  'answerOldAppRemoval',
   'closeWindow',
   'maximizeWindow',
   'minimizeWindow',
@@ -303,6 +308,8 @@ describe('backend adapter', () => {
       ...commandsBlock.matchAll(/^\s*([A-Za-z][A-Za-z0-9]*):/gm),
     ].map((match) => match[1]);
     expect(methodNames.length).toBeGreaterThan(0);
+    // `getUpdateStatus` is used inside the update subscriptions (status replay), not exposed on its own.
+    const internalOnlyCommands = new Set(['getUpdateStatus']);
     const adapterNames: Record<string, string> = {
       getCustomersPaginated: 'getAllCustomersPaginated',
       getCustomers: 'getAllCustomers',
@@ -319,6 +326,7 @@ describe('backend adapter', () => {
       getCustomerSales: 'getSalesByCustomerId',
     };
     for (const name of methodNames) {
+      if (internalOnlyCommands.has(name)) continue;
       tauri.invoke.mockResolvedValueOnce(null);
       const adapterName = adapterNames[name] ?? name;
       const method = backend[adapterName as keyof typeof backend] as (
@@ -347,11 +355,134 @@ describe('backend adapter', () => {
     },
   );
 
-  it('does not call update subscribers', () => {
-    const callback = vi.fn();
-    backend.onUpdateAvailable(callback);
-    backend.onUpdateDownloaded(callback);
-    expect(callback).not.toHaveBeenCalled();
+  describe('updates', () => {
+    type Handler = (event: { payload?: unknown }) => void;
+    const handlers = new Map<string, Handler>();
+    beforeEach(() => {
+      handlers.clear();
+      tauri.listen.mockImplementation(
+        async (event: string, callback: Handler) => {
+          handlers.set(event, callback);
+          return vi.fn();
+        },
+      );
+    });
+
+    it('subscribes to update-available and calls back when the event arrives', async () => {
+      tauri.invoke.mockResolvedValueOnce('idle');
+      const callback = vi.fn();
+      backend.onUpdateAvailable(callback);
+      await vi.waitFor(() =>
+        expect(handlers.has('update-available')).toBe(true),
+      );
+      expect(callback).not.toHaveBeenCalled();
+      handlers.get('update-available')?.({ payload: null });
+      expect(callback).toHaveBeenCalledTimes(1);
+    });
+
+    it('replays an available update to a subscriber that arrives late', async () => {
+      tauri.invoke.mockResolvedValueOnce('available');
+      const callback = vi.fn();
+      backend.onUpdateAvailable(callback);
+      await vi.waitFor(() => expect(callback).toHaveBeenCalledTimes(1));
+      expect(tauri.invoke).toHaveBeenCalledWith(
+        'get_update_status',
+        undefined,
+        undefined,
+      );
+    });
+
+    it('replays a downloaded update to a late update-downloaded subscriber only', async () => {
+      tauri.invoke.mockResolvedValue('downloaded');
+      const available = vi.fn();
+      const downloaded = vi.fn();
+      backend.onUpdateAvailable(available);
+      backend.onUpdateDownloaded(downloaded);
+      await vi.waitFor(() => expect(downloaded).toHaveBeenCalledTimes(1));
+      expect(available).not.toHaveBeenCalled();
+      tauri.invoke.mockReset();
+    });
+
+    it('does not replay anything when the status check fails', async () => {
+      tauri.invoke.mockRejectedValueOnce(new Error('not a webview'));
+      const callback = vi.fn();
+      backend.onUpdateAvailable(callback);
+      await vi.waitFor(() =>
+        expect(handlers.has('update-available')).toBe(true),
+      );
+      await Promise.resolve();
+      expect(callback).not.toHaveBeenCalled();
+    });
+
+    it('passes the typed update-error payload to the subscriber', async () => {
+      const callback = vi.fn();
+      backend.onUpdateError(callback);
+      await vi.waitFor(() => expect(handlers.has('update-error')).toBe(true));
+      handlers.get('update-error')?.({ payload: { stage: 'download' } });
+      expect(callback).toHaveBeenCalledWith({ stage: 'download' });
+    });
+
+    it.each([
+      ['downloadUpdate', 'download_update'],
+      ['installUpdate', 'install_update'],
+    ] as const)('%s invokes the %s command', async (method, command) => {
+      tauri.invoke.mockResolvedValueOnce(undefined);
+      backend[method]();
+      await Promise.resolve();
+      expect(tauri.invoke).toHaveBeenCalledWith(command, undefined, undefined);
+    });
+  });
+
+  describe('hand-over', () => {
+    it('takePreferencesImport returns the backend result', async () => {
+      tauri.invoke.mockResolvedValueOnce({ kind: 'none' });
+      await expect(backend.takePreferencesImport()).resolves.toEqual({
+        kind: 'none',
+      });
+      expect(tauri.invoke).toHaveBeenCalledWith(
+        'take_preferences_import',
+        undefined,
+        undefined,
+      );
+    });
+
+    it('confirmPreferencesImport invokes its command', async () => {
+      tauri.invoke.mockResolvedValueOnce(null);
+      await backend.confirmPreferencesImport();
+      expect(tauri.invoke).toHaveBeenCalledWith(
+        'confirm_preferences_import',
+        undefined,
+        undefined,
+      );
+    });
+
+    it('getOldAppStatus returns the backend status', async () => {
+      tauri.invoke.mockResolvedValueOnce({
+        installed: true,
+        offerAnswered: false,
+      });
+      await expect(backend.getOldAppStatus()).resolves.toEqual({
+        installed: true,
+        offerAnswered: false,
+      });
+    });
+
+    it('answerOldAppRemoval sends the answer and returns the result', async () => {
+      tauri.invoke.mockResolvedValueOnce('removed');
+      await expect(backend.answerOldAppRemoval(true)).resolves.toBe('removed');
+      expect(tauri.invoke).toHaveBeenCalledWith(
+        'answer_old_app_removal',
+        { accept: true },
+        undefined,
+      );
+    });
+
+    it('turns a backend error into a BackendError', async () => {
+      tauri.invoke.mockRejectedValueOnce({ code: 'INTERNAL' });
+      await expect(backend.takePreferencesImport()).rejects.toBeInstanceOf(
+        BackendError,
+      );
+    });
   });
 
   it('subscribes to window-maximized events and forwards the boolean payload', async () => {
@@ -425,4 +556,5 @@ describe('backend adapter', () => {
   it('creates typed backend errors', () => {
     expect(new BackendError('NOT_IMPLEMENTED')).toBeInstanceOf(Error);
   });
+
 });

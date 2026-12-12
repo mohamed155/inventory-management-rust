@@ -1,5 +1,5 @@
 import type { IpcResponse } from './ipc.ts';
-import { commands } from './bindings.ts';
+import { commands, events } from './bindings.ts';
 import type {
   CustomerInput_Deserialize as CustomerInput,
   CustomerListParams_Deserialize as CustomerListParams,
@@ -104,6 +104,32 @@ import type {
   Sale,
 } from '../../generated/prisma/browser.ts';
 import type { ProductWhereInput } from '../../generated/prisma/models/Product.ts';
+import type {
+  ColorToken,
+  CurrencyCode,
+  DateFormatPattern,
+  PurchaseSaleEditMode,
+} from '@/store/settings.store.ts';
+
+export type ImportedPreferences = {
+  lang: 'en' | 'ar';
+  settings: {
+    primaryColor: ColorToken;
+    currency: CurrencyCode;
+    dateFormat: DateFormatPattern;
+    expiryWarningDays: number;
+    lowStockThreshold: number;
+    purchaseSaleEditMode: PurchaseSaleEditMode;
+  };
+  activeInventoryId: string | null;
+};
+
+export type PreferencesImport =
+  | { kind: 'none' }
+  | { kind: 'apply'; preferences: ImportedPreferences };
+
+export type OldAppStatus = { installed: boolean; offerAnswered: boolean };
+export type OldAppRemoval = 'declined' | 'removed' | 'cancelled' | 'failed';
 
 export interface BackendApi {
   setWindowTitle: (title: string) => void;
@@ -114,8 +140,13 @@ export interface BackendApi {
   onWindowMaximized: (callback: (isMaximized: boolean) => void) => void;
   onUpdateAvailable: (callback: () => void) => void;
   onUpdateDownloaded: (callback: () => void) => void;
+  onUpdateError: (callback: (payload: { stage: 'download' | 'install' }) => void) => void;
   downloadUpdate: () => void;
   installUpdate: () => void;
+  takePreferencesImport: () => Promise<PreferencesImport>;
+  confirmPreferencesImport: () => Promise<void>;
+  getOldAppStatus: () => Promise<OldAppStatus>;
+  answerOldAppRemoval: (accept: boolean) => Promise<OldAppRemoval>;
 
   // window actions
   closeWindow: () => void;
@@ -348,8 +379,6 @@ export async function wrapCommandResult<T>(
 const rejectNotImplemented = (..._args: unknown[]): Promise<never> =>
   Promise.reject(new BackendError('NOT_IMPLEMENTED'));
 
-const noop = (): void => undefined;
-
 const safelyInvoke = (operation: () => Promise<unknown> | unknown): void => {
   try {
     const result = operation();
@@ -376,15 +405,52 @@ const closeWindow: BackendApi['closeWindow'] = () =>
 const setWindowTitle: BackendApi['setWindowTitle'] = (title) =>
   safelyInvoke(() => getCurrentWindow().setTitle(title));
 
+type UpdateStatusValue = Awaited<ReturnType<typeof commands.getUpdateStatus>>;
+
+/** Calls back once if the update is already in one of `states`, for a subscriber that arrives late. */
+const replayUpdateStatus = (
+  states: readonly UpdateStatusValue[],
+  callback: () => void,
+): void => {
+  safelyInvoke(async () => {
+    const status = await commands.getUpdateStatus();
+    if (states.includes(status)) callback();
+  });
+};
+
+const onUpdateAvailable: BackendApi['onUpdateAvailable'] = (callback) => {
+  safelyInvoke(() => events.updateAvailable.listen(() => callback()));
+  replayUpdateStatus(['available', 'downloading'], callback);
+};
+
+const onUpdateDownloaded: BackendApi['onUpdateDownloaded'] = (callback) => {
+  safelyInvoke(() => events.updateDownloaded.listen(() => callback()));
+  replayUpdateStatus(['downloaded'], callback);
+};
+
+const onUpdateError: BackendApi['onUpdateError'] = (callback) => {
+  safelyInvoke(() =>
+    events.updateError.listen((event) => callback(event.payload)),
+  );
+};
+
 export const backend: BackendApi = {
   setWindowTitle,
   isMaximized: () => runCommand(commands.isMaximized()),
   platform: () => runCommand(commands.platform()),
   onWindowMaximized,
-  onUpdateAvailable: noop,
-  onUpdateDownloaded: noop,
-  downloadUpdate: noop,
-  installUpdate: noop,
+  onUpdateAvailable,
+  onUpdateDownloaded,
+  onUpdateError,
+  downloadUpdate: () => safelyInvoke(() => commands.downloadUpdate()),
+  installUpdate: () => safelyInvoke(() => commands.installUpdate()),
+  takePreferencesImport: () => runCommand(commands.takePreferencesImport()),
+  confirmPreferencesImport: async () => {
+    await runCommand(commands.confirmPreferencesImport());
+  },
+  getOldAppStatus: () => runCommand(commands.getOldAppStatus()),
+  answerOldAppRemoval: (accept) =>
+    runCommand(commands.answerOldAppRemoval(accept)),
   closeWindow,
   maximizeWindow,
   minimizeWindow,

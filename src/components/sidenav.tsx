@@ -12,9 +12,10 @@ import {
   Users,
 } from 'lucide-react';
 import type React from 'react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button.tsx';
 import { cn } from '@/lib/utils.ts';
 import { logout } from '@/services/auth.ts';
@@ -50,10 +51,21 @@ function Sidenav() {
   const { t } = useTranslation();
   const navigate = useNavigate();
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
+  // The backend subscriptions cannot be removed, so subscribe once and read the current `t` through a ref.
+  const tRef = useRef(t);
+  useEffect(() => {
+    tRef.current = t;
+  }, [t]);
 
   useEffect(() => {
     backend.onUpdateAvailable(() => setUpdateStatus('available'));
     backend.onUpdateDownloaded(() => setUpdateStatus('downloaded'));
+    backend.onUpdateError(() => {
+      toast.error(tRef.current('Update failed'), {
+        description: tRef.current('Check your connection and try again.'),
+      });
+      setUpdateStatus('available');
+    });
   }, []);
 
   const handleUpdateClick = () => {
