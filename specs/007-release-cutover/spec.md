@@ -19,6 +19,15 @@ the current app (the bridge release) whose only job is to move users to the new 
 - Q: Will the installer be code-signed? → A: No. The installer is not code-signed; the move screen
   explains the SmartScreen warning and how to continue, in English and Arabic. Update signing is still
   always required (FR-019, FR-008, US5/AC3).
+- Q: After the move, what should the old app (still installed until the user accepts the removal offer)
+  do when someone opens it? → A: It shows "You've moved" with an "Open the new app" button and a smaller
+  "Use the old app anyway" choice, which is blocked while the new app is running (FR-009a, US3/AC7–AC8).
+- Q: Should the new app's releases go on the current app's releases page or in a new repository? → A:
+  A new repository. The bridge release stays the newest release on the current app's page for good,
+  and that page links to the new download (FR-013, FR-014, FR-025).
+- Q: Does this spec's implementation include building the bridge release in the current app's
+  repository? → A: Yes, on a new branch of that repository used only for the bridge release; nothing is
+  pushed, and `master` stays untouched until the maintainer merges (Assumptions, FR-003).
 
 ## Context
 
@@ -118,26 +127,30 @@ the row count of every table and the language, settings and active inventory bef
 
 ### User Story 2 - No user is stranded (Priority: P1)
 
-Users who open the current app weeks or months after the new app ships must still be moved. The two
-apps' update mechanisms share a releases page and must never confuse each other.
+Users who open the current app weeks or months after the new app ships must still be moved. The new
+app is published in its own repository, so the bridge release stays the newest release on the current
+app's releases page, and the two apps' update mechanisms never see each other's files.
 
 **Why this priority**: a user whose current app can no longer find the bridge release is stuck on the
 old app for good, with no notice.
 
-**Independent Test**: publish the bridge release, then two new-app releases (the second marked as the
-main download); then start a current-app installation that has been offline since before the bridge
+**Independent Test**: publish the bridge release on the current app's page, then two new-app releases
+in the new repository; then start a current-app installation that has been offline since before the bridge
 release, and confirm it finds and installs the bridge release.
 
 **Acceptance Scenarios**:
 
-1. **Given** new-app releases are published, including one shown as the main download, **When** any
+1. **Given** new-app releases are published in the new repository, **When** any
    current-app version that can update checks for updates, **Then** it is offered the bridge release
    and never a new-app file.
-2. **Given** the new app checks for updates, **When** the releases page also holds current-app
-   releases, **Then** it is only ever offered new-app updates.
+2. **Given** the new app checks for updates, **Then** it only ever reads the new repository's update
+   information and is only ever offered new-app updates.
 3. **Given** a newer new-app version is published after the bridge release, **When** a user does the
    move, **Then** the bridge release installs the tested version it points to, and the new app then
    offers its own update to the newest version.
+4. **Given** the bridge release is published, **When** the current app's releases page is viewed,
+   **Then** the bridge release is its newest release and the page points visitors to the new app's
+   download.
 
 ---
 
@@ -167,6 +180,13 @@ of their data.
 6. **Given** the user declines the removal offer, **Then** the current app stays installed and the
    offer is not shown again (the user can still remove it through Windows as usual); declining never
    blocks the new app.
+7. **Given** a completed move and the old app still installed, **When** the user opens the old app,
+   **Then** it shows, in the selected language, that the app has moved, with an "Open the new app"
+   button and a smaller "Use the old app anyway" choice; it does not open the database before the user
+   chooses.
+8. **Given** that screen, **When** the user chooses "Use the old app anyway" while the new app is
+   running, **Then** the old app does not open the database and asks the user to close the new app
+   first; once the new app is closed, the old app opens normally.
 
 ---
 
@@ -314,7 +334,8 @@ with the signing key missing.
 **The bridge release**
 
 - **FR-003**: The bridge release MUST change nothing else in the current app: no feature changes, no
-  schema changes, no new migrations. Its only additions are the move screen and the move steps.
+  schema changes, no new migrations. Its only additions are the move screen, the move steps and the "you've moved"
+  screen (FR-009a).
 - **FR-004**: The preferences file MUST carry a format version and contain only the language, the
   settings and the active inventory. It MUST never contain the session or any other data. When
   imported, each invalid value falls back to its default on its own.
@@ -333,6 +354,11 @@ with the signing key missing.
 
 - **FR-009**: The new app MUST detect a running current app (for the same Windows user) before it
   opens the database, ask the user to close it, and not open the database until it has closed.
+- **FR-009a**: After a completed move, the bridge release MUST NOT open the database at launch. It
+  MUST show that the app has moved, with "Open the new app" as the main action and "Use the old app
+  anyway" as a secondary choice. The secondary choice MUST NOT open the database while the new app is
+  running (for the same Windows user). This screen is the only change the bridge release makes to the
+  old app's normal use (FR-003).
 - **FR-010**: After a successful move, the current app MUST stay installed until the user's first
   successful sign-in in the new app. The new app then offers to remove it; it is removed only if the
   user accepts. Declining keeps it installed and never blocks the new app. Removal follows FR-012.
@@ -340,10 +366,12 @@ with the signing key missing.
   folder MUST be confirmed on a real 2.2.1 installation (expected `%APPDATA%\inventory-management\`),
   and spec 1's text and folder order corrected to match.
 - **FR-012**: Uninstalling either app MUST NOT delete `app.db`, any backup or the preferences file.
-- **FR-013**: Every current-app version that can update itself MUST still be offered the bridge release
-  after new-app releases are published, including one published as the main download.
+- **FR-013**: New-app releases MUST be published in a new repository, never on the current app's
+  releases page. After the bridge release, nothing else is published on the current app's page except
+  a corrected bridge release, so every current-app version that can update itself is always offered the
+  bridge release. The current app's page MUST point visitors to the new app's download.
 - **FR-014**: The current app's updater MUST never be offered a new-app file, and the new app's
-  updater MUST never be offered a current-app file.
+  updater MUST only read the new repository's update information.
 
 **Updates of the new app**
 
@@ -380,7 +408,7 @@ with the signing key missing.
 
 **Publishing**
 
-- **FR-025**: New-app releases MUST be published from the pipeline when a version tag is pushed, not
+- **FR-025**: New-app releases MUST be published to the new repository (FR-013) from the pipeline when a version tag is pushed, not
   on every push to `master` (D4). The pipeline MUST run every constitution quality gate, build, sign the
   update and publish the installer with its update information. A failed gate or a missing signing key
   MUST stop the release before anything is published.
@@ -388,7 +416,7 @@ with the signing key missing.
 
 **Languages**
 
-- **FR-027**: Every new text (move screen, close-the-old-app prompt, update error, move failure
+- **FR-027**: Every new text (move screen, "you've moved" screen, close-the-other-app prompts, update error, move failure
   messages) MUST exist in English and Arabic, and every new screen MUST work right-to-left.
 
 ### Rollout order
@@ -396,7 +424,8 @@ with the signing key missing.
 1. Publish the new app as a pre-release, invisible to current-app users, and test the complete move on
    real machines (SC-001, SC-002).
 2. Publish the bridge release, pointing to that tested new-app version.
-3. Make the new app the main download, keeping the bridge release reachable for current-app updaters
+3. Make the new app the main download: publish it as a normal release in the new repository and point
+   the current app's page to it. The bridge release stays the newest release on the current app's page
    (FR-013).
 
 This order satisfies the constitution's rule that the bridge release ships before the new app is
@@ -422,8 +451,8 @@ generally released.
 - **Import record**: the new app's note that the preferences were already imported (or found missing
   or unreadable), so the import never runs twice.
 - **Release**: a version with its installer, signed update information, and whether it is a
-  pre-release or the main download. Current-app and new-app releases share the releases page but never
-  each other's update information.
+  pre-release or the main download. Current-app releases (up to the bridge release) live on the
+  current app's page; new-app releases live in the new repository.
 - **Error report**: app version, operating-system version, error code and a scrubbed message; never
   customer data.
 
@@ -436,7 +465,8 @@ generally released.
   every table, the language, every setting and the active inventory match before and after.
 - **SC-002**: Interrupting the move at each step (download, verification, administrator prompt,
   install, first launch) leaves a working app with all data in 100% of attempts.
-- **SC-003**: With a new-app release published as the main download, an older current-app installation
+- **SC-003**: With new-app releases published in the new repository, including one as the main
+  download, an older current-app installation
   still finds and installs the bridge release.
 - **SC-004**: A tampered update is rejected in 100% of attempts, and a normal update between two
   new-app versions works from the sidebar button.
@@ -449,11 +479,12 @@ generally released.
 
 ## Assumptions
 
-- **Where releases live**: both apps publish to the same public releases page as today; SC-003 tests
-  exactly this case.
-- **The bridge release's code**: the bridge release is built from the current app's repository. That
-  repository is read-only reference material for the rewrite so far; implementing the bridge release
-  needs the maintainer's permission to change it (or a separate branch of it).
+- **Where releases live**: the current app's releases stay on its existing public page, ending with the
+  bridge release; the new app publishes to a new public repository. The new repository's name and
+  owner are chosen during planning.
+- **The bridge release's code**: the bridge release is built in this spec, on a new branch of the
+  current app's repository used only for it. Nothing is pushed and `master` is untouched until the
+  maintainer merges; the rest of that repository stays read-only reference material.
 - **Bridge version**: the bridge release is a 2.x version higher than 2.2.1 and lower than the new
   app's first version (FR-002).
 - **Bridge error reporting**: the bridge release keeps the current app's existing error reporting and
