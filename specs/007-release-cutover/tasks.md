@@ -400,8 +400,8 @@ maintainer step.
 
 ## Phase 10: Polish & Cross-Cutting Concerns
 
-- [ ] T049 Run every required gate from `CLAUDE.md`, plus `bun run test` and `bunx tsc -b` in `<bridge>` (its `bun run lint` is already broken at v2.2.1). Confirm that `git -C /Volumes/external/inventory-management status --short` is unchanged from T004's record
-- [ ] T050 [P] Write `specs/007-release-cutover/validation.md`, with the automated results and one section per quickstart part (§1–§5). Mark each manual scenario "not run yet". Never record a result that was not observed
+- [X] T049 Run every required gate from `CLAUDE.md`, plus `bun run test` and `bunx tsc -b` in `<bridge>` (its `bun run lint` is already broken at v2.2.1). Confirm that `git -C /Volumes/external/inventory-management status --short` is unchanged from T004's record
+- [X] T050 [P] Write `specs/007-release-cutover/validation.md`, with the automated results and one section per quickstart part (§1–§5). Mark each manual scenario "not run yet". Never record a result that was not observed
 - [ ] T051 Manual (maintainer): quickstart §1. Create the repository, generate the signing key (with an offline backup) and the secrets, and put the public key in `tauri.conf.json`. Confirm the database folder on a real 2.2.1 install. If the folder is not `inventory-management`, change research R9, `paths.rs` and spec 1's FR-001 and User Story 1 text together. Remove the `TODO(FR-011)`
 - [ ] T052 Manual (maintainer, Windows 10 and 11): quickstart §2–§5, recording each result in `validation.md`. Covers SC-001–SC-007; the timing of SC-007 involves a non-technical tester. Rollout order: pre-release `v3.0.0` → set `<bridge>/src/bridge/target.ts` → publish the bridge release with the manual workflow → promote `v3.0.0`
 
