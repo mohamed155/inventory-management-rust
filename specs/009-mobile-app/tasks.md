@@ -58,8 +58,8 @@ change.
 - [ ] T002 (manual) Capture Windows baseline screenshots of every page and dialog at 1400×800, in English and Arabic, from the current `main` build (research R19). Use the `verify-db` feature with `INVENTORY_DB_PATH` pointing at a scratch copy of `src-tauri/tests/fixtures/electron-dashboard.db`, never `dev.db`. Save them to `specs/009-mobile-app/baseline/`. This must happen before any task in Phase 4 lands.
 - [ ] T003 (main) Run `bun run tauri android init`, and commit-ready the generated project in `src-tauri/gen/android/` (research R17).
 - [ ] T004 (main) Run `bun run tauri ios init`, and commit-ready the generated project in `src-tauri/gen/apple/` (research R17).
-- [ ] T005 [P] Add the scripts `"android:dev": "tauri android dev"` and `"ios:dev": "tauri ios dev"` to `package.json` (FR-032).
-- [ ] T006 [P] Add `*.jks`, `*.keystore`, `*.p12`, `*.mobileprovision`, `AuthKey_*.p8` and `src-tauri/gen/android/keystore.properties` to `.gitignore` (FR-034).
+- [X] T005 [P] Add the scripts `"android:dev": "tauri android dev"` and `"ios:dev": "tauri ios dev"` to `package.json` (FR-032).
+- [X] T006 [P] Add `*.jks`, `*.keystore`, `*.p12`, `*.mobileprovision`, `AuthKey_*.p8` and `src-tauri/gen/android/keystore.properties` to `.gitignore` (FR-034).
 
 ---
 
@@ -70,12 +70,12 @@ list, a mobile database path, backup exclusion, platform detection and no error 
 
 **Tests first**
 
-- [ ] T007 [P] Extend `src-tauri/tests/commands_acl.rs` so every command in `collect_commands!` must appear in both `capabilities/main.json` and a new `capabilities/mobile.json`, and `main.json` must declare desktop `platforms` (research R2). It should fail.
-- [ ] T008 [P] Add tests in `src-tauri/src/shell.rs` for `platform_name("android")` → `Android` and `"ios"` → `Ios`, and for the mobile no-op values in contracts/platform-adapter.md, through a pure helper that takes the OS name. They should fail.
-- [ ] T009 [P] Add a test in `src-tauri/src/startup/paths.rs` for a pure `mobile_database_path(app_data_dir)`. It must return `<dir>/app.db` and never look at `INVENTORY_DB_PATH` or `../dev.db` (research R3). It should fail.
-- [ ] T010 [P] Add a test in `src-tauri/src/startup/mod.rs` that `*.part` files left in the database folder (`restore-*.db.part`, `safety-copy.db.part`) are deleted by a startup cleanup helper, and no other file is (data-model.md Safety copy, "Leftovers"). It should fail.
-- [ ] T011 [P] Add tests in `tests/unit/lib/backend.test.ts` that `isMobilePlatform()` is true for `TAURI_ENV_PLATFORM` `android` and `ios` and false for `windows`, with `VITE_PLATFORM` as the fallback (contracts/platform-adapter.md). They should fail.
-- [ ] T012 [P] Add a test in `tests/unit/lib/error-reporting.test.ts` that `Sentry.init` is not called when `isMobilePlatform()` is true (research R1). It should fail.
+- [X] T007 [P] Extend `src-tauri/tests/commands_acl.rs` so every command in `collect_commands!` must appear in both `capabilities/main.json` and a new `capabilities/mobile.json`, and `main.json` must declare desktop `platforms` (research R2). It should fail.
+- [X] T008 [P] Add tests in `src-tauri/src/shell.rs` for `platform_name("android")` → `Android` and `"ios"` → `Ios`, and for the mobile no-op values in contracts/platform-adapter.md, through a pure helper that takes the OS name. They should fail.
+- [X] T009 [P] Add a test in `src-tauri/src/startup/paths.rs` for a pure `mobile_database_path(app_data_dir)`. It must return `<dir>/app.db` and never look at `INVENTORY_DB_PATH` or `../dev.db` (research R3). It should fail.
+- [X] T010 [P] Add a test in `src-tauri/src/startup/mod.rs` that `*.part` files left in the database folder (`restore-*.db.part`, `safety-copy.db.part`) are deleted by a startup cleanup helper, and no other file is (data-model.md Safety copy, "Leftovers"). It should fail.
+- [X] T011 [P] Add tests in `tests/unit/lib/backend.test.ts` that `isMobilePlatform()` is true for `TAURI_ENV_PLATFORM` `android` and `ios` and false for `windows`, with `VITE_PLATFORM` as the fallback (contracts/platform-adapter.md). They should fail.
+- [X] T012 [P] Add a test in `tests/unit/lib/error-reporting.test.ts` that `Sentry.init` is not called when `isMobilePlatform()` is true (research R1). It should fail.
 
 **Implementation**
 
@@ -96,38 +96,38 @@ list, a mobile database path, backup exclusion, platform detection and no error 
   - `#[cfg_attr(mobile, tauri::mobile_entry_point)]` on `run`;
   - `#[cfg(desktop)]` on the single-instance and updater `.plugin(...)` calls, on `UpdateManager` management and on the bindings `export(...)`;
   - register `tauri_plugin_fs::init()` and `tauri_plugin_native_shell::init()`.
-- [ ] T016 [P] In `src-tauri/src/shell.rs`, add `PlatformValue::Android` and `PlatformValue::Ios`. Give `is_maximized` and `restore_window` mobile bodies that return `false` and do nothing (contracts/platform-adapter.md). This makes T008 pass.
-- [ ] T017 [P] Give `src-tauri/src/updater.rs` mobile bodies:
+- [X] T016 [P] In `src-tauri/src/shell.rs`, add `PlatformValue::Android` and `PlatformValue::Ios`. Give `is_maximized` and `restore_window` mobile bodies that return `false` and do nothing (contracts/platform-adapter.md). This makes T008 pass.
+- [X] T017 [P] Give `src-tauri/src/updater.rs` mobile bodies:
   - `get_update_status` returns idle;
   - `download_update` and `install_update` return `NOT_SUPPORTED`, added to `src-tauri/src/error.rs` with en/ar text in `src/i18n`;
   - `spawn_schedule` is desktop-only.
 
   Keep the signatures identical.
-- [ ] T018 [P] Give `src-tauri/src/handover/` mobile bodies: `preferences.rs` and `old_app.rs` return "nothing to do" values (contracts/platform-adapter.md). Make `win.rs` and the old-app wait in `startup::launch_startup` compile on desktop only.
-- [ ] T019 In `src-tauri/src/startup/paths.rs`, on `cfg(mobile)`, debug and release both use `mobile_database_path(app.path().app_data_dir())`. `choose_database_dir`, the `../dev.db` branch and `INVENTORY_DB_PATH` stay desktop-only (research R3). This makes T009 pass.
-- [ ] T020 In `src-tauri/src/startup/mod.rs`:
+- [X] T018 [P] Give `src-tauri/src/handover/` mobile bodies: `preferences.rs` and `old_app.rs` return "nothing to do" values (contracts/platform-adapter.md). Make `win.rs` and the old-app wait in `startup::launch_startup` compile on desktop only.
+- [X] T019 In `src-tauri/src/startup/paths.rs`, on `cfg(mobile)`, debug and release both use `mobile_database_path(app.path().app_data_dir())`. `choose_database_dir`, the `../dev.db` branch and `INVENTORY_DB_PATH` stay desktop-only (research R3). This makes T009 pass.
+- [X] T020 In `src-tauri/src/startup/mod.rs`:
   - add the `*.part` cleanup helper and call it before opening the database (T010);
   - make the adoption marker desktop-only;
   - add the mobile branch of `launch_startup`: the main window already exists, so it only `manage`s `Db` and records the status.
-- [ ] T021 Add the command `startup_status` in `src-tauri/src/startup/mod.rs`. It returns `starting`, `ready`, or `failed` with a fixed code (contracts/platform-adapter.md), from a managed status cell. Add the three entries and regenerate the bindings.
-- [ ] T022 [P] Create `src-tauri/tauri.android.conf.json` and `src-tauri/tauri.ios.conf.json` (research R2):
+- [X] T021 Add the command `startup_status` in `src-tauri/src/startup/mod.rs`. It returns `starting`, `ready`, or `failed` with a fixed code (contracts/platform-adapter.md), from a managed status cell. Add the three entries and regenerate the bindings.
+- [X] T022 [P] Create `src-tauri/tauri.android.conf.json` and `src-tauri/tauri.ios.conf.json` (research R2):
   - `app.windows` is one `main` window, created at start, with no splash;
   - Android `minSdkVersion` 29;
   - iOS `minimumSystemVersion` "16.4".
-- [ ] T023 Add `"platforms": ["windows", "macOS", "linux"]` to `src-tauri/capabilities/main.json`. Create `src-tauri/capabilities/mobile.json` with `"platforms": ["android", "iOS"]`, `core:event` listen and unlisten, and every `allow-<command>`, but no window permissions. This makes T007 pass.
+- [X] T023 Add `"platforms": ["windows", "macOS", "linux"]` to `src-tauri/capabilities/main.json`. Create `src-tauri/capabilities/mobile.json` with `"platforms": ["android", "iOS"]`, `core:event` listen and unlisten, and every `allow-<command>`, but no window permissions. This makes T007 pass.
 - [ ] T024 [P] Edit the Android manifest in `src-tauri/gen/android/app/src/main/AndroidManifest.xml` (research R1, R3, R16):
   - `android:allowBackup="false"`, `android:fullBackupContent="false"` and `android:dataExtractionRules="@xml/data_extraction_rules"`;
   - add `res/xml/data_extraction_rules.xml`, excluding every domain for `cloud-backup` and `device-transfer`;
   - `android:windowSoftInputMode="adjustResize"`;
   - add `src/release/AndroidManifest.xml`, which removes `android.permission.INTERNET` with `tools:node="remove"`.
 - [ ] T025 [P] At iOS startup, call `native_shell.exclude_from_backup([app_data_dir, Library/WebKit])` from `src-tauri/src/startup/mod.rs` before opening the database (research R3). Set the iOS deployment target to 16.4 in `src-tauri/gen/apple/project.yml`.
-- [ ] T026 Add `envPrefix: ['VITE_', 'TAURI_ENV_']` to `vite.config.ts`. In `src/lib/backend.ts`:
+- [X] T026 Add `envPrefix: ['VITE_', 'TAURI_ENV_']` to `vite.config.ts`. In `src/lib/backend.ts`:
   - add the synchronous `isMobilePlatform()` from `import.meta.env.TAURI_ENV_PLATFORM`, with `VITE_PLATFORM` as the fallback;
   - extend the platform union with `'android' | 'ios'`;
   - add `startupStatus()`.
 
   This makes T011 pass.
-- [ ] T027 [P] Disable error reporting on mobile (research R1):
+- [X] T027 [P] Disable error reporting on mobile (research R1):
   - `src-tauri/src/reporting.rs`: `init()` returns no guard on `cfg(mobile)`;
   - `src/lib/error-reporting.ts`: skip `Sentry.init` when `isMobilePlatform()`.
 
@@ -152,20 +152,20 @@ WebView shows a clear message.
 **Independent Test**: quickstart.md §4. Install on a real phone in airplane mode, sign up, record a
 purchase, install a newer build over it, and check the data is still there.
 
-- [ ] T029 [P] [US1] Write `tests/unit/components/startup-gate.test.tsx`:
+- [X] T029 [P] [US1] Write `tests/unit/components/startup-gate.test.tsx`:
   - on mobile, children render only after `startupStatus()` is `ready`;
   - `failed` shows the translated message for its code;
   - on Windows the gate renders the children at once and never calls `startupStatus()` (research R2).
 
   It should fail.
-- [ ] T030 [P] [US1] Write `tests/unit/old-webview-check.test.ts`. It loads the inline script from `index.html` in jsdom with Android user agents for Chrome 130 and Chrome 131. Below 131 the body becomes the fixed bilingual message; at 131 nothing changes (research R12). It should fail.
-- [ ] T031 [US1] Create `src/components/startup-gate.tsx` (a mobile-only gate, research R2) and wrap the router with it in `src/App.tsx`. This makes T029 pass.
-- [ ] T032 [US1] Edit `index.html` (research R12, R16):
+- [X] T030 [P] [US1] Write `tests/unit/old-webview-check.test.ts`. It loads the inline script from `index.html` in jsdom with Android user agents for Chrome 130 and Chrome 131. Below 131 the body becomes the fixed bilingual message; at 131 nothing changes (research R12). It should fail.
+- [X] T031 [US1] Create `src/components/startup-gate.tsx` (a mobile-only gate, research R2) and wrap the router with it in `src/App.tsx`. This makes T029 pass.
+- [X] T032 [US1] Edit `index.html` (research R12, R16):
   - set the viewport meta to `width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content`;
   - add the inline ES5 WebView check before the module script, with the fixed Arabic and English message.
 
   This makes T030 pass.
-- [ ] T033 [P] [US1] Add the en and ar keys `startup.starting` and `startup.failed.<code>` in `src/i18n/` for the gate.
+- [X] T033 [P] [US1] Add the en and ar keys `startup.starting` and `startup.failed.<code>` in `src/i18n/` for the gate.
 - [ ] T034 [US1] (manual) Run quickstart.md §4 on a real Android phone and a real iPhone: a fresh install, airplane mode, an update over existing data, and no Electron prompt. Record the results in `specs/009-mobile-app/validation.md`.
 
 **Checkpoint**: US1 works on both phones.
@@ -181,33 +181,33 @@ Windows at its default size is unchanged.
 
 **Tests first**
 
-- [ ] T035 [P] [US2] Write `tests/unit/components/window-frame.test.tsx`. On mobile there is no title bar, no window buttons and no update button at the first render. On Windows the frame is unchanged. It should fail.
-- [ ] T036 [P] [US2] Write `tests/unit/components/layout.test.tsx`:
+- [X] T035 [P] [US2] Write `tests/unit/components/window-frame.test.tsx`. On mobile there is no title bar, no window buttons and no update button at the first render. On Windows the frame is unchanged. It should fail.
+- [X] T036 [P] [US2] Write `tests/unit/components/layout.test.tsx`:
   - below `md` (mock `matchMedia`), a menu button opens a drawer with every nav item, the inventory switcher, settings and logout;
   - at or above `md`, `Sidenav` renders as today.
 
   It should fail.
-- [ ] T037 [P] [US2] Write `tests/unit/components/data-table.test.tsx` for card mode below `md` (research R16):
+- [X] T037 [P] [US2] Write `tests/unit/components/data-table.test.tsx` for card mode below `md` (research R16):
   - `primary` columns show on the card and `secondary` columns only when it is expanded;
   - sorting and filters are reachable from the "Sort and filter" sheet;
   - row actions stay in the card menu.
 
   It should fail.
-- [ ] T038 [P] [US2] Write `tests/unit/components/dialog.test.tsx`. Below `md`, `DialogContent` is full-screen with a scrolling body and a sticky footer. A focused input calls `scrollIntoView({block: 'center'})`. It should fail.
+- [X] T038 [P] [US2] Write `tests/unit/components/dialog.test.tsx`. Below `md`, `DialogContent` is full-screen with a scrolling body and a sticky footer. A focused input calls `scrollIntoView({block: 'center'})`. It should fail.
 
 **Implementation**
 
-- [ ] T039 [US2] In `src/components/window-frame.tsx`, render only the children when `isMobilePlatform()`, and hide the update button (FR-003, research R16). This makes T035 pass.
-- [ ] T040 [US2] Create `src/components/mobile-nav.tsx`: a start-side drawer on the Radix Dialog primitive, reusing the nav items from `src/components/sidenav.tsx`. Below `md`, `src/layout.tsx` shows a top bar with the menu button and the inventory switcher. Use logical properties only (FR-011). This makes T036 pass.
-- [ ] T041 [US2] Add card mode to `src/components/data-table.tsx`: the column `meta.mobile`, the expand control, the "Sort and filter" sheet and the card action menu (FR-012). This makes T037 pass.
-- [ ] T042 [P] [US2] Set `meta.mobile` on the columns in `src/pages/sales.tsx` and `src/pages/purchases.tsx`: date, customer or provider, total, remaining and status are `primary` (FR-012).
-- [ ] T043 [P] [US2] Set `meta.mobile` on the columns in `src/pages/customers.tsx`, `src/pages/providers.tsx`, `src/pages/inventory.tsx` and `src/components/settings/user-management/`. Name and the main amount are primary.
-- [ ] T044 [US2] Make `DialogContent` in `src/components/ui/dialog.tsx` full-screen below `md` (`h-dvh`), with a scrolling body, a sticky footer and safe-area padding. Add a focus handler that scrolls the field into view (FR-013). This makes T038 pass.
+- [X] T039 [US2] In `src/components/window-frame.tsx`, render only the children when `isMobilePlatform()`, and hide the update button (FR-003, research R16). This makes T035 pass.
+- [X] T040 [US2] Create `src/components/mobile-nav.tsx`: a start-side drawer on the Radix Dialog primitive, reusing the nav items from `src/components/sidenav.tsx`. Below `md`, `src/layout.tsx` shows a top bar with the menu button and the inventory switcher. Use logical properties only (FR-011). This makes T036 pass.
+- [X] T041 [US2] Add card mode to `src/components/data-table.tsx`: the column `meta.mobile`, the expand control, the "Sort and filter" sheet and the card action menu (FR-012). This makes T037 pass.
+- [X] T042 [P] [US2] Set `meta.mobile` on the columns in `src/pages/sales.tsx` and `src/pages/purchases.tsx`: date, customer or provider, total, remaining and status are `primary` (FR-012).
+- [X] T043 [P] [US2] Set `meta.mobile` on the columns in `src/pages/customers.tsx`, `src/pages/providers.tsx`, `src/pages/inventory.tsx` and `src/components/settings/user-management/`. Name and the main amount are primary.
+- [X] T044 [US2] Make `DialogContent` in `src/components/ui/dialog.tsx` full-screen below `md` (`h-dvh`), with a scrolling body, a sticky footer and safe-area padding. Add a focus handler that scrolls the field into view (FR-013). This makes T038 pass.
 - [ ] T045 [P] [US2] Move the Save and Cancel buttons into the sticky footer slot in every dialog in `src/components/dialogs/` and the user dialogs in `src/components/settings/user-management/`. Keep the desktop look unchanged at or above `md`.
-- [ ] T046 [P] [US2] Add `pointer-coarse:` minimum sizes of 44×44 (`min-h-11 min-w-11`) in `src/components/ui/button.tsx`, `input.tsx`, `select.tsx`, `pagination.tsx`, `checkbox.tsx` and `tabs.tsx` (FR-014). Fine-pointer sizes are unchanged.
-- [ ] T047 [P] [US2] Make the five hover-only actions outside `src/components/ui/` always visible on `pointer-coarse` (FR-014). Find them with `grep -rn "hover:" src --include=*.tsx`.
-- [ ] T048 [P] [US2] Add the safe-area helpers in `src/styles/` (imported from `src/index.css`): `env(safe-area-inset-*)` padding with logical properties for the app root, the drawer, the dialog footer and the toaster (FR-015).
-- [ ] T049 [P] [US2] Make login, sign-up, the product picker (`src/components/combobox.tsx`) and the charts in `src/pages/dashboard.tsx` and `src/pages/reports.tsx` fit 360 px without sideways scrolling.
+- [X] T046 [P] [US2] Add `pointer-coarse:` minimum sizes of 44×44 (`min-h-11 min-w-11`) in `src/components/ui/button.tsx`, `input.tsx`, `select.tsx`, `pagination.tsx`, `checkbox.tsx` and `tabs.tsx` (FR-014). Fine-pointer sizes are unchanged.
+- [X] T047 [P] [US2] Make the five hover-only actions outside `src/components/ui/` always visible on `pointer-coarse` (FR-014). Find them with `grep -rn "hover:" src --include=*.tsx`.
+- [X] T048 [P] [US2] Add the safe-area helpers in `src/styles/` (imported from `src/index.css`): `env(safe-area-inset-*)` padding with logical properties for the app root, the drawer, the dialog footer and the toaster (FR-015).
+- [X] T049 [P] [US2] Make login, sign-up, the product picker (`src/components/combobox.tsx`) and the charts in `src/pages/dashboard.tsx` and `src/pages/reports.tsx` fit 360 px without sideways scrolling.
 - [ ] T050 [US2] (main) Spike S6 (research R16): check the safe areas under Android 15's forced edge-to-edge mode on a real phone. If `env()` is 0, pass the system bar insets as CSS variables through `native-shell`. Record the result in `spikes.md`.
 - [ ] T051 [US2] (manual) Run quickstart.md §5 (SC-003) on a 360 px phone, in portrait and landscape, in both languages, with the keyboard open, including acceptance US2-1. Record the results in `validation.md`.
 
@@ -223,7 +223,7 @@ shows an error and is never silently replaced. Save uses the value on screen.
 **Independent Test**: in a sale and a purchase, enter `12*5`, `١٢٫٥` and invalid text, then press Save
 while the field is focused.
 
-- [ ] T052 [P] [US3] Write `tests/unit/lib/arithmetic.test.ts` (research R15; data-model.md Number-field value, "Accepted characters"). Cover:
+- [X] T052 [P] [US3] Write `tests/unit/lib/arithmetic.test.ts` (research R15; data-model.md Number-field value, "Accepted characters"). Cover:
   - `12*5` = 60;
   - `١٢٫٥` = 12.5;
   - `۱۲` = 12, and the mix `١2` = 12;
@@ -233,7 +233,7 @@ while the field is focused.
   - empty input is 0.
 
   It should fail.
-- [ ] T053 [P] [US3] Write `tests/unit/components/arithmetic-input.test.tsx` (data-model.md Number-field value, each state). Check that:
+- [X] T053 [P] [US3] Write `tests/unit/components/arithmetic-input.test.tsx` (data-model.md Number-field value, each state). Check that:
   - `onChange` gets the parsed value on every keystroke;
   - invalid text calls `onChange(NaN)` and the text is kept;
   - typing `12*` is never overwritten by a value-to-display effect;
@@ -241,12 +241,12 @@ while the field is focused.
   - on `pointer: coarse`, the operator key row inserts at the cursor without blurring.
 
   It should fail.
-- [ ] T054 [P] [US3] Write `tests/unit/components/update-payment-dialog.test.tsx`. Type `10+5` and press Save while the field is still focused: the saved amount is 15 (FR-019). Invalid text blocks Save and shows the translated `number.invalid` (FR-018). It should fail.
-- [ ] T055 [US3] Create `src/lib/arithmetic.ts`: normalization and a recursive-descent parser, with no `new Function` and no dependency (research R15). This makes T052 pass.
-- [ ] T056 [US3] Rewrite `src/components/ui/arithmetic-input.tsx` on `src/lib/arithmetic.ts`, following the Number-field value states in data-model.md. Remove or guard the value-to-display effect, and add the `pointer-coarse` operator key row (`+ − × ÷ ( )`, 44×44 keys). This makes T053 pass.
-- [ ] T057 [P] [US3] In `src/components/dialogs/sale-dialog.tsx`, `purchase-dialog.tsx`, `inventory-dialog.tsx` and `update-payment-dialog.tsx`, give the Zod `z.number()` fields fed by `ArithmeticInput` the message key `number.invalid`, so `NaN` blocks submit. This makes T054 pass.
-- [ ] T058 [P] [US3] In `src/pages/settings.tsx`, the `ArithmeticInput` outside React Hook Form shows `number.invalid` and does not save until the value is valid.
-- [ ] T059 [P] [US3] Add the en and ar `number.invalid` keys, and the labels for the operator keys, in `src/i18n/`.
+- [X] T054 [P] [US3] Write `tests/unit/components/update-payment-dialog.test.tsx`. Type `10+5` and press Save while the field is still focused: the saved amount is 15 (FR-019). Invalid text blocks Save and shows the translated `number.invalid` (FR-018). It should fail.
+- [X] T055 [US3] Create `src/lib/arithmetic.ts`: normalization and a recursive-descent parser, with no `new Function` and no dependency (research R15). This makes T052 pass.
+- [X] T056 [US3] Rewrite `src/components/ui/arithmetic-input.tsx` on `src/lib/arithmetic.ts`, following the Number-field value states in data-model.md. Remove or guard the value-to-display effect, and add the `pointer-coarse` operator key row (`+ − × ÷ ( )`, 44×44 keys). This makes T053 pass.
+- [X] T057 [P] [US3] In `src/components/dialogs/sale-dialog.tsx`, `purchase-dialog.tsx`, `inventory-dialog.tsx` and `update-payment-dialog.tsx`, give the Zod `z.number()` fields fed by `ArithmeticInput` the message key `number.invalid`, so `NaN` blocks submit. This makes T054 pass.
+- [X] T058 [P] [US3] In `src/pages/settings.tsx`, the `ArithmeticInput` outside React Hook Form shows `number.invalid` and does not save until the value is valid.
+- [X] T059 [P] [US3] Add the en and ar `number.invalid` keys, and the labels for the operator keys, in `src/i18n/`.
 
 **Checkpoint**: the number tests pass. Typing on a phone keypad works in a sale and a purchase.
 
@@ -259,22 +259,22 @@ nothing, and a new day refreshes today's figures.
 
 **Independent Test**: quickstart.md §6 (back button, unsaved changes, interrupted save, new day).
 
-- [ ] T060 [P] [US4] Write `tests/unit/hooks/use-back-button.test.tsx` (contracts/platform-adapter.md, `useBackButton`). Check that:
+- [X] T060 [P] [US4] Write `tests/unit/hooks/use-back-button.test.tsx` (contracts/platform-adapter.md, `useBackButton`). Check that:
   - while locked, nothing happens;
   - with two open layers, only the topmost gets Escape;
   - with no layer, the hook calls `navigate(-1)` when history allows;
   - on the first page, it calls `leaveApp()`.
 
   It should fail.
-- [ ] T061 [P] [US4] Write `tests/unit/hooks/use-unsaved-guard.test.tsx`. On mobile, closing a dirty form asks through `ConfirmProvider`, and Cancel keeps it open. A clean form closes at once. On Windows it never asks (FR-021). It should fail.
-- [ ] T062 [P] [US4] Write `tests/unit/hooks/use-app-resume.test.tsx` (data-model.md Day marker, `lastActiveDay`). On mobile, `visible` on a new local day invalidates the dashboard and report queries, and the same day does not. On Windows it does nothing (FR-023). It should fail.
+- [X] T061 [P] [US4] Write `tests/unit/hooks/use-unsaved-guard.test.tsx`. On mobile, closing a dirty form asks through `ConfirmProvider`, and Cancel keeps it open. A clean form closes at once. On Windows it never asks (FR-021). It should fail.
+- [X] T062 [P] [US4] Write `tests/unit/hooks/use-app-resume.test.tsx` (data-model.md Day marker, `lastActiveDay`). On mobile, `visible` on a new local day invalidates the dashboard and report queries, and the same day does not. On Windows it does nothing (FR-023). It should fail.
 - [ ] T063 [US4] (main) Spike S4 (research R10): confirm that `onBackButtonPress` exists in the pinned `@tauri-apps/api`, and that it stops the default action. If not, add the `on_back` event, using `OnBackPressedCallback`, to `src-tauri/plugins/native-shell/android/`. Record the result in `spikes.md`.
 - [ ] T064 [US4] Add the command `leave_app` in `src-tauri/src/shell.rs`, calling `native_shell.leave_app()`. Add the three entries and regenerate the bindings. In `src/lib/backend.ts`, add `onBackButton(handler)` and `leaveApp()` (contracts/platform-adapter.md).
-- [ ] T065 [US4] Create `src/hooks/use-back-button.ts` and mount it in `src/App.tsx`. This makes T060 pass.
-- [ ] T066 [US4] Create `src/hooks/use-unsaved-guard.ts`, using `isMobilePlatform()` and `ConfirmProvider`. This makes T061 pass.
-- [ ] T067 [P] [US4] Use `useUnsavedGuard` for `onOpenChange` in the form dialogs in `src/components/dialogs/` (sale, purchase, customer, provider, inventory, update-payment) and the user dialogs in `src/components/settings/user-management/`.
-- [ ] T068 [US4] Create `src/hooks/use-app-resume.ts` with the day check (research R13), and mount it in `src/App.tsx`. This makes T062 pass.
-- [ ] T069 [P] [US4] Add the en and ar keys `unsaved.title`, `unsaved.body`, `unsaved.discard` and `unsaved.keep` in `src/i18n/`.
+- [X] T065 [US4] Create `src/hooks/use-back-button.ts` and mount it in `src/App.tsx`. This makes T060 pass.
+- [X] T066 [US4] Create `src/hooks/use-unsaved-guard.ts`, using `isMobilePlatform()` and `ConfirmProvider`. This makes T061 pass.
+- [X] T067 [P] [US4] Use `useUnsavedGuard` for `onOpenChange` in the form dialogs in `src/components/dialogs/` (sale, purchase, customer, provider, inventory, update-payment) and the user dialogs in `src/components/settings/user-management/`.
+- [X] T068 [US4] Create `src/hooks/use-app-resume.ts` with the day check (research R13), and mount it in `src/App.tsx`. This makes T062 pass.
+- [X] T069 [P] [US4] Add the en and ar keys `unsaved.title`, `unsaved.body`, `unsaved.discard` and `unsaved.keep` in `src/i18n/`.
 - [ ] T070 [US4] (manual) Run quickstart.md §6: the back order, unsaved changes by button, back and swipe, 10 interrupted saves (SC-007), and the new day. Record the results in `validation.md`.
 
 **Checkpoint**: back, unsaved and new-day behavior work on Android, and Windows is unchanged.
@@ -288,8 +288,8 @@ The same user keeps an unfinished form, and a different user discards it.
 
 **Independent Test**: quickstart.md §6, the "Lock" item.
 
-- [ ] T071 [P] [US5] Write `tests/unit/store/lock.test.ts` for the state machine in data-model.md (Lock settings and state). Use `lockMinutes`, `backgroundedAt`, `locked` and `appKey`, including the cold start with a persisted user, and check that the transitions match. It should fail.
-- [ ] T072 [P] [US5] Write `tests/unit/components/lock-screen.test.tsx`. Check that:
+- [X] T071 [P] [US5] Write `tests/unit/store/lock.test.ts` for the state machine in data-model.md (Lock settings and state). Use `lockMinutes`, `backgroundedAt`, `locked` and `appKey`, including the cold start with a persisted user, and check that the transitions match. It should fail.
+- [X] T072 [P] [US5] Write `tests/unit/components/lock-screen.test.tsx`. Check that:
   - with a sale dialog open, the lock dialog is on top and its password field takes focus;
   - Escape, outside taps and back do not close it;
   - the line "A form is unfinished" shows without the form's values;
@@ -298,11 +298,11 @@ The same user keeps an unfinished form, and a different user discards it.
   - a wrong password shows a translated error.
 
   It should fail.
-- [ ] T073 [US5] Add `lockMinutes` (data-model.md Lock settings and state, `lockMinutes`; default 15; values `1|5|15|30|60`) to `src/store/settings.store.ts`.
-- [ ] T074 [US5] Create `src/store/lock.store.ts` (data-model.md Lock settings and state: `backgroundedAt` persisted under the localStorage key `lock`; `locked` and `appKey` in memory) and `src/hooks/use-lock.ts`, which listens to `visibilitychange` and runs at a cold start. Do nothing on Windows. This makes T071 pass.
-- [ ] T075 [US5] Create `src/components/lock-screen.tsx`: a full-screen Radix modal opened last, using the existing `sign_in` through `src/services/auth.ts` (research R14). Mount it in `src/App.tsx`, and key the router subtree with `appKey`. This makes T072 pass.
-- [ ] T076 [P] [US5] On mobile only, add the lock time control (1, 5, 15, 30, 60 minutes, with no "off") to `src/pages/settings.tsx` (FR-024).
-- [ ] T077 [P] [US5] Add the en and ar keys `lock.title`, `lock.unfinishedForm`, `lock.otherUser`, `lock.wrongPassword` and `settings.lockTime` in `src/i18n/`.
+- [X] T073 [US5] Add `lockMinutes` (data-model.md Lock settings and state, `lockMinutes`; default 15; values `1|5|15|30|60`) to `src/store/settings.store.ts`.
+- [X] T074 [US5] Create `src/store/lock.store.ts` (data-model.md Lock settings and state: `backgroundedAt` persisted under the localStorage key `lock`; `locked` and `appKey` in memory) and `src/hooks/use-lock.ts`, which listens to `visibilitychange` and runs at a cold start. Do nothing on Windows. This makes T071 pass.
+- [X] T075 [US5] Create `src/components/lock-screen.tsx`: a full-screen Radix modal opened last, using the existing `sign_in` through `src/services/auth.ts` (research R14). Mount it in `src/App.tsx`, and key the router subtree with `appKey`. This makes T072 pass.
+- [X] T076 [P] [US5] On mobile only, add the lock time control (1, 5, 15, 30, 60 minutes, with no "off") to `src/pages/settings.tsx` (FR-024).
+- [X] T077 [P] [US5] Add the en and ar keys `lock.title`, `lock.unfinishedForm`, `lock.otherUser`, `lock.wrongPassword` and `settings.lockTime` in `src/i18n/`.
 - [ ] T078 [US5] (main) Spike S5 (research R14): check on both phones whether the task-switcher snapshot is taken before the lock dialog draws. If it is, show the lock on `hidden` instead. Record the result in `spikes.md`.
 
 **Checkpoint**: the lock works on both phones, and Windows sign-in is unchanged.
@@ -318,7 +318,7 @@ replaces everything, all or nothing, after a safety copy. Every failure leaves t
 
 **Tests first (backend)**
 
-- [ ] T079 [P] [US6] Write `src-tauri/tests/backup_format.rs`. Cover:
+- [X] T079 [P] [US6] Write `src-tauri/tests/backup_format.rs`. Cover:
   - a round trip of a fixture database;
   - the header layout: data-model.md Backup file `magic`, `format_version`, `kdf`, `salt`, `nonce_prefix`;
   - chunking, data-model.md Backup file "chunks": the last-chunk flag catches truncation, and the header is the additional data;
@@ -327,7 +327,7 @@ replaces everything, all or nothing, after a safety copy. Every failure leaves t
   - no device identifier or path appears in the plaintext header or the manifest (FR-007).
 
   It should fail.
-- [ ] T080 [P] [US6] Write `src-tauri/tests/backup_restore.rs`, run on real database files from the fixtures (research R5, R6; contracts/backup-commands.md). Cover:
+- [X] T080 [P] [US6] Write `src-tauri/tests/backup_restore.rs`, run on real database files from the fixtures (research R5, R6; contracts/backup-commands.md). Cover:
   - restore replaces all data, and the row counts match the manifest;
   - an older backup gets the missing migrations;
   - unknown migrations → `BACKUP_TOO_NEW`;
@@ -341,12 +341,12 @@ replaces everything, all or nothing, after a safety copy. Every failure leaves t
 
 **Implementation (backend)**
 
-- [ ] T081 [US6] Create `src-tauri/src/backup/format.rs`. It writes and reads the header and the STREAM body, following data-model.md Backup file (every header field and "chunks") and Manifest fields. It uses Argon2id and XChaCha20-Poly1305 with `Zeroizing` secrets, and has no `unsafe`, unwrap, expect or panic (research R4). This makes the format parts of T079 pass.
-- [ ] T082 [US6] Add `NOT_ADMIN`, `BACKUP_PASSWORD_TOO_SHORT`, `BACKUP_WRONG_PASSWORD`, `BACKUP_DAMAGED`, `BACKUP_TOO_NEW`, `BACKUP_WRITE_FAILED` and `RESTORE_FAILED` to `src-tauri/src/error.rs`. Reports carry only the code and the step name (FR-006).
-- [ ] T083 [US6] Create `src-tauri/src/backup/auth.rs`: an admin check with the existing bcrypt verification and the `role = 'admin'` check, plus the zero-users exception (research R6).
-- [ ] T084 [US6] Create `src-tauri/src/backup/export.rs`: a `VACUUM INTO` snapshot to a temporary file, the manifest, encryption, and writing through `tauri-plugin-fs` to the path or URI from `blocking_save_file()`, run in `spawn_blocking` (research R4, R7).
-- [ ] T085 [US6] Create `src-tauri/src/backup/restore.rs` and `src-tauri/src/backup/safety.rs`, following research R5. Steps 1–4 run without the database mutex; steps 5–8 hold it. The connection is swapped inside `Db`'s `Arc<Mutex<Connection>>`. Follow data-model.md Safety copy for the file, info file, count and creation rules. Add fault-injection stop points. This makes T080 pass.
-- [ ] T086 [US6] Create `src-tauri/src/backup/commands.rs` with `export_backup`, `restore_backup`, `get_safety_copy`, `restore_safety_copy` and `delete_safety_copy`, all async (contracts/backup-commands.md). Add `pub mod backup` in `src-tauri/src/lib.rs`, add the three entries for each command, and regenerate `src/lib/bindings.ts`.
+- [X] T081 [US6] Create `src-tauri/src/backup/format.rs`. It writes and reads the header and the STREAM body, following data-model.md Backup file (every header field and "chunks") and Manifest fields. It uses Argon2id and XChaCha20-Poly1305 with `Zeroizing` secrets, and has no `unsafe`, unwrap, expect or panic (research R4). This makes the format parts of T079 pass.
+- [X] T082 [US6] Add `NOT_ADMIN`, `BACKUP_PASSWORD_TOO_SHORT`, `BACKUP_WRONG_PASSWORD`, `BACKUP_DAMAGED`, `BACKUP_TOO_NEW`, `BACKUP_WRITE_FAILED` and `RESTORE_FAILED` to `src-tauri/src/error.rs`. Reports carry only the code and the step name (FR-006).
+- [X] T083 [US6] Create `src-tauri/src/backup/auth.rs`: an admin check with the existing bcrypt verification and the `role = 'admin'` check, plus the zero-users exception (research R6).
+- [X] T084 [US6] Create `src-tauri/src/backup/export.rs`: a `VACUUM INTO` snapshot to a temporary file, the manifest, encryption, and writing through `tauri-plugin-fs` to the path or URI from `blocking_save_file()`, run in `spawn_blocking` (research R4, R7).
+- [X] T085 [US6] Create `src-tauri/src/backup/restore.rs` and `src-tauri/src/backup/safety.rs`, following research R5. Steps 1–4 run without the database mutex; steps 5–8 hold it. The connection is swapped inside `Db`'s `Arc<Mutex<Connection>>`. Follow data-model.md Safety copy for the file, info file, count and creation rules. Add fault-injection stop points. This makes T080 pass.
+- [X] T086 [US6] Create `src-tauri/src/backup/commands.rs` with `export_backup`, `restore_backup`, `get_safety_copy`, `restore_safety_copy` and `delete_safety_copy`, all async (contracts/backup-commands.md). Add `pub mod backup` in `src-tauri/src/lib.rs`, add the three entries for each command, and regenerate `src/lib/bindings.ts`.
 
 **Tests first (frontend)**
 

@@ -35,3 +35,11 @@ Thumbs.db
 
 # Parallel agent worktrees
 .worktrees/
+
+# Mobile signing material (spec 009 FR-034): never committed
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+AuthKey_*.p8
+src-tauri/gen/android/keystore.properties
