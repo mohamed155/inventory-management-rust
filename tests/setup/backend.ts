@@ -1,7 +1,10 @@
 import { vi } from 'vitest';
 
 const backendMock = vi.hoisted(() => ({}) as Record<string, unknown>);
-vi.mock('@/lib/backend.ts', () => ({ backend: backendMock }));
+vi.mock('@/lib/backend.ts', () => ({
+  backend: backendMock,
+  isMobilePlatform: () => false,
+}));
 
 const ok = <T>(data: T) => ({ success: true as const, data });
 

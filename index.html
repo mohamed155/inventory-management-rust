@@ -3,11 +3,33 @@
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+    />
     <title>Inventory Management System</title>
   </head>
   <body>
     <div id="root"></div>
+    <!--
+      Spec 009 FR-009, research R12: plain ES5 on purpose. An old Android System WebView cannot parse the
+      app bundle, so this runs first and shows a fixed English and Arabic message (i18n is not loaded yet).
+      It does nothing on Windows or iOS.
+    -->
+    <script data-webview-check>
+      (function () {
+        var match = /Android[^)]*\)[^]*?Chrome\/(\d+)/.exec(navigator.userAgent);
+        if (!match) return;
+        var tooOld = parseInt(match[1], 10) < 131;
+        var noColors = !(window.CSS && window.CSS.supports && window.CSS.supports('color', 'oklch(0 0 0)'));
+        if (!tooOld && !noColors) return;
+        document.body.innerHTML =
+          '<div style="font-family:sans-serif;padding:32px;text-align:center;line-height:1.6">' +
+          '<p>Please update Android System WebView from Google Play, then open the app again.</p>' +
+          '<p dir="rtl">يرجى تحديث Android System WebView من متجر Google Play ثم فتح التطبيق مرة أخرى.</p>' +
+          '</div>';
+      })();
+    </script>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

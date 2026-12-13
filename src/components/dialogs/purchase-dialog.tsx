@@ -38,6 +38,7 @@ import type {
 import { getAllProducts } from '@/services/products.ts';
 import { getAllProviders } from '@/services/providers.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
+import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
 
 const nextTenYears = new Date();
 nextTenYears.setFullYear(nextTenYears.getFullYear() + 10);
@@ -131,8 +132,8 @@ function PurchaseDialog({
                 isExpirable: z.boolean(),
                 productionDate: z.date().optional(),
                 expirationDate: z.date().optional(),
-                quantity: z.number().min(1, t('Quantity must be at least 1')),
-                unitPrice: z.number().min(0, t('Unit Price must be positive')),
+                quantity: z.number({ error: t('number.invalid') }).min(1, t('Quantity must be at least 1')),
+                unitPrice: z.number({ error: t('number.invalid') }).min(0, t('Unit Price must be positive')),
               })
               .refine((data) => !data.isExpirable || !!data.productionDate, {
                 message: t('Production Date is required'),
@@ -156,9 +157,9 @@ function PurchaseDialog({
                 },
               ),
           ),
-          paidAmount: z.number().min(0, t('Paid amount cannot be negative')),
+          paidAmount: z.number({ error: t('number.invalid') }).min(0, t('Paid amount cannot be negative')),
           discount: z
-            .number()
+            .number({ error: t('number.invalid') })
             .min(0, t('Discount cannot be negative'))
             .optional(),
           payDueDate: z.date().optional(),
@@ -260,11 +261,7 @@ function PurchaseDialog({
     }
   };
 
-  const openChange = (isOpen: boolean) => {
-    if (!isOpen && onClose) {
-      onClose();
-    }
-  };
+  const openChange = useUnsavedGuard(form, () => onClose?.());
 
   const addProduct = () => {
     appendProduct({

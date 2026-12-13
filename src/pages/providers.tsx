@@ -112,7 +112,7 @@ function Providers() {
 
   const columns = useMemo<ColumnDef<Provider>[]>(
     () => [
-      { accessorKey: 'name', header: () => t('Name') },
+      { accessorKey: 'name', header: () => t('Name'), meta: { mobile: 'primary' } },
       { accessorKey: 'phone', header: () => t('Phone') },
       { accessorKey: 'address', header: () => t('Address') },
       {

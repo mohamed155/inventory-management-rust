@@ -83,14 +83,14 @@ function Signup() {
 
   return (
     <div className="flex justify-center items-center h-full">
-      <div className="p-4 w-[400px]">
+      <div className="p-4 w-full max-w-[400px] min-w-0">
         <h1 className="text-3xl font-semibold pb-2">{t('Welcome')}</h1>
         <p className="text-lg pb-10">
           {t('Please fill this form as the first user')}
         </p>
         <form onSubmit={form.handleSubmit(onSubmit)}>
           <FieldGroup>
-            <div className="grid grid-cols-2 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <Controller
                 name="firstname"
                 control={form.control}

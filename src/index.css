@@ -2,6 +2,7 @@
 @import "tw-animate-css";
 @import "./styles/globals.css";
 @import "./styles/print.css";
+@import "./styles/safe-area.css";
 
 /* components */
 @import "./styles/components/window-controls.css";

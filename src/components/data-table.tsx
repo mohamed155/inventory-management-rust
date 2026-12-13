@@ -16,10 +16,14 @@ import {
   type Dispatch,
   memo,
   type SetStateAction,
+  useState,
   useMemo,
 } from 'react';
 import { useTranslation } from 'react-i18next';
 import TableColumnFilter from '@/components/table-column-filter.tsx';
+import { Button } from '@/components/ui/button.tsx';
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx';
+import { useMediaQuery } from '@/hooks/use-media-query.ts';
 import {
   Pagination,
   PaginationContent,
@@ -62,6 +66,10 @@ function DataTableInner<T>({
   onColumnFiltersChange?: Dispatch<SetStateAction<ColumnFiltersState>>;
 }) {
   const { t } = useTranslation();
+  const isMobile = useMediaQuery('(max-width: 767px)');
+  const [expandedRows, setExpandedRows] = useState<Set<string>>(() => new Set());
+  const [actionsRow, setActionsRow] = useState<string | null>(null);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const table = useReactTable<T>({
     columns,
@@ -123,6 +131,96 @@ function DataTableInner<T>({
     const lastPage = table.getPageCount() - 1;
     return table.getPageCount() > 7 && !visiblePages?.includes(lastPage);
   }, [table, visiblePages]);
+
+  if (isMobile) {
+    return (
+      <div className="space-y-3">
+        <Button variant="outline" className="w-full" onClick={() => setFiltersOpen(true)}>
+          {t('table.sortAndFilter')}
+        </Button>
+        <div className="space-y-3">
+          {table.getRowModel().rows.map((row) => {
+            const cells = row.getVisibleCells();
+            const primary = cells.filter((cell) => cell.column.columnDef.meta?.mobile === 'primary');
+            const secondary = cells.filter((cell) => cell.column.columnDef.meta?.mobile === 'secondary' || cell.column.columnDef.meta?.mobile === undefined);
+            const actions = cells.filter((cell) => cell.column.id === 'actions' || cell.column.id === 'id');
+            const expanded = expandedRows.has(row.id);
+
+            return (
+              <article key={row.id} className="rounded-md border bg-white p-3 shadow-sm">
+                <dl className="space-y-2">
+                  {primary.map((cell) => {
+                    const header = table.getFlatHeaders().find((candidate) => candidate.column.id === cell.column.id);
+                    return (
+                      <div key={cell.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2">
+                        <dt className="font-medium">{header ? flexRender(header.column.columnDef.header, header.getContext()) : cell.column.id}</dt>
+                        <dd className="min-w-0 break-words">{flexRender(cell.column.columnDef.cell, cell.getContext())}</dd>
+                      </div>
+                    );
+                  })}
+                  {expanded && secondary.map((cell) => {
+                    const header = table.getFlatHeaders().find((candidate) => candidate.column.id === cell.column.id);
+                    return (
+                      <div key={cell.id} className="grid grid-cols-[minmax(0,1fr)_minmax(0,2fr)] gap-2">
+                        <dt className="font-medium">{header ? flexRender(header.column.columnDef.header, header.getContext()) : cell.column.id}</dt>
+                        <dd className="min-w-0 break-words">{flexRender(cell.column.columnDef.cell, cell.getContext())}</dd>
+                      </div>
+                    );
+                  })}
+                </dl>
+                <div className="mt-2 flex items-center justify-between">
+                  {secondary.length > 0 && (
+                    <Button variant="ghost" onClick={() => setExpandedRows((previous) => {
+                      const next = new Set(previous);
+                      if (next.has(row.id)) next.delete(row.id);
+                      else next.add(row.id);
+                      return next;
+                    })}>
+                      {t(expanded ? 'table.collapse' : 'table.expand')}
+                    </Button>
+                  )}
+                  {actions.length > 0 && (
+                    <Button variant="outline" aria-label={t('table.actions')} onClick={() => setActionsRow(actionsRow === row.id ? null : row.id)}>
+                      {t('table.actions')}
+                    </Button>
+                  )}
+                </div>
+                {actionsRow === row.id && <div className="mt-2 flex flex-wrap gap-2">{actions.map((cell) => <div key={cell.id}>{flexRender(cell.column.columnDef.cell, cell.getContext())}</div>)}</div>}
+              </article>
+            );
+          })}
+        </div>
+        <Dialog open={filtersOpen} onOpenChange={setFiltersOpen}>
+          <DialogContent>
+            <DialogHeader><DialogTitle>{t('table.sortAndFilter')}</DialogTitle></DialogHeader>
+            <div className="space-y-4">
+              {table.getAllLeafColumns().filter((column) => column.getCanSort() || column.getCanFilter()).map((column) => {
+                const header = table.getFlatHeaders().find((candidate) => candidate.column.id === column.id);
+                return (
+                  <div key={column.id} className="space-y-2">
+                    {column.getCanSort() && header ? (
+                      <Button variant="ghost" className="w-full justify-start" onClick={column.getToggleSortingHandler()}>
+                        {flexRender(column.columnDef.header, header.getContext())}
+                        {column.getIsSorted() === 'asc' ? <MoveUp size={16} /> : column.getIsSorted() === 'desc' ? <MoveDown size={16} /> : null}
+                      </Button>
+                    ) : <div className="font-medium">{column.id}</div>}
+                    {column.getCanFilter() && <TableColumnFilter column={column} />}
+                  </div>
+                );
+              })}
+            </div>
+          </DialogContent>
+        </Dialog>
+        <Pagination>
+          <PaginationContent>
+            <PaginationItem><PaginationPrevious aria-disabled={table.getPageCount() === 0 || pagination.pageIndex === 0} content={t('Previous')} className="pagination-button" onClick={() => table.previousPage()} /></PaginationItem>
+            {visiblePages?.map((page) => <PaginationLink key={page} isActive={pagination.pageIndex === page} onClick={() => table.setPageIndex(page)} className="pagination-button">{page + 1}</PaginationLink>)}
+            <PaginationItem><PaginationNext aria-disabled={table.getPageCount() === 0 || pagination.pageIndex === table.getPageCount() - 1} content={t('Next')} className="pagination-button" onClick={() => table.nextPage()} /></PaginationItem>
+          </PaginationContent>
+        </Pagination>
+      </div>
+    );
+  }
 
   return (
     <>

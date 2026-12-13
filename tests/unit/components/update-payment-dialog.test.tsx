@@ -26,6 +26,13 @@ async function setAmount(value: string) {
   fireEvent.blur(input);
 }
 
+function getAmountInput() {
+  const label = screen.getByText('Payment Amount');
+  const input = label.parentElement?.querySelector('input');
+  if (!input) throw new Error('Expected payment amount input');
+  return input;
+}
+
 describe('UpdatePaymentDialog', () => {
   it.each(['sale', 'purchase'] as const)('uses Payment Amount and submits the amount for %s', async (type) => {
     const onClose = vi.fn();
@@ -57,5 +64,23 @@ describe('UpdatePaymentDialog', () => {
     await setAmount('0.50');
     fireEvent.click(screen.getByRole('button', { name: 'Update Payment' }));
     await waitFor(() => expect(onClose).toHaveBeenCalledWith({ amount: 0.5, payDueDate: date }));
+  });
+
+  it('submits the parsed amount while the field is still focused', async () => {
+    const onClose = vi.fn();
+    render(<UpdatePaymentDialog open type="sale" data={paymentData('sale', 30) as any} onClose={onClose} />);
+    const input = getAmountInput();
+    fireEvent.change(input, { target: { value: '10+5' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Payment' }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledWith({ amount: 15, payDueDate: date }));
+  });
+
+  it('blocks saving invalid arithmetic and shows the translated number error', async () => {
+    const onClose = vi.fn();
+    render(<UpdatePaymentDialog open type="sale" data={paymentData('sale', 30) as any} onClose={onClose} />);
+    fireEvent.change(getAmountInput(), { target: { value: '10+' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Update Payment' }));
+    expect(await screen.findByText('Enter a valid number.')).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
   });
 });

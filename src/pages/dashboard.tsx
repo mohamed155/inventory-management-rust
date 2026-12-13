@@ -58,7 +58,7 @@ function Dashboard() {
       <div className="flex justify-between items-center">
         <h2 className="text-xl font-semibold pb-2">{t('Dashboard')}</h2>
       </div>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Button
           className="h-16 text-base font-semibold gap-2 bg-primary text-white"
           onClick={() => navigate('/sales', { state: { openDialog: true } })}

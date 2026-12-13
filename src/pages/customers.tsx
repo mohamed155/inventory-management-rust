@@ -114,7 +114,7 @@ function Customers() {
 
   const columns = useMemo<ColumnDef<Customer>[]>(
     () => [
-      { accessorKey: 'firstname', header: () => t('First Name') },
+      { accessorKey: 'firstname', header: () => t('First Name'), meta: { mobile: 'primary' } },
       { accessorKey: 'lastname', header: () => t('Last Name') },
       { accessorKey: 'phone', header: () => t('Phone') },
       { accessorKey: 'address', header: () => t('Address') },

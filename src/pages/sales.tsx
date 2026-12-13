@@ -190,11 +190,13 @@ function Sales() {
         cell: (info) => formatDate(info.getValue() as Date, dateFormat),
         meta: {
           filterVariant: 'date',
+          mobile: 'primary',
         },
       },
       {
         accessorKey: 'customerName',
         header: () => t('Customer'),
+        meta: { mobile: 'primary' },
       },
       {
         accessorKey: 'itemsCount',
@@ -205,6 +207,7 @@ function Sales() {
         accessorKey: 'totalCost',
         header: () => t('Total Cost'),
         cell: (info) => `${info.getValue()} ${t(currency)}`,
+        meta: { mobile: 'primary' },
       },
       {
         accessorKey: 'paidAmount',
@@ -215,6 +218,7 @@ function Sales() {
         accessorKey: 'remainingCost',
         header: () => t('Remaining'),
         cell: (info) => `${info.getValue()} ${t(currency)}`,
+        meta: { mobile: 'primary' },
       },
       {
         id: 'status',
@@ -231,6 +235,7 @@ function Sales() {
         meta: {
           filterVariant: 'select',
           selectOptions: [t('all'), t('Paid'), t('Partial')],
+          mobile: 'primary',
         },
       },
       {

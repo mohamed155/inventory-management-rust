@@ -58,6 +58,7 @@ function PaginationLink({
           variant: isActive ? 'outline' : 'ghost',
           size,
         }),
+        'pointer-coarse:min-h-11 pointer-coarse:min-w-11',
         className,
       )}
       {...props}

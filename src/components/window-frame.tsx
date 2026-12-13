@@ -1,4 +1,4 @@
-import { backend } from '@/lib/backend.ts';
+import { backend, isMobilePlatform } from '@/lib/backend.ts';
 import { Minus, Square, SquaresExclude, X } from 'lucide-react';
 import type React from 'react';
 import { useEffect, useState } from 'react';
@@ -6,6 +6,11 @@ import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/animate-ui/components/buttons/button.tsx';
 
 function WindowFrame({ children }: { children: React.ReactNode }) {
+  if (isMobilePlatform()) return <>{children}</>;
+  return <DesktopWindowFrame>{children}</DesktopWindowFrame>;
+}
+
+function DesktopWindowFrame({ children }: { children: React.ReactNode }) {
   const [isMaximized, setIsMaximized] = useState(false);
 
   const { t } = useTranslation();

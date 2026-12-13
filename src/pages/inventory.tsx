@@ -132,7 +132,7 @@ function Inventory() {
 
   const columns = useMemo<ColumnDef<Product & ProductBatch>[]>(
     () => [
-      { accessorKey: 'name', header: () => t('Name') },
+      { accessorKey: 'name', header: () => t('Name'), meta: { mobile: 'primary' } },
       { accessorKey: 'description', header: () => t('Description') },
       {
         id: 'unitPrice',
@@ -166,6 +166,7 @@ function Inventory() {
         header: () => t('Total Quantity'),
         enableSorting: false,
         enableColumnFilter: false,
+        meta: { mobile: 'primary' },
         cell: (info) => {
           const qty = info.getValue() as number;
           const className =

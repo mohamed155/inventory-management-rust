@@ -138,6 +138,8 @@ export interface BackendApi {
   platform: () => Promise<PlatformValue>;
   /** Spec 009: where startup stands; phones wait for `ready` before showing the app. */
   startupStatus: () => Promise<StartupStatus>;
+  onBackButton: (handler: () => void) => () => void;
+  leaveApp: () => Promise<void>;
 
   // window properties
   isMaximized: () => Promise<boolean>;
@@ -468,11 +470,37 @@ const onUpdateError: BackendApi['onUpdateError'] = (callback) => {
 /** Spec 009: true in Android and iOS builds. Synchronous, so it is known before the first render. */
 export const isMobilePlatform = (): boolean => isMobileEnv(import.meta.env);
 
+export const onBackButton: BackendApi['onBackButton'] = (handler) => {
+  if (!isMobilePlatform()) return () => {};
+
+  let disposed = false;
+  let unregister: (() => void) | undefined;
+  void import('@tauri-apps/api/app')
+    .then(({ onBackButtonPress }) => onBackButtonPress(() => handler()))
+    .then((listener) => {
+      if (disposed) void listener.unregister();
+      else unregister = () => { void listener.unregister(); };
+    })
+    .catch(() => {});
+
+  return () => {
+    disposed = true;
+    unregister?.();
+  };
+};
+
+export const leaveApp: BackendApi['leaveApp'] = async () => {
+  if (!isMobilePlatform()) return;
+  // wired to the leave_app command by the main session (T064)
+};
+
 export const backend: BackendApi = {
   setWindowTitle,
   isMaximized: () => runCommand(commands.isMaximized()),
   platform: () => runCommand(commands.platform()),
   startupStatus: () => runCommand(commands.startupStatus()),
+  onBackButton,
+  leaveApp,
   onWindowMaximized,
   onUpdateAvailable,
   onUpdateDownloaded,

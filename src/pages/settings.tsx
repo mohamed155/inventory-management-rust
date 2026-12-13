@@ -6,6 +6,7 @@ import UserManagement from '@/components/settings/user-management/user-managemen
 import { ArithmeticInput } from '@/components/ui/arithmetic-input.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Field, FieldLabel } from '@/components/ui/field';
+import { isMobilePlatform } from '@/lib/backend.ts';
 import {
   Select,
   SelectContent,
@@ -17,6 +18,7 @@ import { useCurrentLang } from '@/store/lang.store.ts';
 import {
   type CurrencyCode,
   type DateFormatPattern,
+  type LockMinutes,
   type PurchaseSaleEditMode,
   useCurrentSettings,
 } from '@/store/settings.store.ts';
@@ -44,6 +46,7 @@ function Settings() {
   const purchaseSaleEditMode = useCurrentSettings(
     (s) => s.purchaseSaleEditMode,
   );
+  const lockMinutes = useCurrentSettings((s) => s.lockMinutes);
   const setPrimaryColor = useCurrentSettings((s) => s.setPrimaryColor);
   const setCurrency = useCurrentSettings((s) => s.setCurrency);
   const setDateFormat = useCurrentSettings((s) => s.setDateFormat);
@@ -56,13 +59,16 @@ function Settings() {
   const setPurchaseSaleEditMode = useCurrentSettings(
     (s) => s.setPurchaseSaleEditMode,
   );
+  const setLockMinutes = useCurrentSettings((s) => s.setLockMinutes);
   const resetSettings = useCurrentSettings((s) => s.resetSettings);
 
   const [expiryError, setExpiryError] = useState('');
   const [stockError, setStockError] = useState('');
+  const mobile = isMobilePlatform();
 
   function handleExpiryChange(n: number) {
-    if (n < 1) setExpiryError(t('Must be at least 1'));
+    if (!Number.isFinite(n)) setExpiryError(t('number.invalid'));
+    else if (n < 1) setExpiryError(t('Must be at least 1'));
     else {
       setExpiryError('');
       setExpiryWarningDays(n);
@@ -70,7 +76,8 @@ function Settings() {
   }
 
   function handleStockChange(n: number) {
-    if (n < 1) setStockError(t('Must be at least 1'));
+    if (!Number.isFinite(n)) setStockError(t('number.invalid'));
+    else if (n < 1) setStockError(t('Must be at least 1'));
     else {
       setStockError('');
       setLowStockThreshold(n);
@@ -157,6 +164,24 @@ function Settings() {
                     {t('Payment only')}
                   </SelectItem>
                   <SelectItem value="fullEdit">{t('Full record')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+          {mobile && (
+            <Field className="w-50">
+              <FieldLabel>{t('settings.lockTime')}</FieldLabel>
+              <Select
+                value={String(lockMinutes)}
+                onValueChange={(value) => setLockMinutes(Number(value) as LockMinutes)}
+              >
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {([1, 5, 15, 30, 60] as const).map((minutes) => (
+                    <SelectItem key={minutes} value={String(minutes)}>
+                      {t('settings.lockTimeMinutes', { count: minutes })}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </Field>

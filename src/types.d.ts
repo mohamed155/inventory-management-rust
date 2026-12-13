@@ -4,6 +4,7 @@ declare module '@tanstack/react-table' {
   interface ColumnMeta<_TData extends RowData, _TValue> {
     filterVariant?: 'text' | 'number' | 'date' | 'select';
     selectOptions?: string[];
+    mobile?: 'primary' | 'secondary' | 'hidden';
   }
 }
 

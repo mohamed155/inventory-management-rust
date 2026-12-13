@@ -26,6 +26,8 @@ import { BackendError } from '@/lib/backend-errors.ts';
 
 const bridgeMethods = [
   'isMaximized',
+  'onBackButton',
+  'leaveApp',
   'platform',
   'startupStatus',
   'onWindowMaximized',

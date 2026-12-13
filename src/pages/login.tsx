@@ -71,7 +71,7 @@ function Login() {
 
   return (
     <div className="flex justify-center items-center h-full">
-      <div className="p-4 w-[400px]">
+      <div className="p-4 w-full max-w-[400px] min-w-0">
         <h1 className="text-3xl font-semibold pb-2">{t('Login')}</h1>
         <p className="text-lg pb-10">{t('Please fill this form to login')}</p>
         <form onSubmit={form.handleSubmit(onSubmit)}>

@@ -66,8 +66,8 @@ function Combobox<T>({
           <ChevronsUpDownIcon className="ms-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-full p-0">
-        <Command className="w-[460px]">
+      <PopoverContent className="w-full max-w-[calc(100vw-1.5rem)] p-0">
+        <Command className="w-full max-w-[min(460px,calc(100vw-1.5rem))]">
           <CommandInput placeholder={t('Search')} />
           <CommandList>
             <CommandEmpty>{t('No results found')}</CommandEmpty>
@@ -108,7 +108,7 @@ function Combobox<T>({
               ))}
             </CommandGroup>
           </CommandList>
-        </Command>
+          </Command>
       </PopoverContent>
     </Popover>
   );

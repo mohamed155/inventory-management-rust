@@ -1,8 +1,27 @@
 // @vitest-environment jsdom
-import { render, screen } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { cleanup, render, screen } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+
+const mobilePlatform = vi.hoisted(() => vi.fn(() => false));
+const backend = vi.hoisted(() => ({
+  setWindowTitle: vi.fn(),
+  isMaximized: vi.fn().mockResolvedValue(false),
+  onWindowMaximized: vi.fn(),
+  platform: vi.fn().mockResolvedValue('win32'),
+  closeWindow: vi.fn(),
+  maximizeWindow: vi.fn(),
+  minimizeWindow: vi.fn(),
+  restoreWindow: vi.fn(),
+}));
+vi.mock('@/lib/backend.ts', () => ({ isMobilePlatform: mobilePlatform, backend }));
+
 import WindowFrame from '@/components/window-frame.tsx';
 import '@/i18n/i18n.ts';
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllEnvs();
+});
 
 describe('WindowFrame drag region', () => {
   it('keeps the title text draggable along with the empty title-bar area', () => {
@@ -20,5 +39,17 @@ describe('WindowFrame drag region', () => {
     expect(
       screen.getByRole('heading').hasAttribute('data-tauri-drag-region'),
     ).toBe(true);
+  });
+
+  it('renders only children on mobile on the first render', () => {
+    mobilePlatform.mockReturnValue(true);
+    render(<WindowFrame><span>mobile content</span></WindowFrame>);
+
+    expect(mobilePlatform).toHaveBeenCalled();
+    expect(screen.getByText('mobile content')).toBeTruthy();
+    expect(document.querySelector('.window-top-bar')).toBeNull();
+    expect(document.querySelector('.window-controls')).toBeNull();
+    expect(screen.queryByText('Inventory Manager')).toBeNull();
+    expect(screen.queryByText('Download update')).toBeNull();
   });
 });

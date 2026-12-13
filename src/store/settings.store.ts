@@ -11,6 +11,7 @@ export type ColorToken =
 export type CurrencyCode = 'EGP' | 'USD' | 'EUR' | 'SAR' | 'AED' | 'GBP';
 export type DateFormatPattern = 'dd/MM/yyyy' | 'MM/dd/yyyy' | 'yyyy-MM-dd';
 export type PurchaseSaleEditMode = 'paymentOnly' | 'fullEdit';
+export type LockMinutes = 1 | 5 | 15 | 30 | 60;
 
 interface SettingsState {
   primaryColor: ColorToken;
@@ -19,12 +20,14 @@ interface SettingsState {
   expiryWarningDays: number;
   lowStockThreshold: number;
   purchaseSaleEditMode: PurchaseSaleEditMode;
+  lockMinutes: LockMinutes;
   setPrimaryColor: (color: ColorToken) => void;
   setCurrency: (currency: CurrencyCode) => void;
   setDateFormat: (format: DateFormatPattern) => void;
   setExpiryWarningDays: (days: number) => void;
   setLowStockThreshold: (threshold: number) => void;
   setPurchaseSaleEditMode: (mode: PurchaseSaleEditMode) => void;
+  setLockMinutes: (minutes: LockMinutes) => void;
   resetSettings: () => void;
 }
 
@@ -35,6 +38,7 @@ const defaults = {
   expiryWarningDays: 90,
   lowStockThreshold: 15,
   purchaseSaleEditMode: 'fullEdit' as PurchaseSaleEditMode,
+  lockMinutes: 15 as LockMinutes,
 };
 
 export const useCurrentSettings = create<SettingsState>()(
@@ -48,6 +52,7 @@ export const useCurrentSettings = create<SettingsState>()(
       setLowStockThreshold: (lowStockThreshold) => set({ lowStockThreshold }),
       setPurchaseSaleEditMode: (purchaseSaleEditMode) =>
         set({ purchaseSaleEditMode }),
+      setLockMinutes: (lockMinutes) => set({ lockMinutes }),
       resetSettings: () => set(defaults),
     }),
     {

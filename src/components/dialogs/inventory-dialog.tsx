@@ -28,6 +28,7 @@ import {
   FieldLabel,
 } from '@/components/ui/field.tsx';
 import { ArithmeticInput } from '@/components/ui/arithmetic-input.tsx';
+import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
 import { Input } from '@/components/ui/input.tsx';
 import { useConfirm } from '@/context/confirm-context.tsx';
 import { getAllProducts } from '@/services/products.ts';
@@ -70,8 +71,8 @@ function InventoryDialog({
             : {
                 productId: z.string().min(1, t('Product is required')),
               }),
-          unitPrice: z.number().min(0, t('Unit Price must be positive')),
-          quantity: z.number().min(1, t('Quantity can not be zero or less')),
+          unitPrice: z.number({ error: t('number.invalid') }).min(0, t('Unit Price must be positive')),
+          quantity: z.number({ error: t('number.invalid') }).min(1, t('Quantity can not be zero or less')),
           isExpirable: z.boolean(),
           productionDate: z.date().optional(),
           expirationDate: z.date().optional(),
@@ -166,11 +167,7 @@ function InventoryDialog({
     }
   };
 
-  const openChange = (isOpen: boolean) => {
-    if (!isOpen && onClose) {
-      onClose();
-    }
-  };
+  const openChange = useUnsavedGuard(form, () => onClose?.());
 
   return (
     <Dialog open={open} onOpenChange={openChange}>
