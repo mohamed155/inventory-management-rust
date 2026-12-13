@@ -54,9 +54,9 @@ task, and see it fail before its implementation task.
 **Purpose**: toolchains, the generated mobile projects, and the Windows baseline taken before any UI
 change.
 
-- [ ] T001 (main) Install Java 17, the Android NDK and the five Rust mobile targets. Set `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME`, as in quickstart.md §0 (research R20). Record the installed versions in `specs/009-mobile-app/spikes.md`.
+- [X] T001 (main) Install Java 17, the Android NDK and the five Rust mobile targets. Set `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME`, as in quickstart.md §0 (research R20). Record the installed versions in `specs/009-mobile-app/spikes.md`.
 - [ ] T002 (manual) Capture Windows baseline screenshots of every page and dialog at 1400×800, in English and Arabic, from the current `main` build (research R19). Use the `verify-db` feature with `INVENTORY_DB_PATH` pointing at a scratch copy of `src-tauri/tests/fixtures/electron-dashboard.db`, never `dev.db`. Save them to `specs/009-mobile-app/baseline/`. This must happen before any task in Phase 4 lands.
-- [ ] T003 (main) Run `bun run tauri android init`, and commit-ready the generated project in `src-tauri/gen/android/` (research R17).
+- [X] T003 (main) Run `bun run tauri android init`, and commit-ready the generated project in `src-tauri/gen/android/` (research R17).
 - [X] T004 (main) Run `bun run tauri ios init`, and commit-ready the generated project in `src-tauri/gen/apple/` (research R17).
 - [X] T005 [P] Add the scripts `"android:dev": "tauri android dev"` and `"ios:dev": "tauri ios dev"` to `package.json` (FR-032).
 - [X] T006 [P] Add `*.jks`, `*.keystore`, `*.p12`, `*.mobileprovision`, `AuthKey_*.p8` and `src-tauri/gen/android/keystore.properties` to `.gitignore` (FR-034).
@@ -115,7 +115,7 @@ list, a mobile database path, backup exclusion, platform detection and no error 
   - Android `minSdkVersion` 29;
   - iOS `minimumSystemVersion` "16.4".
 - [X] T023 Add `"platforms": ["windows", "macOS", "linux"]` to `src-tauri/capabilities/main.json`. Create `src-tauri/capabilities/mobile.json` with `"platforms": ["android", "iOS"]`, `core:event` listen and unlisten, and every `allow-<command>`, but no window permissions. This makes T007 pass.
-- [ ] T024 [P] Edit the Android manifest in `src-tauri/gen/android/app/src/main/AndroidManifest.xml` (research R1, R3, R16):
+- [X] T024 [P] Edit the Android manifest in `src-tauri/gen/android/app/src/main/AndroidManifest.xml` (research R1, R3, R16):
   - `android:allowBackup="false"`, `android:fullBackupContent="false"` and `android:dataExtractionRules="@xml/data_extraction_rules"`;
   - add `res/xml/data_extraction_rules.xml`, excluding every domain for `cloud-backup` and `device-transfer`;
   - `android:windowSoftInputMode="adjustResize"`;
@@ -132,7 +132,7 @@ list, a mobile database path, backup exclusion, platform detection and no error 
   - `src/lib/error-reporting.ts`: skip `Sentry.init` when `isMobilePlatform()`.
 
   This makes T012 pass.
-- [ ] T028 (main) Spike S1 (research R1, R2, R16):
+- [X] T028 (main) Spike S1 (research R1, R2, R16):
   - build `bun run android:dev` on an emulator and `bun run ios:dev` on a simulator;
   - confirm only `main` is created and that `sentry`, `reqwest` and `rustls` cross-compile;
   - confirm `import.meta.env.TAURI_ENV_PLATFORM` is set;

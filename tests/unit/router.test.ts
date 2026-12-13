@@ -57,6 +57,7 @@ const expectRedirectTo = (result: unknown, path: string) => {
   expect(result).toBeInstanceOf(Response);
   expect((result as Response).status).toBe(302);
   expect((result as Response).headers.get('Location')).toBe(path);
+  expect((result as Response).headers.get('X-Remix-Replace')).toBe('true');
 };
 
 describe('router loaders', () => {

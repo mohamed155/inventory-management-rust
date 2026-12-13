@@ -15,6 +15,18 @@ Mobile build observations are tracked in [spikes.md](spikes.md).
 | Vitest | 429 passed across 68 files. A concurrent run under load had three timeouts and two subsequent duplicate-dialog failures. The full rerun with two workers passed with unchanged timeouts. |
 | Signing file check | Git listed no JKS, keystore, P12, P8 or mobile provisioning files. |
 
+## Mobile project checks
+
+- The unsigned Xcode build launched on an iPhone 17 simulator running iOS 27.0.
+  The first-account form rendered in Arabic with its heading clear of the status bar.
+- Parsed the Android source manifests and checked the backup flags, adjustResize,
+  release INTERNET removal and all nine domain exclusions for each of cloud backup
+  and device transfer. Gradle's merged release manifest retained the backup flags
+  and adjustResize and contained no INTERNET permission.
+- Android arm64 debug APK and development builds launched on the 16 KiB test
+  emulator. Verified private app.db creation, Arabic sign-up, APK alignment and
+  first-screen Back. See [spikes.md](spikes.md) for the initial failures and fixes.
+
 ## Outstanding validation
 
 The Windows baseline, signed release workflow, offline signing backup and physical device
