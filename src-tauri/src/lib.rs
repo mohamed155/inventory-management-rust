@@ -94,6 +94,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             shell::is_maximized,
             shell::restore_window,
             shell::leave_app,
+            shell::print_webview,
             startup::startup_status,
             handover::preferences::take_preferences_import,
             handover::preferences::confirm_preferences_import,

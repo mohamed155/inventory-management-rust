@@ -73,14 +73,22 @@ function InvoiceDialog({ open, type, data, close }: InvoiceDialogProps) {
   }, [currency, data, dateFormat, i18n.language, items, t]);
 
   const handlePrint = useCallback(() => {
-    if (printing || !openRef.current || isPending || isError) return;
+    if (printing || !openRef.current || isPending || isError || !invoice) return;
     setPrinting(true);
     window.requestAnimationFrame(() => {
       if (!openRef.current) {
         setPrinting(false);
         return;
       }
-      void printInvoice()
+      void printInvoice({
+        jobName: invoice.title,
+        header: invoice.runningHeader,
+        pageLabels: {
+          prefix: t('print.pagePrefix'),
+          middle: t('print.pageMiddle'),
+          suffix: t('print.pageSuffix'),
+        },
+      })
         .then((result) => {
           if (!result.ok && result.reason === 'failed') {
             toast.error(t('print.failed'));
@@ -89,7 +97,7 @@ function InvoiceDialog({ open, type, data, close }: InvoiceDialogProps) {
         })
         .finally(() => setPrinting(false));
     });
-  }, [isError, isPending, printing, t]);
+  }, [invoice, isError, isPending, printing, t]);
 
   if (!data || !invoice) return null;
 

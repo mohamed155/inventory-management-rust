@@ -1,6 +1,6 @@
 use std::sync::Mutex;
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{Emitter, Manager, Runtime, WebviewWindow, Window};
 
@@ -91,6 +91,38 @@ pub fn leave_app(app: tauri::AppHandle) -> Result<(), AppError> {
     app.native_shell()
         .leave_app()
         .map_err(|error| log_shell_error("leave_app", error.to_string()))
+}
+
+#[derive(Deserialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintPageLabels {
+    prefix: String,
+    middle: String,
+    suffix: String,
+}
+
+/// Starts the native invoice print flow on mobile; desktop platforms intentionally no-op.
+#[tauri::command]
+#[specta::specta]
+pub async fn print_webview(
+    app: tauri::AppHandle,
+    job_name: String,
+    header: Option<String>,
+    page_labels: Option<PrintPageLabels>,
+) -> Result<(), AppError> {
+    use tauri_plugin_native_shell::NativeShellExt;
+    app.native_shell()
+        .print_webview(
+            job_name,
+            header,
+            page_labels.map(|labels| tauri_plugin_native_shell::PrintPageLabels {
+                prefix: labels.prefix,
+                middle: labels.middle,
+                suffix: labels.suffix,
+            }),
+        )
+        .await
+        .map_err(|error| log_shell_error("print_webview", error.to_string()))
 }
 
 #[tauri::command]

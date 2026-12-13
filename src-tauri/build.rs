@@ -101,6 +101,7 @@ fn main() -> io::Result<()> {
             "is_maximized",
             "restore_window",
             "leave_app",
+            "print_webview",
             "startup_status",
             "take_preferences_import",
             "confirm_preferences_import",

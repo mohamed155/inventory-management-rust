@@ -28,6 +28,22 @@ struct ExcludeFromBackup {
     paths: Vec<String>,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintWebviewArgs {
+    job_name: String,
+    header: Option<String>,
+    page_labels: Option<PrintPageLabels>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PrintPageLabels {
+    pub prefix: String,
+    pub middle: String,
+    pub suffix: String,
+}
+
 /// Handle to the native side. Methods are no-ops on desktop.
 pub struct NativeShell<R: Runtime> {
     #[cfg(mobile)]
@@ -60,6 +76,33 @@ impl<R: Runtime> NativeShell<R> {
         }
         Ok(())
     }
+
+    /// Opens the platform print UI for the current WebView.
+    pub async fn print_webview(
+        &self,
+        job_name: String,
+        header: Option<String>,
+        page_labels: Option<PrintPageLabels>,
+    ) -> Result<()> {
+        #[cfg(mobile)]
+        self.handle
+            .run_mobile_plugin_async::<()>(
+                "printWebview",
+                PrintWebviewArgs {
+                    job_name,
+                    header,
+                    page_labels,
+                },
+            )
+            .await?;
+        #[cfg(desktop)]
+        let _ = PrintWebviewArgs {
+            job_name,
+            header,
+            page_labels,
+        };
+        Ok(())
+    }
 }
 
 /// Reaches the plugin from an `AppHandle` or a `Window`.
@@ -77,7 +120,8 @@ pub fn init<R: Runtime>() -> TauriPlugin<R> {
     Builder::new("native-shell")
         .setup(|app, api| {
             #[cfg(target_os = "android")]
-            let handle = api.register_android_plugin("com.mohamed155.nativeshell", "NativeShellPlugin")?;
+            let handle =
+                api.register_android_plugin("com.mohamed155.nativeshell", "NativeShellPlugin")?;
             #[cfg(target_os = "ios")]
             let handle = api.register_ios_plugin(init_plugin_native_shell)?;
             #[cfg(mobile)]

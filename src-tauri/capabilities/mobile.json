@@ -77,6 +77,7 @@
     "allow-restore-window",
     "allow-startup-status",
     "allow-leave-app",
+    "allow-print-webview",
     "allow-export-backup",
     "allow-restore-backup",
     "allow-get-safety-copy",

@@ -383,18 +383,18 @@ unchanged.
 
 **Independent Test**: quickstart.md §8.
 
-- [ ] T095 [P] [US7] Extend `tests/unit/lib/print.test.ts`:
+- [X] T095 [P] [US7] Extend `tests/unit/lib/print.test.ts`:
   - on mobile, `printInvoice()` calls `printWebview` with the job name, the running header and the page labels from `buildInvoice`;
   - on Windows it still calls `window.print()`;
   - the `busy` guard and `PrintResult` behave as in spec 008.
 
   It should fail.
 - [ ] T096 [US7] (main) Spike S3 (research R8): on both phones, confirm that `window.print()` does not work, and that the native print path applies `@media print`. Record the result in `spikes.md`.
-- [ ] T097 [US7] Implement `print_webview` in `src-tauri/plugins/native-shell/`:
+- [X] T097 [US7] Implement `print_webview` in `src-tauri/plugins/native-shell/`:
   - Android uses `PrintManager` and `createPrintDocumentAdapter`;
   - iOS uses `UIPrintInteractionController`, `viewPrintFormatter()`, and a `UIPrintPageRenderer` that draws the running header and "page X of Y" from the arguments.
-- [ ] T098 [US7] Add the command `print_webview` in `src-tauri/src/shell.rs` (contracts/platform-adapter.md), add the three entries, and regenerate the bindings. Add `printWebview(args)` to `src/lib/backend.ts`.
-- [ ] T099 [US7] Add the mobile branch to `src/lib/print.ts`, and pass the header and labels from `src/components/dialogs/invoice-dialog.tsx`. This makes T095 pass.
+- [X] T098 [US7] Add the command `print_webview` in `src-tauri/src/shell.rs` (contracts/platform-adapter.md), add the three entries, and regenerate the bindings. Add `printWebview(args)` to `src/lib/backend.ts`.
+- [X] T099 [US7] Add the mobile branch to `src/lib/print.ts`, and pass the header and labels from `src/components/dialogs/invoice-dialog.tsx`. This makes T095 pass.
 - [ ] T100 [US7] (manual) Run quickstart.md §8 on both phones, in Arabic and English, with a long invoice. Record the results in `validation.md`.
 
 **Checkpoint**: invoices print and share from both phones, and Windows printing is unchanged.

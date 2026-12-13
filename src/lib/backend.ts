@@ -148,6 +148,7 @@ export interface BackendApi {
   startupStatus: () => Promise<StartupStatus>;
   onBackButton: (handler: () => void) => () => void;
   leaveApp: () => Promise<void>;
+  printWebview: (args: PrintWebviewArgs) => Promise<'started' | 'failed'>;
   exportBackup: (admin: AdminCredentials, backupPassword: string) => Promise<IpcResponse<BackupOutcome>>;
   restoreBackup: (admin: AdminCredentials | null, backupPassword: string) => Promise<IpcResponse<RestoreCommandOutcome>>;
   getSafetyCopy: () => Promise<IpcResponse<SafetyCopyInfo | null>>;
@@ -364,6 +365,12 @@ export interface BackendApi {
   ) => Promise<IpcResponse<CustomerSaleDto[]>>;
 }
 
+export type PrintWebviewArgs = {
+  jobName: string;
+  header: string | null;
+  pageLabels: { prefix: string; middle: string; suffix: string } | null;
+};
+
 const toBackendError = (error: unknown): BackendError => {
   const detail =
     typeof error === 'object' && error !== null && 'detail' in error &&
@@ -507,6 +514,16 @@ export const leaveApp: BackendApi['leaveApp'] = async () => {
   await runCommand(commands.leaveApp());
 };
 
+export const printWebview: BackendApi['printWebview'] = async (args) => {
+  if (!isMobilePlatform()) return 'started';
+  try {
+    await runCommand(commands.printWebview(args.jobName, args.header, args.pageLabels));
+    return 'started';
+  } catch {
+    return 'failed';
+  }
+};
+
 export const backend: BackendApi = {
   setWindowTitle,
   isMaximized: () => runCommand(commands.isMaximized()),
@@ -514,6 +531,7 @@ export const backend: BackendApi = {
   startupStatus: () => runCommand(commands.startupStatus()),
   onBackButton,
   leaveApp,
+  printWebview,
   exportBackup: (admin, backupPassword) =>
     wrapCommandResult(commands.exportBackup(admin, backupPassword)),
   restoreBackup: (admin, backupPassword) =>

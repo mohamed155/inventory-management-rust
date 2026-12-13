@@ -2,8 +2,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { printInvoice } from '../../../src/lib/print.ts';
 
+const nativePrint = vi.hoisted(() => ({
+  isMobilePlatform: vi.fn(() => false),
+  printWebview: vi.fn(),
+}));
+vi.mock('@/lib/backend.ts', () => nativePrint);
+
 describe('printInvoice', () => {
-  beforeEach(() => vi.useFakeTimers());
+  beforeEach(() => {
+    vi.useFakeTimers();
+    nativePrint.isMobilePlatform.mockReturnValue(false);
+    nativePrint.printWebview.mockReset();
+  });
   afterEach(() => {
     window.dispatchEvent(new Event('afterprint'));
     vi.restoreAllMocks();
@@ -45,5 +55,39 @@ describe('printInvoice', () => {
     vi.stubGlobal('print', print);
     await expect(printInvoice()).resolves.toEqual({ ok: true });
     expect(open).not.toHaveBeenCalled();
+  });
+
+  it('uses the native print adapter on mobile with the invoice header and page labels', async () => {
+    nativePrint.isMobilePlatform.mockReturnValue(true);
+    nativePrint.printWebview.mockResolvedValue('started');
+    const args = {
+      jobName: 'Sale Details',
+      header: 'Sale Details · ⁨Ada⁩ · ⁨12/13/2026⁩',
+      pageLabels: { prefix: 'Page ', middle: ' of ', suffix: '' },
+    };
+    const print = vi.fn();
+    vi.stubGlobal('print', print);
+
+    await expect(printInvoice(args)).resolves.toEqual({ ok: true });
+    expect(nativePrint.printWebview).toHaveBeenCalledWith(args);
+    expect(print).not.toHaveBeenCalled();
+  });
+
+  it('keeps the mobile busy guard until the native print request finishes', async () => {
+    nativePrint.isMobilePlatform.mockReturnValue(true);
+    let resolvePrint: ((value: 'started' | 'failed') => void) | undefined;
+    nativePrint.printWebview.mockReturnValue(new Promise((resolve) => { resolvePrint = resolve; }));
+
+    const pending = printInvoice({ jobName: 'Invoice', header: null, pageLabels: null });
+    await expect(printInvoice({ jobName: 'Invoice', header: null, pageLabels: null })).resolves.toEqual({ ok: false, reason: 'busy' });
+    resolvePrint?.('started');
+    await expect(pending).resolves.toEqual({ ok: true });
+    await expect(printInvoice({ jobName: 'Invoice', header: null, pageLabels: null })).resolves.toEqual({ ok: true });
+  });
+
+  it('reports a native print failure without throwing', async () => {
+    nativePrint.isMobilePlatform.mockReturnValue(true);
+    nativePrint.printWebview.mockResolvedValue('failed');
+    await expect(printInvoice({ jobName: 'Invoice', header: null, pageLabels: null })).resolves.toEqual({ ok: false, reason: 'failed' });
   });
 });

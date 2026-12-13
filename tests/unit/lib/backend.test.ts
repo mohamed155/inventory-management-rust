@@ -28,6 +28,7 @@ const bridgeMethods = [
   'isMaximized',
   'onBackButton',
   'leaveApp',
+  'printWebview',
   'platform',
   'startupStatus',
   'onWindowMaximized',
@@ -318,7 +319,7 @@ describe('backend adapter', () => {
     expect(methodNames.length).toBeGreaterThan(0);
     // `getUpdateStatus` is used inside the update subscriptions (status replay), not exposed on its own.
     // `leaveApp` does nothing on Windows; the phone case is tested separately below.
-    const internalOnlyCommands = new Set(['getUpdateStatus', 'leaveApp']);
+    const internalOnlyCommands = new Set(['getUpdateStatus', 'leaveApp', 'printWebview']);
     const adapterNames: Record<string, string> = {
       getCustomersPaginated: 'getAllCustomersPaginated',
       getCustomers: 'getAllCustomers',
@@ -357,6 +358,25 @@ describe('backend adapter', () => {
       tauri.invoke.mockResolvedValueOnce(null);
       await backend.leaveApp();
       expect(tauri.invoke).toHaveBeenCalledWith('leave_app', undefined, undefined);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('printWebview is a no-op on Windows and routes the invoice details on mobile', async () => {
+    const args = {
+      jobName: 'Sale Details',
+      header: 'Sale Details · Ada · 12/13/2026',
+      pageLabels: { prefix: 'Page ', middle: ' of ', suffix: '' },
+    };
+    await expect(backend.printWebview(args)).resolves.toBe('started');
+    expect(tauri.invoke).not.toHaveBeenCalled();
+
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'ios');
+    try {
+      tauri.invoke.mockResolvedValueOnce(undefined);
+      await expect(backend.printWebview(args)).resolves.toBe('started');
+      expect(tauri.invoke).toHaveBeenCalledWith('print_webview', args, undefined);
     } finally {
       vi.unstubAllEnvs();
     }

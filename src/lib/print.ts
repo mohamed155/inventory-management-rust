@@ -1,3 +1,5 @@
+import { isMobilePlatform, printWebview, type PrintWebviewArgs } from '@/lib/backend.ts';
+
 export type PrintResult =
   | { ok: true }
   | { ok: false; reason: 'busy' }
@@ -5,8 +7,22 @@ export type PrintResult =
 
 let printing = false;
 
-export const printInvoice = async (): Promise<PrintResult> => {
+export const printInvoice = async (
+  args: PrintWebviewArgs = { jobName: 'Invoice', header: null, pageLabels: null },
+): Promise<PrintResult> => {
   if (printing) return { ok: false, reason: 'busy' };
+
+  if (isMobilePlatform()) {
+    printing = true;
+    try {
+      const result = await printWebview(args);
+      return result === 'started' ? { ok: true } : { ok: false, reason: 'failed' };
+    } catch {
+      return { ok: false, reason: 'failed' };
+    } finally {
+      printing = false;
+    }
+  }
 
   const print = window.print;
   if (typeof print !== 'function') return { ok: false, reason: 'failed' };
