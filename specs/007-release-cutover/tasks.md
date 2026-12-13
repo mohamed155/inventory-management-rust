@@ -482,3 +482,9 @@ itself yet. That is acceptable only for the pre-release test (rollout step 1).
   and other branches are never touched.
 - Never push. Never commit secrets.
 - Arabic wording in both apps is reviewed by the maintainer (quickstart §5.5).
+
+## Phase 11: Convergence
+
+- [X] T053 Add the operating system to frontend error reports per FR-021 (partial). The browser SDK sends the OS only through the user-agent header, which the allowlist in `src/lib/error-reporting.ts` drops, so a frontend report carries no OS name or version. Write the red test in `tests/unit/lib/error-reporting.test.ts` first: from a Windows user-agent string (`Windows NT 10.0`) the reporting options set an `os` context with `name` and `version`, and no other user-agent data is kept. Then set that context when `Sentry.init` runs in `src/main.tsx`
+- [X] T054 Make the preferences import safe when its confirmation fails, per FR-005 (partial). `runPreferencesImport` in `src/lib/preferences-import.ts` swallows a failed `confirmPreferencesImport`, so the next launch applies the old export again over settings the user changed since. Write the red test in `tests/unit/lib/preferences-import.test.ts` first: when confirm rejects, the same import is not applied a second time on a later run. Then record the applied import in the frontend (a local flag set before the confirm) and skip a later `apply` while the flag is set
+- [X] T055 Stop the startup-failure report from delaying the error dialog, per FR-024 (partial). `show_startup_failure` in `src-tauri/src/startup/mod.rs` calls `reporting::flush()` (up to 2 s) before the dialog is shown, so an offline machine waits first. The `RunEvent::Exit` handler in `src-tauri/src/lib.rs` already flushes when the dialog closes and the app exits, so remove the flush before the dialog and keep the capture. Check the exit path flushes: `show_startup_error` calls `app.exit(1)` after the dialog

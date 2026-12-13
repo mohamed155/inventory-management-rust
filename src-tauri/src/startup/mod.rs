@@ -407,9 +407,10 @@ pub fn launch_startup(app: tauri::AppHandle) {
 
 fn show_startup_failure(app: &tauri::AppHandle, error: StartupError) {
     let mut error = error;
-    // Spec 007 FR-021: the fixed failure code is reported, never the cause text or the paths.
+    // Spec 007 FR-021: the fixed failure code is reported, never the cause text or the paths. It is only
+    // queued here; the exit handler in `run()` sends it after the dialog closes (`show_startup_error`
+    // ends with `app.exit(1)`), so an offline machine never waits before seeing the dialog (FR-024).
     crate::reporting::capture_code(error.code);
-    crate::reporting::flush();
     if error.log_path.is_none() {
         let database_dir = error
             .database_path

@@ -12,7 +12,11 @@ import App from './App.tsx';
 
 if (shouldInitReporting(import.meta.env)) {
   Sentry.init(
-    reportingOptions(import.meta.env.VITE_SENTRY_DSN, __APP_VERSION__),
+    reportingOptions(
+      import.meta.env.VITE_SENTRY_DSN,
+      __APP_VERSION__,
+      navigator.userAgent,
+    ),
   );
 }
 

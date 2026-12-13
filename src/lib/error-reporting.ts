@@ -23,6 +23,16 @@ const keepStringFields = <T extends Record<string, unknown>>(
   return kept;
 };
 
+export const osFromUserAgent = (
+  userAgent: string,
+): { name: string; version: string } | undefined => {
+  const match = userAgent.match(/\bWindows NT ([\d.]+)/i);
+  if (!match) return undefined;
+
+  // Windows 10 and Windows 11 both identify as NT 10.0; that shared version is accepted.
+  return { name: 'Windows', version: match[1] };
+};
+
 export const beforeSend = (
   event: ErrorEvent,
   hint: EventHint,
@@ -85,13 +95,21 @@ export const beforeSend = (
   };
 };
 
-export const reportingOptions = (dsn: string, release?: string) => ({
-  dsn,
-  ...(release ? { release } : {}),
-  sendDefaultPii: false,
-  maxBreadcrumbs: 0,
-  beforeSend,
-});
+export const reportingOptions = (
+  dsn: string,
+  release?: string,
+  userAgent?: string,
+) => {
+  const os = userAgent ? osFromUserAgent(userAgent) : undefined;
+  return {
+    dsn,
+    ...(release ? { release } : {}),
+    ...(os ? { initialScope: { contexts: { os } } } : {}),
+    sendDefaultPii: false,
+    maxBreadcrumbs: 0,
+    beforeSend,
+  };
+};
 
 type ReportingEnvironment = {
   PROD: boolean;

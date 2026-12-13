@@ -2,6 +2,7 @@ import type { ErrorEvent, EventHint } from '@sentry/react';
 import { describe, expect, it } from 'vitest';
 import {
   beforeSend,
+  osFromUserAgent,
   reportingOptions,
   shouldInitReporting,
 } from '../../../src/lib/error-reporting.ts';
@@ -105,6 +106,64 @@ const sampleEvent: ErrorEvent = {
 };
 
 describe('frontend error reporting allowlist', () => {
+  it('parses only the Windows name and NT version from a browser user agent', () => {
+    const windows10And11 =
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0';
+    const windows7 =
+      'Mozilla/5.0 (Windows NT 6.1; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36';
+
+    expect(osFromUserAgent(windows10And11)).toEqual({
+      name: 'Windows',
+      version: '10.0',
+    });
+    expect(osFromUserAgent(windows7)).toEqual({
+      name: 'Windows',
+      version: '6.1',
+    });
+    expect(osFromUserAgent('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)')).toBe(
+      undefined,
+    );
+    expect(osFromUserAgent('Windows is mentioned, but has no NT version')).toBe(
+      undefined,
+    );
+    expect(Object.keys(osFromUserAgent(windows10And11) ?? {}).sort()).toEqual([
+      'name',
+      'version',
+    ]);
+    expect(JSON.stringify(osFromUserAgent(windows10And11))).not.toMatch(
+      /AppleWebKit|Edg|130\.0\.0\.0|WebView2/i,
+    );
+  });
+
+  it('adds only the parsed OS to initial reporting scope when a user agent is provided', () => {
+    const options = reportingOptions(
+      'dsn',
+      '3.0.0',
+      'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Edg/130.0',
+    );
+
+    expect(options.initialScope).toEqual({
+      contexts: { os: { name: 'Windows', version: '10.0' } },
+    });
+    expect(reportingOptions('dsn', '3.0.0')).not.toHaveProperty('initialScope');
+  });
+
+  it('keeps the OS context added through the initial scope in the event allowlist', () => {
+    const { initialScope } = reportingOptions(
+      'dsn',
+      '3.0.0',
+      'Mozilla/5.0 (Windows NT 6.1; Win64; x64) AppleWebKit/537.36',
+    );
+    const eventWithInitialScopeOs: ErrorEvent = {
+      ...sampleEvent,
+      contexts: initialScope?.contexts,
+    };
+
+    expect(beforeSend(eventWithInitialScopeOs, {} as EventHint)?.contexts).toEqual({
+      os: { name: 'Windows', version: '6.1' },
+    });
+  });
+
   it('keeps only allowlisted event data and strips sample customer data', () => {
     const result = beforeSend(sampleEvent, {} as EventHint);
 
