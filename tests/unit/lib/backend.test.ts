@@ -27,6 +27,7 @@ import { BackendError } from '@/lib/backend-errors.ts';
 const bridgeMethods = [
   'isMaximized',
   'platform',
+  'startupStatus',
   'onWindowMaximized',
   'onUpdateAvailable',
   'onUpdateDownloaded',
@@ -341,13 +342,18 @@ describe('backend adapter', () => {
 
   it.each([
     ['platform', 'platform'],
+    ['startupStatus', 'startup_status'],
     ['isMaximized', 'is_maximized'],
     ['restoreWindow', 'restore_window'],
   ] as const)(
     '%s invokes the %s generated command',
     async (method, command) => {
       tauri.invoke.mockResolvedValueOnce(
-        method === 'platform' ? 'linux' : false,
+        method === 'platform'
+          ? 'linux'
+          : method === 'startupStatus'
+            ? { status: 'ready' }
+            : false,
       );
       const result = backend[method]();
       await Promise.resolve(result);

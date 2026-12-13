@@ -100,6 +100,7 @@ fn main() -> io::Result<()> {
             "platform",
             "is_maximized",
             "restore_window",
+            "startup_status",
             "take_preferences_import",
             "confirm_preferences_import",
             "get_old_app_status",

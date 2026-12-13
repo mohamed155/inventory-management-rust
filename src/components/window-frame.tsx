@@ -9,9 +9,9 @@ function WindowFrame({ children }: { children: React.ReactNode }) {
   const [isMaximized, setIsMaximized] = useState(false);
 
   const { t } = useTranslation();
-  const [platform, setPlatform] = useState<'darwin' | 'win32' | 'linux'>(
-    'win32',
-  );
+  const [platform, setPlatform] = useState<
+    'darwin' | 'win32' | 'linux' | 'android' | 'ios'
+  >('win32');
 
   useEffect(() => {
     backend

@@ -24,6 +24,8 @@ pub fn platform_name(platform: &str) -> &'static str {
         "windows" => "win32",
         "macos" => "darwin",
         "linux" => "linux",
+        "android" => "android",
+        "ios" => "ios",
         _ => "linux",
     }
 }
@@ -58,6 +60,8 @@ pub enum PlatformValue {
     Win32,
     Darwin,
     Linux,
+    Android,
+    Ios,
 }
 
 impl From<&'static str> for PlatformValue {
@@ -65,6 +69,8 @@ impl From<&'static str> for PlatformValue {
         match value {
             "win32" => Self::Win32,
             "darwin" => Self::Darwin,
+            "android" => Self::Android,
+            "ios" => Self::Ios,
             _ => Self::Linux,
         }
     }
@@ -79,6 +85,13 @@ pub fn platform() -> PlatformValue {
 #[tauri::command]
 #[specta::specta]
 pub fn is_maximized(window: WebviewWindow) -> Result<bool, AppError> {
+    // Spec 009 FR-003: a phone has no window frame, so there is nothing to maximize.
+    #[cfg(mobile)]
+    {
+        let _ = window;
+        Ok(false)
+    }
+    #[cfg(desktop)]
     window.is_maximized().map_err(|error| {
         log_shell_error(
             "is_maximized",
@@ -90,6 +103,19 @@ pub fn is_maximized(window: WebviewWindow) -> Result<bool, AppError> {
 #[tauri::command]
 #[specta::specta]
 pub fn restore_window(window: WebviewWindow) -> Result<(), AppError> {
+    #[cfg(mobile)]
+    {
+        let _ = window;
+        Ok(())
+    }
+    #[cfg(desktop)]
+    {
+        restore_desktop_window(window)
+    }
+}
+
+#[cfg(desktop)]
+fn restore_desktop_window(window: WebviewWindow) -> Result<(), AppError> {
     let result = if window.is_maximized().map_err(|error| {
         log_shell_error(
             "restore_window",
@@ -117,6 +143,21 @@ mod tests {
         assert_eq!(platform_name("windows"), "win32");
         assert_eq!(platform_name("macos"), "darwin");
         assert_eq!(platform_name("linux"), "linux");
+    }
+
+    #[test]
+    fn phone_platform_names_are_reported_as_themselves() {
+        // Spec 009 contracts/platform-adapter.md: the adapter learns it runs on a phone.
+        assert_eq!(platform_name("android"), "android");
+        assert_eq!(platform_name("ios"), "ios");
+        assert!(matches!(
+            super::PlatformValue::from(platform_name("android")),
+            super::PlatformValue::Android
+        ));
+        assert!(matches!(
+            super::PlatformValue::from(platform_name("ios")),
+            super::PlatformValue::Ios
+        ));
     }
 
     #[test]

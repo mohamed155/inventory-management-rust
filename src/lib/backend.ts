@@ -1,5 +1,6 @@
 import type { IpcResponse } from './ipc.ts';
 import { commands, events } from './bindings.ts';
+import { isMobileEnv } from './platform-env.ts';
 import type {
   CustomerInput_Deserialize as CustomerInput,
   CustomerListParams_Deserialize as CustomerListParams,
@@ -26,6 +27,7 @@ import type {
   ProductBatch_Serialize as ProductBatchDto,
   ProductPick,
   PlatformValue,
+  StartupStatus,
   ProviderInput_Deserialize as ProviderInput,
   ProviderListParams_Deserialize as ProviderListParams,
   ProviderPick,
@@ -134,6 +136,8 @@ export type OldAppRemoval = 'declined' | 'removed' | 'cancelled' | 'failed';
 export interface BackendApi {
   setWindowTitle: (title: string) => void;
   platform: () => Promise<PlatformValue>;
+  /** Spec 009: where startup stands; phones wait for `ready` before showing the app. */
+  startupStatus: () => Promise<StartupStatus>;
 
   // window properties
   isMaximized: () => Promise<boolean>;
@@ -461,10 +465,14 @@ const onUpdateError: BackendApi['onUpdateError'] = (callback) => {
   subscribeUpdateError(callback);
 };
 
+/** Spec 009: true in Android and iOS builds. Synchronous, so it is known before the first render. */
+export const isMobilePlatform = (): boolean => isMobileEnv(import.meta.env);
+
 export const backend: BackendApi = {
   setWindowTitle,
   isMaximized: () => runCommand(commands.isMaximized()),
   platform: () => runCommand(commands.platform()),
+  startupStatus: () => runCommand(commands.startupStatus()),
   onWindowMaximized,
   onUpdateAvailable,
   onUpdateDownloaded,

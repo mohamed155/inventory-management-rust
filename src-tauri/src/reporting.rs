@@ -21,7 +21,11 @@ const FLUSH_TIMEOUT: Duration = Duration::from_secs(2);
 /// Starts reporting. The address comes from the build environment (`SENTRY_DSN`), never from a file in
 /// the repository (FR-024). Keep the returned guard alive for the life of the app.
 pub fn init() -> Option<ClientInitGuard> {
-    init_with(option_env!("SENTRY_DSN"), !cfg!(debug_assertions))
+    // Spec 009 research R1: reporting is off on phones in this spec, which use no network.
+    init_with(
+        option_env!("SENTRY_DSN"),
+        !cfg!(debug_assertions) && !cfg!(mobile),
+    )
 }
 
 /// `init` with its inputs given, so tests can check when reporting is off.

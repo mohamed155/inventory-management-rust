@@ -256,4 +256,23 @@ describe('frontend error reporting allowlist', () => {
       true,
     );
   });
+
+  it('never initializes on a phone build (spec 009, research R1)', () => {
+    for (const platform of ['android', 'ios']) {
+      expect(
+        shouldInitReporting({
+          PROD: true,
+          VITE_SENTRY_DSN: 'dsn',
+          TAURI_ENV_PLATFORM: platform,
+        }),
+      ).toBe(false);
+    }
+    expect(
+      shouldInitReporting({
+        PROD: true,
+        VITE_SENTRY_DSN: 'dsn',
+        TAURI_ENV_PLATFORM: 'windows',
+      }),
+    ).toBe(true);
+  });
 });

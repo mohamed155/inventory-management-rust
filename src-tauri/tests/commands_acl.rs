@@ -284,3 +284,70 @@ fn every_collected_command_has_a_generated_and_granted_allow_permission() {
         );
     }
 }
+
+/// Spec 009 research R2: the same command list is allowed on every platform. `main.json` keeps the window
+/// permissions for desktop; `mobile.json` grants the same commands on phones, without window permissions.
+#[test]
+fn every_command_is_allowed_on_desktop_and_on_mobile() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let lib_rs = fs::read_to_string(root.join("src/lib.rs")).expect("read lib.rs");
+    let start = lib_rs
+        .find("collect_commands![")
+        .expect("collect_commands! in lib.rs");
+    let end = start
+        + lib_rs[start..]
+            .find("])")
+            .expect("end of collect_commands!");
+    let commands: Vec<String> = lib_rs[start + "collect_commands![".len()..end]
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty())
+        .map(|entry| entry.rsplit("::").next().unwrap().to_owned())
+        .collect();
+    assert!(commands.len() > 60, "parsed {} commands", commands.len());
+
+    let read = |name: &str| -> Value {
+        serde_json::from_slice(&fs::read(root.join("capabilities").join(name)).expect(name))
+            .expect("parse capability")
+    };
+    let desktop = read("main.json");
+    let mobile = read("mobile.json");
+    let platforms = |capability: &Value| -> Vec<String> {
+        capability["platforms"]
+            .as_array()
+            .expect("platforms array")
+            .iter()
+            .map(|value| value.as_str().unwrap().to_owned())
+            .collect()
+    };
+    assert_eq!(platforms(&desktop), ["windows", "macOS", "linux"]);
+    assert_eq!(platforms(&mobile), ["android", "iOS"]);
+
+    let permissions = |capability: &Value| -> Vec<String> {
+        capability["permissions"]
+            .as_array()
+            .expect("permission array")
+            .iter()
+            .filter_map(|value| value.as_str().map(str::to_owned))
+            .collect()
+    };
+    let desktop_permissions = permissions(&desktop);
+    let mobile_permissions = permissions(&mobile);
+    for command in &commands {
+        let permission = format!("allow-{}", command.replace('_', "-"));
+        assert!(
+            desktop_permissions.contains(&permission),
+            "main.json lacks {permission}"
+        );
+        assert!(
+            mobile_permissions.contains(&permission),
+            "mobile.json lacks {permission}"
+        );
+    }
+    assert!(
+        mobile_permissions
+            .iter()
+            .all(|permission| !permission.starts_with("core:window:")),
+        "mobile.json must not grant window permissions"
+    );
+}

@@ -67,6 +67,7 @@ export const commands = {
 	platform: (options?: InvokeOptions) => __TAURI_INVOKE<PlatformValue>("platform", undefined, options),
 	isMaximized: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_maximized", undefined, options),
 	restoreWindow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_window", undefined, options),
+	startupStatus: (options?: InvokeOptions) => __TAURI_INVOKE<StartupStatus>("startup_status", undefined, options),
 	/**  Returns the pending preferences import using the managed database's parent directory. */
 	takePreferencesImport: (options?: InvokeOptions) => __TAURI_INVOKE<PreferencesImport_Serialize>("take_preferences_import", undefined, options),
 	/**  Records that the frontend applied preferences before its first render. */
@@ -362,7 +363,7 @@ export type Page<T> = {
 	total: number,
 };
 
-export type PlatformValue = "win32" | "darwin" | "linux";
+export type PlatformValue = "win32" | "darwin" | "linux" | "android" | "ios";
 
 /**  Result returned to the frontend's two-phase import flow. */
 export type PreferencesImport = PreferencesImport_Serialize | PreferencesImport_Deserialize;
@@ -982,6 +983,14 @@ export type SaleStatus = "paid" | "partial";
 
 /**  Direction used by the closed customer and provider sort enums. */
 export type SortDirection = "asc" | "desc";
+
+/**
+ *  Where startup stands (spec 009, research R2). On a phone the window exists before the database is open,
+ *  so the frontend waits for `ready`; on Windows the window appears only after startup.
+ */
+export type StartupStatus = { status: "starting" } | { status: "ready" } | 
+/**  A fixed failure code from spec 007; never the cause text or a path. */
+{ status: "failed"; code: string };
 
 /**  A batch row joined with its product for the Inventory page. */
 export type StockRow = StockRow_Serialize | StockRow_Deserialize;
