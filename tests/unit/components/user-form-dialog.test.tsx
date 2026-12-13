@@ -46,6 +46,8 @@ describe('user form backend errors', () => {
         .mockRejectedValue(backendError('USERNAME_TAKEN', 'Conflict')),
     });
     render(<UserFormDialog open onClose={vi.fn()} onSuccess={vi.fn()} />);
+    expect(screen.getByRole('button', { name: i18n.t('Save') }).closest('[data-slot="dialog-footer"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: i18n.t('Cancel') }).closest('[data-slot="dialog-footer"]')).not.toBeNull();
     submitUserForm();
     expect(
       await screen.findByText(

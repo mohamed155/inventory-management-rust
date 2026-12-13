@@ -439,6 +439,21 @@ pub fn launch_startup(app: tauri::AppHandle) {
             }
             // Spec 009 research R2: a phone creates its only window at launch, so there is nothing to build.
             if app.get_webview_window("main").is_some() {
+                // FR-005: keep the data and the WebView storage out of iCloud and device backups.
+                #[cfg(target_os = "ios")]
+                {
+                    use tauri_plugin_native_shell::NativeShellExt;
+                    let mut paths = Vec::new();
+                    if let Ok(dir) = app.path().app_data_dir() {
+                        paths.push(dir.to_string_lossy().into_owned());
+                    }
+                    if let Ok(dir) = app.path().app_local_data_dir() {
+                        paths.push(dir.join("..").join("WebKit").to_string_lossy().into_owned());
+                    }
+                    let _ = app.native_shell().exclude_from_backup(paths);
+                }
+                #[cfg(all(mobile, feature = "mobile-smoke"))]
+                crate::smoke::run_on_startup(&app);
                 set_startup_status(&app, StartupStatus::Ready);
                 return;
             }

@@ -40,6 +40,11 @@ const bridgeMethods = [
   'confirmPreferencesImport',
   'getOldAppStatus',
   'answerOldAppRemoval',
+  'exportBackup',
+  'restoreBackup',
+  'getSafetyCopy',
+  'restoreSafetyCopy',
+  'deleteSafetyCopy',
   'closeWindow',
   'maximizeWindow',
   'minimizeWindow',
@@ -312,7 +317,8 @@ describe('backend adapter', () => {
     ].map((match) => match[1]);
     expect(methodNames.length).toBeGreaterThan(0);
     // `getUpdateStatus` is used inside the update subscriptions (status replay), not exposed on its own.
-    const internalOnlyCommands = new Set(['getUpdateStatus']);
+    // `leaveApp` does nothing on Windows; the phone case is tested separately below.
+    const internalOnlyCommands = new Set(['getUpdateStatus', 'leaveApp']);
     const adapterNames: Record<string, string> = {
       getCustomersPaginated: 'getAllCustomersPaginated',
       getCustomers: 'getAllCustomers',
@@ -339,6 +345,20 @@ describe('backend adapter', () => {
       await Promise.resolve(result);
       expect(tauri.invoke).toHaveBeenCalled();
       tauri.invoke.mockClear();
+    }
+  });
+
+  it('leaveApp does nothing on Windows and calls leave_app on a phone', async () => {
+    await backend.leaveApp();
+    expect(tauri.invoke).not.toHaveBeenCalled();
+
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'android');
+    try {
+      tauri.invoke.mockResolvedValueOnce(null);
+      await backend.leaveApp();
+      expect(tauri.invoke).toHaveBeenCalledWith('leave_app', undefined, undefined);
+    } finally {
+      vi.unstubAllEnvs();
     }
   });
 

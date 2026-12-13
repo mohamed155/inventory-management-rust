@@ -82,6 +82,7 @@
     "allow-is-maximized",
     "allow-restore-window",
     "allow-startup-status",
+    "allow-leave-app",
     "allow-export-backup",
     "allow-restore-backup",
     "allow-get-safety-copy",

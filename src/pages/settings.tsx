@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ColorSwatch } from '@/components/color-swatch.tsx';
 import UserManagement from '@/components/settings/user-management/user-management.tsx';
+import BackupSection from '@/components/settings/backup-section.tsx';
 import { ArithmeticInput } from '@/components/ui/arithmetic-input.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -225,7 +226,12 @@ function Settings() {
         </div>
       </div>
 
-      {currentUser?.role === 'admin' && <UserManagement />}
+      {currentUser?.role === 'admin' && (
+        <>
+          <BackupSection />
+          <UserManagement />
+        </>
+      )}
     </div>
   );
 }

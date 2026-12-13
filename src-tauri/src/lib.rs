@@ -16,6 +16,7 @@ pub mod purchases;
 pub mod reporting;
 pub mod sales;
 pub mod shell;
+pub mod smoke;
 pub mod startup;
 pub mod time;
 pub mod updater;
@@ -92,6 +93,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             shell::platform,
             shell::is_maximized,
             shell::restore_window,
+            shell::leave_app,
             startup::startup_status,
             handover::preferences::take_preferences_import,
             handover::preferences::confirm_preferences_import,
@@ -144,6 +146,7 @@ pub fn run() {
     let app_builder = app_builder
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_native_shell::init())
         .manage(shell::MaximizedState::default())
         .manage(startup::StartupState::default())
         .invoke_handler(specta_builder.invoke_handler())

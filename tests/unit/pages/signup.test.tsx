@@ -83,3 +83,29 @@ describe('signup backend errors', () => {
     ).toBeNull();
   });
 });
+
+describe('fresh-install backup restore', () => {
+  beforeEach(async () => {
+    await i18n.changeLanguage('en');
+  });
+
+  it('asks only for the backup password and restores with no admin credentials when there are no users', async () => {
+    const backend = stubBackend({
+      getUsersCount: vi.fn().mockResolvedValue({ success: true, data: 0 }),
+      restoreBackup: vi.fn().mockResolvedValue({ success: true, data: { status: 'restored', counts: {} } }),
+    });
+    render(<MemoryRouter><Signup /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('backup.restoreFromBackup') }));
+    const password = await screen.findByLabelText(i18n.t('backup.password'));
+    expect(screen.queryByLabelText(i18n.t('backup.adminPassword'))).toBeNull();
+    fireEvent.change(password, { target: { value: 'backup-pass' } });
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('backup.restore') }));
+    await waitFor(() => expect(backend.restoreBackup).toHaveBeenCalledWith(null, 'backup-pass'));
+  });
+
+  it('does not offer backup restore when users already exist', async () => {
+    stubBackend({ getUsersCount: vi.fn().mockResolvedValue({ success: true, data: 1 }) });
+    render(<MemoryRouter><Signup /></MemoryRouter>);
+    await waitFor(() => expect(screen.queryByRole('button', { name: i18n.t('backup.restoreFromBackup') })).toBeNull());
+  });
+});

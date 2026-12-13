@@ -40,11 +40,17 @@ import type {
   Sale as SaleDto,
   SaleItemRow_Serialize as SaleItemRowDto,
   CustomerSale as CustomerSaleDto,
+  AdminCredentials,
+  BackupOutcome,
+  RestoreCommandOutcome,
+  SafetyCopyInfo,
   StockRow_Serialize as StockRowDto,
   UserUpdate,
   UpcomingPayment_Serialize as UpcomingPaymentDto,
 } from './bindings.ts';
 export type {
+  AdminCredentials,
+  BackupOutcome,
   AppError,
   CustomerInput_Deserialize as CustomerInput,
   CustomerListParams_Deserialize as CustomerListParams,
@@ -73,6 +79,8 @@ export type {
   ProductBatch_Serialize as ProductBatchDto,
   ProductPick,
   PlatformValue,
+  RestoreCommandOutcome,
+  SafetyCopyInfo,
   ProviderInput_Deserialize as ProviderInput,
   ProviderListParams_Deserialize as ProviderListParams,
   ProviderPick,
@@ -140,6 +148,11 @@ export interface BackendApi {
   startupStatus: () => Promise<StartupStatus>;
   onBackButton: (handler: () => void) => () => void;
   leaveApp: () => Promise<void>;
+  exportBackup: (admin: AdminCredentials, backupPassword: string) => Promise<IpcResponse<BackupOutcome>>;
+  restoreBackup: (admin: AdminCredentials | null, backupPassword: string) => Promise<IpcResponse<RestoreCommandOutcome>>;
+  getSafetyCopy: () => Promise<IpcResponse<SafetyCopyInfo | null>>;
+  restoreSafetyCopy: (admin: AdminCredentials) => Promise<IpcResponse<RestoreCommandOutcome>>;
+  deleteSafetyCopy: (admin: AdminCredentials) => Promise<IpcResponse<void>>;
 
   // window properties
   isMaximized: () => Promise<boolean>;
@@ -491,7 +504,7 @@ export const onBackButton: BackendApi['onBackButton'] = (handler) => {
 
 export const leaveApp: BackendApi['leaveApp'] = async () => {
   if (!isMobilePlatform()) return;
-  // wired to the leave_app command by the main session (T064)
+  await runCommand(commands.leaveApp());
 };
 
 export const backend: BackendApi = {
@@ -501,6 +514,17 @@ export const backend: BackendApi = {
   startupStatus: () => runCommand(commands.startupStatus()),
   onBackButton,
   leaveApp,
+  exportBackup: (admin, backupPassword) =>
+    wrapCommandResult(commands.exportBackup(admin, backupPassword)),
+  restoreBackup: (admin, backupPassword) =>
+    wrapCommandResult(commands.restoreBackup(admin, backupPassword)),
+  getSafetyCopy: () => wrapCommandResult(commands.getSafetyCopy()),
+  restoreSafetyCopy: (admin) =>
+    wrapCommandResult(commands.restoreSafetyCopy(admin)),
+  deleteSafetyCopy: async (admin) => {
+    await runCommand(commands.deleteSafetyCopy(admin));
+    return { success: true, data: undefined };
+  },
   onWindowMaximized,
   onUpdateAvailable,
   onUpdateDownloaded,

@@ -38,6 +38,7 @@ describe('UpdatePaymentDialog', () => {
     const onClose = vi.fn();
     render(<UpdatePaymentDialog open type={type} data={paymentData(type, 5) as any} onClose={onClose} />);
 
+    expect(screen.getByRole('button', { name: 'Update Payment' }).closest('[data-slot="dialog-footer"]')).not.toBeNull();
     await setAmount('0.01');
     fireEvent.click(screen.getByRole('button', { name: 'Update Payment' }));
 

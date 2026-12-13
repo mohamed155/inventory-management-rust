@@ -67,6 +67,11 @@ export const commands = {
 	platform: (options?: InvokeOptions) => __TAURI_INVOKE<PlatformValue>("platform", undefined, options),
 	isMaximized: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_maximized", undefined, options),
 	restoreWindow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_window", undefined, options),
+	/**
+	 *  Android back from the first screen (spec 009 FR-020): sends the app to the background. Does nothing on
+	 *  Windows and iOS.
+	 */
+	leaveApp: (options?: InvokeOptions) => __TAURI_INVOKE<null>("leave_app", undefined, options),
 	startupStatus: (options?: InvokeOptions) => __TAURI_INVOKE<StartupStatus>("startup_status", undefined, options),
 	/**  Returns the pending preferences import using the managed database's parent directory. */
 	takePreferencesImport: (options?: InvokeOptions) => __TAURI_INVOKE<PreferencesImport_Serialize>("take_preferences_import", undefined, options),

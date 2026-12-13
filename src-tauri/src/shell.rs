@@ -82,6 +82,17 @@ pub fn platform() -> PlatformValue {
     platform_name(std::env::consts::OS).into()
 }
 
+/// Android back from the first screen (spec 009 FR-020): sends the app to the background. Does nothing on
+/// Windows and iOS.
+#[tauri::command]
+#[specta::specta]
+pub fn leave_app(app: tauri::AppHandle) -> Result<(), AppError> {
+    use tauri_plugin_native_shell::NativeShellExt;
+    app.native_shell()
+        .leave_app()
+        .map_err(|error| log_shell_error("leave_app", error.to_string()))
+}
+
 #[tauri::command]
 #[specta::specta]
 pub fn is_maximized(window: WebviewWindow) -> Result<bool, AppError> {

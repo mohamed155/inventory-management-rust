@@ -79,7 +79,7 @@ list, a mobile database path, backup exclusion, platform detection and no error 
 
 **Implementation**
 
-- [ ] T013 (main) Update `src-tauri/Cargo.toml` (research R1, plan "New dependency justification"):
+- [X] T013 (main) Update `src-tauri/Cargo.toml` (research R1, plan "New dependency justification"):
   - set `crate-type = ["staticlib", "cdylib", "rlib"]`;
   - move `tauri-plugin-single-instance` and `tauri-plugin-updater` to a `cfg(not(any(target_os = "android", target_os = "ios")))` target table;
   - add pinned `argon2`, `chacha20poly1305` (`stream`, `getrandom`), `zeroize` and `tauri-plugin-fs`;
@@ -87,12 +87,12 @@ list, a mobile database path, backup exclusion, platform detection and no error 
   - add the feature `mobile-smoke = []`.
 
   Fetching the crates needs network.
-- [ ] T014 Scaffold the local plugin `src-tauri/plugins/native-shell/` (research R9; contracts/platform-adapter.md "Native plugin"):
+- [X] T014 Scaffold the local plugin `src-tauri/plugins/native-shell/` (research R9; contracts/platform-adapter.md "Native plugin"):
   - `Cargo.toml`, `build.rs`, `src/lib.rs` with `init()` and `NativeShell<R>` Rust methods. On desktop they return `Ok(())`. On mobile they call `run_mobile_plugin`.
   - `android/` holds a Kotlin `NativeShellPlugin` with `excludeFromBackup` (a no-op) and `leaveApp` (`moveTaskToBack(true)`).
   - `ios/` holds a Swift package `NativeShellPlugin` with `excludeFromBackup(paths)`, which sets `isExcludedFromBackup = true`, and `leaveApp` (a no-op).
   - No `unsafe`.
-- [ ] T015 Update `src-tauri/src/lib.rs` (research R1):
+- [X] T015 Update `src-tauri/src/lib.rs` (research R1):
   - `#[cfg_attr(mobile, tauri::mobile_entry_point)]` on `run`;
   - `#[cfg(desktop)]` on the single-instance and updater `.plugin(...)` calls, on `UpdateManager` management and on the bindings `export(...)`;
   - register `tauri_plugin_fs::init()` and `tauri_plugin_native_shell::init()`.
@@ -203,7 +203,7 @@ Windows at its default size is unchanged.
 - [X] T042 [P] [US2] Set `meta.mobile` on the columns in `src/pages/sales.tsx` and `src/pages/purchases.tsx`: date, customer or provider, total, remaining and status are `primary` (FR-012).
 - [X] T043 [P] [US2] Set `meta.mobile` on the columns in `src/pages/customers.tsx`, `src/pages/providers.tsx`, `src/pages/inventory.tsx` and `src/components/settings/user-management/`. Name and the main amount are primary.
 - [X] T044 [US2] Make `DialogContent` in `src/components/ui/dialog.tsx` full-screen below `md` (`h-dvh`), with a scrolling body, a sticky footer and safe-area padding. Add a focus handler that scrolls the field into view (FR-013). This makes T038 pass.
-- [ ] T045 [P] [US2] Move the Save and Cancel buttons into the sticky footer slot in every dialog in `src/components/dialogs/` and the user dialogs in `src/components/settings/user-management/`. Keep the desktop look unchanged at or above `md`.
+- [X] T045 [P] [US2] Move the Save and Cancel buttons into the sticky footer slot in every dialog in `src/components/dialogs/` and the user dialogs in `src/components/settings/user-management/`. Keep the desktop look unchanged at or above `md`.
 - [X] T046 [P] [US2] Add `pointer-coarse:` minimum sizes of 44×44 (`min-h-11 min-w-11`) in `src/components/ui/button.tsx`, `input.tsx`, `select.tsx`, `pagination.tsx`, `checkbox.tsx` and `tabs.tsx` (FR-014). Fine-pointer sizes are unchanged.
 - [X] T047 [P] [US2] Make the five hover-only actions outside `src/components/ui/` always visible on `pointer-coarse` (FR-014). Find them with `grep -rn "hover:" src --include=*.tsx`.
 - [X] T048 [P] [US2] Add the safe-area helpers in `src/styles/` (imported from `src/index.css`): `env(safe-area-inset-*)` padding with logical properties for the app root, the drawer, the dialog footer and the toaster (FR-015).
@@ -269,7 +269,7 @@ nothing, and a new day refreshes today's figures.
 - [X] T061 [P] [US4] Write `tests/unit/hooks/use-unsaved-guard.test.tsx`. On mobile, closing a dirty form asks through `ConfirmProvider`, and Cancel keeps it open. A clean form closes at once. On Windows it never asks (FR-021). It should fail.
 - [X] T062 [P] [US4] Write `tests/unit/hooks/use-app-resume.test.tsx` (data-model.md Day marker, `lastActiveDay`). On mobile, `visible` on a new local day invalidates the dashboard and report queries, and the same day does not. On Windows it does nothing (FR-023). It should fail.
 - [ ] T063 [US4] (main) Spike S4 (research R10): confirm that `onBackButtonPress` exists in the pinned `@tauri-apps/api`, and that it stops the default action. If not, add the `on_back` event, using `OnBackPressedCallback`, to `src-tauri/plugins/native-shell/android/`. Record the result in `spikes.md`.
-- [ ] T064 [US4] Add the command `leave_app` in `src-tauri/src/shell.rs`, calling `native_shell.leave_app()`. Add the three entries and regenerate the bindings. In `src/lib/backend.ts`, add `onBackButton(handler)` and `leaveApp()` (contracts/platform-adapter.md).
+- [X] T064 [US4] Add the command `leave_app` in `src-tauri/src/shell.rs`, calling `native_shell.leave_app()`. Add the three entries and regenerate the bindings. In `src/lib/backend.ts`, add `onBackButton(handler)` and `leaveApp()` (contracts/platform-adapter.md).
 - [X] T065 [US4] Create `src/hooks/use-back-button.ts` and mount it in `src/App.tsx`. This makes T060 pass.
 - [X] T066 [US4] Create `src/hooks/use-unsaved-guard.ts`, using `isMobilePlatform()` and `ConfirmProvider`. This makes T061 pass.
 - [X] T067 [P] [US4] Use `useUnsavedGuard` for `onOpenChange` in the form dialogs in `src/components/dialogs/` (sale, purchase, customer, provider, inventory, update-payment) and the user dialogs in `src/components/settings/user-management/`.
@@ -350,7 +350,7 @@ replaces everything, all or nothing, after a safety copy. Every failure leaves t
 
 **Tests first (frontend)**
 
-- [ ] T087 [P] [US6] Write `tests/unit/components/backup-section.test.tsx`. Check that:
+- [X] T087 [P] [US6] Write `tests/unit/components/backup-section.test.tsx`. Check that:
   - only admins see the section;
   - export needs the backup password twice, at least 8 characters, and shows the "cannot be recovered" warning (FR-030);
   - restore shows the replace-everything warning and asks for the admin and backup passwords;
@@ -360,14 +360,14 @@ replaces everything, all or nothing, after a safety copy. Every failure leaves t
   - no text mentions sync or other devices (FR-036).
 
   It should fail.
-- [ ] T088 [P] [US6] Write `tests/unit/pages/signup.test.tsx`. With zero users, "Restore from a backup" asks only for the backup password and calls `restoreBackup(null, …)`. It should fail.
+- [X] T088 [P] [US6] Write `tests/unit/pages/signup.test.tsx`. With zero users, "Restore from a backup" asks only for the backup password and calls `restoreBackup(null, …)`. It should fail.
 
 **Implementation (frontend)**
 
-- [ ] T089 [US6] Add `exportBackup`, `restoreBackup`, `getSafetyCopy`, `restoreSafetyCopy` and `deleteSafetyCopy` to `src/lib/backend.ts`, and create `src/services/backup.ts`.
-- [ ] T090 [US6] Create `src/components/settings/backup-section.tsx` and add it to `src/pages/settings.tsx` for admins, on every platform. This makes T087 pass.
-- [ ] T091 [US6] Add the fresh-install restore entry to `src/pages/signup.tsx`. This makes T088 pass.
-- [ ] T092 [P] [US6] Add the en and ar keys for the backup section, the warnings, and every error code in contracts/backup-commands.md, in `src/i18n/` and the backend error mapping in `src/lib/backend-errors.ts`.
+- [X] T089 [US6] Add `exportBackup`, `restoreBackup`, `getSafetyCopy`, `restoreSafetyCopy` and `deleteSafetyCopy` to `src/lib/backend.ts`, and create `src/services/backup.ts`.
+- [X] T090 [US6] Create `src/components/settings/backup-section.tsx` and add it to `src/pages/settings.tsx` for admins, on every platform. This makes T087 pass.
+- [X] T091 [US6] Add the fresh-install restore entry to `src/pages/signup.tsx`. This makes T088 pass.
+- [X] T092 [P] [US6] Add the en and ar keys for the backup section, the warnings, and every error code in contracts/backup-commands.md, in `src/i18n/` and the backend error mapping in `src/lib/backend-errors.ts`.
 - [ ] T093 [US6] (main) Spike S2 (research R7): check `blocking_save_file()` and `blocking_pick_file()` on Android 10 and iOS 16.4 or later. If saving fails, add `share_file` to `src-tauri/plugins/native-shell/` (Kotlin `FileProvider`, Swift `UIActivityViewController`) and use it from `src-tauri/src/backup/export.rs` on that platform. Record the result in `spikes.md`.
 - [ ] T094 [US6] (manual) Run quickstart.md §7 (SC-004, SC-007): Windows to phone, phone to Windows, the rejections, the safety copy, and 10 interrupted restores. Record the results in `validation.md`.
 
@@ -408,19 +408,19 @@ updates, no committed keys, and a mobile smoke test.
 
 **Independent Test**: quickstart.md §3 and §9.
 
-- [ ] T101 [P] [US8] Write `src-tauri/tests/smoke.rs`. It calls `inventory_management::smoke::run(path)` on a scratch database and expects success (research R18). It should fail.
-- [ ] T102 [US8] Create `src-tauri/src/smoke.rs`:
+- [X] T101 [P] [US8] Write `src-tauri/tests/smoke.rs`. It calls `inventory_management::smoke::run(path)` on a scratch database and expects success (research R18). It should fail.
+- [X] T102 [US8] Create `src-tauri/src/smoke.rs`:
   - it applies the migrations;
   - creates a user, an inventory, a provider, a customer and a product;
   - records a purchase, a sale and a payment, deletes the sale, and checks the stock and totals;
   - logs the backend's local UTC offset.
 
   Add `pub mod smoke`. On `cfg(all(mobile, feature = "mobile-smoke"))`, run it at startup against a cache-directory database and log `SMOKE PASS` or `SMOKE FAIL <step>`. Desktop startup is unchanged under `--all-features`. This makes T101 pass.
-- [ ] T103 [US8] Create `.github/workflows/mobile-release.yml`, triggered by `v*` and `workflow_dispatch` (research R17). Do not touch `.github/workflows/release.yml` (FR-035).
+- [X] T103 [US8] Create `.github/workflows/mobile-release.yml`, triggered by `v*` and `workflow_dispatch` (research R17). Do not touch `.github/workflows/release.yml` (FR-035).
   - **Android job**: Java 17 and the NDK. It builds a signed AAB and APK from a keystore decoded from the `ANDROID_KEYSTORE_B64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD` secrets into `$RUNNER_TEMP`.
   - **iOS job**: `tauri ios build --export-method app-store-connect`, with an App Store Connect API key and a certificate from secrets, in a temporary keychain.
   - Both jobs set `VITE_PLATFORM` if S1 needed it, and upload artifacts.
-- [ ] T104 [P] [US8] Create `scripts/pad-db.ts`. It pads a **scratch copy** of a database to at least `--products`, `--sales` and `--purchases` rows through the app's own rules, and refuses paths named `dev.db` or `app.db` in the repository root (SC-005).
+- [X] T104 [P] [US8] Create `scripts/pad-db.ts`. It pads a **scratch copy** of a database to at least `--products`, `--sales` and `--purchases` rows through the app's own rules, and refuses paths named `dev.db` or `app.db` in the repository root (SC-005).
 - [ ] T105 [US8] (manual) Run quickstart.md §3 (the smoke test on both platforms) and §9: the signed CI artifacts; a forced mobile failure leaves the Windows release green; `git ls-files` shows no key file; the offline key backup location is recorded. Record the results in `validation.md`.
 
 **Checkpoint**: both mobile builds are produced by CI, and Windows releases are independent.
@@ -429,13 +429,13 @@ updates, no committed keys, and a mobile smoke test.
 
 ## Phase 11: Polish and cross-cutting concerns
 
-- [ ] T106 [P] Update `CLAUDE.md`:
+- [X] T106 [P] Update `CLAUDE.md`:
   - add `android:dev` and `ios:dev` to Commands, with the toolchain note;
   - add `backup/`, `smoke.rs`, `plugins/native-shell/`, `gen/android/`, `gen/apple/` and the platform config files to Source layout;
   - note that a new command needs `allow-<command>` in both capability files;
   - add the mobile signing secrets to the secrets list.
-- [ ] T107 [P] Add a test in `tests/unit/i18n/keys.test.ts`, if it is not already covered, that every en key has an ar key and the reverse, including all keys added in this spec (FR-008).
-- [ ] T108 [P] Search all new and changed text for "sync", "link", "pair" and "device" in `src/i18n/` and `src/components/`. No screen may suggest that sync exists (FR-036).
+- [X] T107 [P] Add a test in `tests/unit/i18n/keys.test.ts`, if it is not already covered, that every en key has an ar key and the reverse, including all keys added in this spec (FR-008).
+- [X] T108 [P] Search all new and changed text for "sync", "link", "pair" and "device" in `src/i18n/` and `src/components/`. No screen may suggest that sync exists (FR-036).
 - [ ] T109 Run every gate in `CLAUDE.md` (fmt, clippy and test with and without `--all-features`, the bindings diff, lint, `db:types` and typecheck, and test). Record the real results in `specs/009-mobile-app/validation.md`.
 - [ ] T110 (manual) Run quickstart.md §10 (SC-005 cold start of 3 s or less on a mid-range Android phone with the padded database, and the SC-009 size and memory budget) and §11 (SC-006 screenshots against `baseline/`). Record the results in `validation.md`.
 - [ ] T111 (manual) Confirm SC-001 on real devices (an Android phone, an iPhone, an Android tablet and an iPad), and complete `validation.md`.
