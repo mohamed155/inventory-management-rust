@@ -2,6 +2,7 @@
 
 use tauri::Manager;
 
+pub mod backup;
 pub mod contacts;
 pub mod customers;
 pub mod dashboard;
@@ -99,6 +100,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             updater::get_update_status,
             updater::download_update,
             updater::install_update,
+            backup::commands::export_backup,
+            backup::commands::restore_backup,
+            backup::commands::get_safety_copy,
+            backup::commands::restore_safety_copy,
+            backup::commands::delete_safety_copy,
         ])
 }
 

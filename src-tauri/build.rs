@@ -108,6 +108,11 @@ fn main() -> io::Result<()> {
             "get_update_status",
             "download_update",
             "install_update",
+            "export_backup",
+            "restore_backup",
+            "get_safety_copy",
+            "restore_safety_copy",
+            "delete_safety_copy",
         ]),
     ))
     .map_err(io::Error::other)?;

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-restore-safety-copy"
+description = "Enables the restore_safety_copy command without any pre-configured scope."
+commands.allow = ["restore_safety_copy"]
+
+[[permission]]
+identifier = "deny-restore-safety-copy"
+description = "Denies the restore_safety_copy command without any pre-configured scope."
+commands.deny = ["restore_safety_copy"]

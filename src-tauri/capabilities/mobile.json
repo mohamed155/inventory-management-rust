@@ -75,6 +75,11 @@
     "allow-install-update",
     "allow-is-maximized",
     "allow-restore-window",
-    "allow-startup-status"
+    "allow-startup-status",
+    "allow-export-backup",
+    "allow-restore-backup",
+    "allow-get-safety-copy",
+    "allow-restore-safety-copy",
+    "allow-delete-safety-copy"
   ]
 }
