@@ -5,6 +5,8 @@
   "windows": ["main"],
   "platforms": ["android", "iOS"],
   "permissions": [
+    "core:app:allow-register-listener",
+    "core:app:allow-remove-listener",
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-sign-in",

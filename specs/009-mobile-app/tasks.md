@@ -57,7 +57,7 @@ change.
 - [ ] T001 (main) Install Java 17, the Android NDK and the five Rust mobile targets. Set `JAVA_HOME`, `ANDROID_HOME` and `NDK_HOME`, as in quickstart.md §0 (research R20). Record the installed versions in `specs/009-mobile-app/spikes.md`.
 - [ ] T002 (manual) Capture Windows baseline screenshots of every page and dialog at 1400×800, in English and Arabic, from the current `main` build (research R19). Use the `verify-db` feature with `INVENTORY_DB_PATH` pointing at a scratch copy of `src-tauri/tests/fixtures/electron-dashboard.db`, never `dev.db`. Save them to `specs/009-mobile-app/baseline/`. This must happen before any task in Phase 4 lands.
 - [ ] T003 (main) Run `bun run tauri android init`, and commit-ready the generated project in `src-tauri/gen/android/` (research R17).
-- [ ] T004 (main) Run `bun run tauri ios init`, and commit-ready the generated project in `src-tauri/gen/apple/` (research R17).
+- [X] T004 (main) Run `bun run tauri ios init`, and commit-ready the generated project in `src-tauri/gen/apple/` (research R17).
 - [X] T005 [P] Add the scripts `"android:dev": "tauri android dev"` and `"ios:dev": "tauri ios dev"` to `package.json` (FR-032).
 - [X] T006 [P] Add `*.jks`, `*.keystore`, `*.p12`, `*.mobileprovision`, `AuthKey_*.p8` and `src-tauri/gen/android/keystore.properties` to `.gitignore` (FR-034).
 
@@ -120,7 +120,7 @@ list, a mobile database path, backup exclusion, platform detection and no error 
   - add `res/xml/data_extraction_rules.xml`, excluding every domain for `cloud-backup` and `device-transfer`;
   - `android:windowSoftInputMode="adjustResize"`;
   - add `src/release/AndroidManifest.xml`, which removes `android.permission.INTERNET` with `tools:node="remove"`.
-- [ ] T025 [P] At iOS startup, call `native_shell.exclude_from_backup([app_data_dir, Library/WebKit])` from `src-tauri/src/startup/mod.rs` before opening the database (research R3). Set the iOS deployment target to 16.4 in `src-tauri/gen/apple/project.yml`.
+- [X] T025 [P] At iOS startup, call `native_shell.exclude_from_backup([app_data_dir, Library/WebKit])` from `src-tauri/src/startup/mod.rs` before opening the database (research R3). Set the iOS deployment target to 16.4 in `src-tauri/gen/apple/project.yml`.
 - [X] T026 Add `envPrefix: ['VITE_', 'TAURI_ENV_']` to `vite.config.ts`. In `src/lib/backend.ts`:
   - add the synchronous `isMobilePlatform()` from `import.meta.env.TAURI_ENV_PLATFORM`, with `VITE_PLATFORM` as the fallback;
   - extend the platform union with `'android' | 'ios'`;
@@ -268,7 +268,7 @@ nothing, and a new day refreshes today's figures.
   It should fail.
 - [X] T061 [P] [US4] Write `tests/unit/hooks/use-unsaved-guard.test.tsx`. On mobile, closing a dirty form asks through `ConfirmProvider`, and Cancel keeps it open. A clean form closes at once. On Windows it never asks (FR-021). It should fail.
 - [X] T062 [P] [US4] Write `tests/unit/hooks/use-app-resume.test.tsx` (data-model.md Day marker, `lastActiveDay`). On mobile, `visible` on a new local day invalidates the dashboard and report queries, and the same day does not. On Windows it does nothing (FR-023). It should fail.
-- [ ] T063 [US4] (main) Spike S4 (research R10): confirm that `onBackButtonPress` exists in the pinned `@tauri-apps/api`, and that it stops the default action. If not, add the `on_back` event, using `OnBackPressedCallback`, to `src-tauri/plugins/native-shell/android/`. Record the result in `spikes.md`.
+- [X] T063 [US4] (main) Spike S4 (research R10): confirm that `onBackButtonPress` exists in the pinned `@tauri-apps/api`, and that it stops the default action. If not, add the `on_back` event, using `OnBackPressedCallback`, to `src-tauri/plugins/native-shell/android/`. Record the result in `spikes.md`.
 - [X] T064 [US4] Add the command `leave_app` in `src-tauri/src/shell.rs`, calling `native_shell.leave_app()`. Add the three entries and regenerate the bindings. In `src/lib/backend.ts`, add `onBackButton(handler)` and `leaveApp()` (contracts/platform-adapter.md).
 - [X] T065 [US4] Create `src/hooks/use-back-button.ts` and mount it in `src/App.tsx`. This makes T060 pass.
 - [X] T066 [US4] Create `src/hooks/use-unsaved-guard.ts`, using `isMobilePlatform()` and `ConfirmProvider`. This makes T061 pass.
@@ -436,7 +436,7 @@ updates, no committed keys, and a mobile smoke test.
   - add the mobile signing secrets to the secrets list.
 - [X] T107 [P] Add a test in `tests/unit/i18n/keys.test.ts`, if it is not already covered, that every en key has an ar key and the reverse, including all keys added in this spec (FR-008).
 - [X] T108 [P] Search all new and changed text for "sync", "link", "pair" and "device" in `src/i18n/` and `src/components/`. No screen may suggest that sync exists (FR-036).
-- [ ] T109 Run every gate in `CLAUDE.md` (fmt, clippy and test with and without `--all-features`, the bindings diff, lint, `db:types` and typecheck, and test). Record the real results in `specs/009-mobile-app/validation.md`.
+- [X] T109 Run every gate in `CLAUDE.md` (fmt, clippy and test with and without `--all-features`, the bindings diff, lint, `db:types` and typecheck, and test). Record the real results in `specs/009-mobile-app/validation.md`.
 - [ ] T110 (manual) Run quickstart.md §10 (SC-005 cold start of 3 s or less on a mid-range Android phone with the padded database, and the SC-009 size and memory budget) and §11 (SC-006 screenshots against `baseline/`). Record the results in `validation.md`.
 - [ ] T111 (manual) Confirm SC-001 on real devices (an Android phone, an iPhone, an Android tablet and an iPad), and complete `validation.md`.
 

@@ -333,6 +333,15 @@ fn every_command_is_allowed_on_desktop_and_on_mobile() {
     };
     let desktop_permissions = permissions(&desktop);
     let mobile_permissions = permissions(&mobile);
+    for permission in [
+        "core:app:allow-register-listener",
+        "core:app:allow-remove-listener",
+    ] {
+        assert!(
+            mobile_permissions.contains(&permission.to_owned()),
+            "Android back handler requires {permission}"
+        );
+    }
     for command in &commands {
         let permission = format!("allow-{}", command.replace('_', "-"));
         assert!(

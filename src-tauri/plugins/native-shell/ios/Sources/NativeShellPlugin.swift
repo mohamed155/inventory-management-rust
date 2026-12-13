@@ -76,7 +76,8 @@ class NativeShellPlugin: Plugin {
             var url = URL(fileURLWithPath: path)
             var values = URLResourceValues()
             values.isExcludedFromBackup = true
-            try? url.setResourceValues(values)
+            try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+            try url.setResourceValues(values)
         }
         invoke.resolve()
     }

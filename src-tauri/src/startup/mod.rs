@@ -91,6 +91,26 @@ fn set_startup_status(app: &tauri::AppHandle, status: StartupStatus) {
 /// Opens or creates the database and applies the startup migration state machine.
 pub fn run(app: &tauri::AppHandle) -> Result<Db, StartupError> {
     let database_path = paths::resolve_database_path(app)?;
+    #[cfg(target_os = "ios")]
+    {
+        use tauri_plugin_native_shell::NativeShellExt;
+
+        // FR-005: protect the private data directory before SQLite creates any files.
+        let failure =
+            |cause: String| StartupError::new("DB_OPEN_FAILED", cause, Some(database_path.clone()));
+        let data = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| failure(e.to_string()))?;
+        let home = app.path().home_dir().map_err(|e| failure(e.to_string()))?;
+        let paths = [data, home.join("Library/WebKit")]
+            .into_iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        app.native_shell()
+            .exclude_from_backup(paths)
+            .map_err(|e| failure(e.to_string()))?;
+    }
     let _ = configure_runtime_logging(app, &database_path);
     let app_log_dir = app.path().app_log_dir().ok();
     #[cfg(feature = "fault-injection")]
@@ -439,19 +459,6 @@ pub fn launch_startup(app: tauri::AppHandle) {
             }
             // Spec 009 research R2: a phone creates its only window at launch, so there is nothing to build.
             if app.get_webview_window("main").is_some() {
-                // FR-005: keep the data and the WebView storage out of iCloud and device backups.
-                #[cfg(target_os = "ios")]
-                {
-                    use tauri_plugin_native_shell::NativeShellExt;
-                    let mut paths = Vec::new();
-                    if let Ok(dir) = app.path().app_data_dir() {
-                        paths.push(dir.to_string_lossy().into_owned());
-                    }
-                    if let Ok(dir) = app.path().app_local_data_dir() {
-                        paths.push(dir.join("..").join("WebKit").to_string_lossy().into_owned());
-                    }
-                    let _ = app.native_shell().exclude_from_backup(paths);
-                }
                 #[cfg(all(mobile, feature = "mobile-smoke"))]
                 crate::smoke::run_on_startup(&app);
                 set_startup_status(&app, StartupStatus::Ready);

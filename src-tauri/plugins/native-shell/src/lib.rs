@@ -4,6 +4,7 @@
 //! This crate cannot forbid `unsafe_code` like the main crate: Tauri's iOS plugin binding macro expands to an
 //! `extern "C"` declaration. No `unsafe` is written by hand here.
 
+#[cfg(desktop)]
 use std::marker::PhantomData;
 
 use serde::Serialize;
