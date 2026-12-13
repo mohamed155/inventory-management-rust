@@ -89,6 +89,9 @@ describe('invoice details', () => {
 
   it('escapes CSS strings and isolates user values in the running header', () => {
     expect(cssString('a\\b"c\nd\r\n</style>')).toBe('"a\\\\b\\"c\\a d\\a </style>"');
+    // CSS treats form feed as a line break, and other control characters must not reach the parser raw.
+    expect(cssString('a\fb')).toBe('"a\\a b"');
+    expect(cssString('a\u0000b\u001bc\u007fd\te')).toBe('"a\\0 b\\1b c\\7f d\\9 e"');
     const invoice = buildInvoice(sale({ customerName: 'اسم A', date: new Date('2026-03-15T00:00:00Z') }), [], settings, t);
     expect(invoice.runningHeader).toBe(`Sale Details · ${ISOLATE_START}اسم A${ISOLATE_END} · ${ISOLATE_START}15/03/2026${ISOLATE_END}`);
   });

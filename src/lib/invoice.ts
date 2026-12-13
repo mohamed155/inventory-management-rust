@@ -37,7 +37,11 @@ export function cssString(value: string): string {
   const escaped = value
     .replace(/\\/g, '\\\\')
     .replace(/"/g, '\\"')
-    .replace(/\r\n|\r|\n/g, '\\a ');
+    // CSS ends a string at any of CR, LF or FF, so all three become an escaped line break.
+    .replace(/\r\n|[\r\n\f]/g, '\\a ')
+    // Every other control character becomes a hex escape, so none reaches the CSS parser raw.
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\u007f]/g, (char) => `\\${char.charCodeAt(0).toString(16)} `);
   return `"${escaped}"`;
 }
 
