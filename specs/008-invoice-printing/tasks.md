@@ -32,10 +32,10 @@ component that every story uses.
 
 **Purpose**: the empty files and the translation keys that later tasks fill in.
 
-- [ ] T001 [P] Create `src/styles/print.css` holding only
+- [X] T001 [P] Create `src/styles/print.css` holding only
   `@media screen { #invoice-print-root { display: none } }`, and import it once from
   `src/index.css` (contracts/print.md §2)
-- [ ] T002 [P] Add the keys `print.failed`, `invoice.loadFailed`, `Retry` (not present today),
+- [X] T002 [P] Add the keys `print.failed`, `invoice.loadFailed`, `Retry` (not present today),
   `print.pagePrefix`, `print.pageMiddle` and `print.pageSuffix` (contracts/print.md §6) to
   `src/i18n/locales/en.ts` and
   `src/i18n/locales/ar.ts`, with real Arabic text; confirm `tests/unit/lib/i18n-keys.test.ts`
@@ -50,20 +50,20 @@ Every story depends on this phase.
 
 **⚠️ CRITICAL**: no user story work can start until this phase is complete.
 
-- [ ] T003 [P] Write a failing Rust test in `src-tauri/tests/purchases_list.rs`: for every
+- [X] T003 [P] Write a failing Rust test in `src-tauri/tests/purchases_list.rs`: for every
   purchase in `fixtures/electron-purchases.db`, the list row's `net_total` equals
   `totalCost − discount` of the same purchase in `fixtures/purchases-golden.json` (`listCases`),
   within 1e-9, and it is never
   null (data-model.md `PurchaseRow.netTotal`)
-- [ ] T004 Add `net_total: f64` to the purchase list row in `src-tauri/src/purchases/mod.rs`, and
+- [X] T004 Add `net_total: f64` to the purchase list row in `src-tauri/src/purchases/mod.rs`, and
   compute it in `src-tauri/src/purchases/list.rs` as `COALESCE(a.totalCost, 0) - p.discount`, next
   to the `remaining_cost` expression. Add no sort or filter column
   (data-model.md `PurchaseRow.netTotal`). T003 passes
-- [ ] T005 Regenerate `src/lib/bindings.ts` with
+- [X] T005 Regenerate `src/lib/bindings.ts` with
   `cargo test --manifest-path src-tauri/Cargo.toml --test bindings`, and add `netTotal: number`
   to `src/models/purchases-list-result.ts`. `hydratePurchase` in `src/services/purchases.ts`
   already copies every field, so check that it needs no change
-- [ ] T006 [P] Write failing tests in `tests/unit/lib/invoice.test.ts` for the basic mapping of
+- [X] T006 [P] Write failing tests in `tests/unit/lib/invoice.test.ts` for the basic mapping of
   `buildInvoice(record, items, settings, t)`. Cover these data-model.md fields:
   - `Invoice.kind`, `Invoice.title`, `Invoice.counterpartLabel`, `Invoice.counterpartName` and
     `Invoice.statusLabel`;
@@ -75,7 +75,7 @@ Every story depends on this phase.
     `0.1 + 0.2` → `0.30 EGP`);
   - `InvoiceLine.name` is the item's product name;
   - an invoice with no items has no lines and still shows the backend totals.
-- [ ] T007 Implement the `Invoice` and `InvoiceLine` types and `buildInvoice()` in
+- [X] T007 Implement the `Invoice` and `InvoiceLine` types and `buildInvoice()` in
   `src/lib/invoice.ts`, with the "Amount format" helper. It fills these data-model.md fields:
   `Invoice.kind`, `Invoice.title`, `Invoice.counterpartLabel`, `Invoice.counterpartName`,
   `Invoice.statusLabel`, `Invoice.total`, `Invoice.discount`, `Invoice.totalAfterDiscount`,
@@ -106,14 +106,14 @@ and §2).
 
 ### Tests for User Story 1 ⚠️ (write first, see them fail)
 
-- [ ] T010 [P] [US1] Write failing tests in `tests/unit/lib/print.test.ts` for `printInvoice()`
+- [X] T010 [P] [US1] Write failing tests in `tests/unit/lib/print.test.ts` for `printInvoice()`
   (contracts/print.md §1; data-model.md "Print request state"):
   - it resolves `ok` after calling a stubbed `window.print` once;
   - a second call while printing resolves `busy` without calling `print`;
   - it resolves `failed` when `window.print` is missing or throws, and never throws itself;
   - the flag is cleared on `afterprint`, or 300 ms after `print()` returns, never synchronously
     (fake timers).
-- [ ] T011 [P] [US1] Write a failing test in `tests/unit/lib/error-reporting.test.ts`:
+- [X] T011 [P] [US1] Write a failing test in `tests/unit/lib/error-reporting.test.ts`:
   `reportPrintFailure()` sends an event tagged `error_code: 'PRINT_START_FAILED'`, and after
   `beforeSend` the event has no message text (FR-007)
 - [ ] T012 [P] [US1] Write failing dialog tests in `tests/unit/components/invoice-dialog.test.tsx`
@@ -134,13 +134,13 @@ and §2).
 
 - [ ] T013 [US1] Implement `printInvoice()` in `src/lib/print.ts` per contracts/print.md §1 and
   research R8, and delete `src/util/print.ts` (its only user is the invoice dialog). T010 passes
-- [ ] T014 [US1] Add `reportPrintFailure()` to `src/lib/error-reporting.ts` per contracts/print.md
+- [X] T014 [US1] Add `reportPrintFailure()` to `src/lib/error-reporting.ts` per contracts/print.md
   §5. T011 passes
 - [ ] T015 [US1] Create `src/components/invoice/invoice-print-root.tsx`. It renders
   `<InvoiceDocument>` through a React portal into `<div id="invoice-print-root">` under
   `document.body`, with the invoice title as its first heading, and it is mounted only while the
   dialog is open (contracts/print.md §2)
-- [ ] T016 [US1] Extend `src/styles/print.css` with the `@media print` rules from contracts/print.md
+- [X] T016 [US1] Extend `src/styles/print.css` with the `@media print` rules from contracts/print.md
   §2 and research R2 and R3:
   - hide every `body > *` except the print root;
   - set `html, body { height: auto !important; overflow: visible !important }`;
@@ -173,7 +173,7 @@ date format and currency, and a product sold from two batches, and compare every
 
 ### Tests for User Story 2 ⚠️ (write first, see them fail)
 
-- [ ] T018 [P] [US2] Write failing tests in `tests/unit/lib/invoice.test.ts` (SC-004):
+- [X] T018 [P] [US2] Write failing tests in `tests/unit/lib/invoice.test.ts` (SC-004):
   - `Invoice.createdBy` is `soldBy` / `purchasedBy`;
   - `Invoice.date` and `Invoice.payDueDate` use `settings.dateFormat`, and the due date is empty
     when missing;
@@ -193,7 +193,7 @@ date format and currency, and a product sold from two batches, and compare every
 
 ### Implementation for User Story 2
 
-- [ ] T020 [US2] Implement the grouping, date format and created-by rules in
+- [X] T020 [US2] Implement the grouping, date format and created-by rules in
   `src/lib/invoice.ts` (data-model.md Invoice.createdBy, Invoice.date, Invoice.payDueDate,
   InvoiceLine.key, InvoiceLine.quantity, InvoiceLine.unitPrice, InvoiceLine.lineTotal). T018
   passes
@@ -243,7 +243,7 @@ mixed text (quickstart.md §2).
 
 ### Tests for User Story 4 ⚠️ (write first, see them fail)
 
-- [ ] T024 [P] [US4] Write failing tests in `tests/unit/lib/invoice.test.ts`:
+- [X] T024 [P] [US4] Write failing tests in `tests/unit/lib/invoice.test.ts`:
   - `cssString()` escapes `\`, `"` and line breaks (as `\a `) and wraps the value in quotes, and
     `</style>` survives as literal text;
   - `Invoice.runningHeader` is title · name · date, with each user value wrapped in U+2068 and
@@ -257,11 +257,11 @@ mixed text (quickstart.md §2).
 
 ### Implementation for User Story 4
 
-- [ ] T026 [US4] Implement `cssString()` and `Invoice.runningHeader` in `src/lib/invoice.ts`.
+- [X] T026 [US4] Implement `cssString()` and `Invoice.runningHeader` in `src/lib/invoice.ts`.
   T024 passes
 - [ ] T027 [US4] Write the page-margin `<style>` from contracts/print.md §2 in
   `src/components/invoice/invoice-print-root.tsx`, through `textContent` only. T025 passes
-- [ ] T028 [US4] Add the page rules to `src/styles/print.css` per research R4:
+- [X] T028 [US4] Add the page rules to `src/styles/print.css` per research R4:
   - `@page { size: A4 portrait }` with margins;
   - `thead { display: table-header-group }`;
   - `tr` and the totals block use `break-inside: avoid`;
@@ -289,7 +289,7 @@ Polish.
   `specs/008-invoice-printing/validation.md`
 - [ ] T033 Manual (maintainer): quickstart.md §6 comparison of 10 sales and 10 purchases with the
   Electron app on a database copy (SC-005), recorded in `specs/008-invoice-printing/validation.md`
-- [ ] T034 Add a release prerequisite to `specs/007-release-cutover/quickstart.md`: before the
+- [X] T034 Add a release prerequisite to `specs/007-release-cutover/quickstart.md`: before the
   bridge release is published, spec 008's `validation.md` must record T032 and T033 as passed
   (spec 008 Context)
 

@@ -1,5 +1,11 @@
 export default {
   'Update failed': 'فشل التحديث',
+  'print.failed': 'تعذّرت الطباعة. حاول مرة أخرى.',
+  'invoice.loadFailed': 'تعذّر تحميل أصناف الفاتورة.',
+  Retry: 'إعادة المحاولة',
+  'print.pagePrefix': 'صفحة ',
+  'print.pageMiddle': ' من ',
+  'print.pageSuffix': '',
   'Check your connection and try again.': 'تحقق من الاتصال ثم حاول مرة أخرى.',
   'Remove the old app?': 'إزالة التطبيق القديم؟',
   'Your data has moved to this app. The old app is no longer needed. Your data stays on this computer.':

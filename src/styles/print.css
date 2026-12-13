@@ -1,0 +1,46 @@
+/* Keep the invoice subtree out of the interactive app view. */
+@media screen {
+  #invoice-print-root { display: none; }
+}
+
+@media print {
+  body > *:not(#invoice-print-root) { display: none !important; }
+  html, body {
+    height: auto !important;
+    overflow: visible !important;
+    background: #fff !important;
+  }
+  #invoice-print-root {
+    display: block !important;
+    position: static !important;
+    height: auto !important;
+    max-height: none !important;
+    overflow: visible !important;
+    color: #000 !important;
+    background: #fff !important;
+    font-size: 12pt;
+  }
+  #invoice-print-root *, #invoice-print-root *::before, #invoice-print-root *::after {
+    color: #000 !important;
+    /* Badges and table rows carry theme backgrounds; black text needs them gone. */
+    background: transparent !important;
+    border-color: #999 !important;
+    box-shadow: none !important;
+    text-shadow: none !important;
+  }
+  @page { size: A4 portrait; margin: 16mm 14mm; }
+
+  .invoice-lines {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+  }
+  .invoice-lines th:nth-child(1), .invoice-lines td:nth-child(1) { width: 52%; }
+  .invoice-lines th:nth-child(2), .invoice-lines td:nth-child(2) { width: 12%; }
+  .invoice-lines th:nth-child(3), .invoice-lines td:nth-child(3) { width: 18%; }
+  .invoice-lines th:nth-child(4), .invoice-lines td:nth-child(4) { width: 18%; }
+  .invoice-lines thead { display: table-header-group; }
+  .invoice-lines tr, .invoice-totals { break-inside: avoid; }
+  .invoice-lines th, .invoice-lines td { text-align: start; border: 1px solid #999; padding: 4pt; }
+  .invoice-text { overflow-wrap: anywhere; }
+}

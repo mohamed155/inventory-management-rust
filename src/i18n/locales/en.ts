@@ -1,5 +1,11 @@
 export default {
   'Update failed': 'Update failed',
+  'print.failed': 'Printing failed. Please try again.',
+  'invoice.loadFailed': 'Could not load invoice items.',
+  Retry: 'Retry',
+  'print.pagePrefix': 'Page ',
+  'print.pageMiddle': ' of ',
+  'print.pageSuffix': '',
   'Check your connection and try again.': 'Check your connection and try again.',
   'Remove the old app?': 'Remove the old app?',
   'Your data has moved to this app. The old app is no longer needed. Your data stays on this computer.':

@@ -1,4 +1,5 @@
 import type { ErrorEvent, EventHint } from '@sentry/react';
+import { captureException } from '@sentry/react';
 import { isBackendErrorCode } from './backend-errors.ts';
 
 const rewriteUserProfilePath = (path: string) =>
@@ -131,4 +132,10 @@ export const throwReportTestError = (): void => {
       'Sample Person +1-555-0100 12 Sample Street sample-user sample-password 1234.56 C:\\Users\\Sample Person\\AppData\\Roaming\\app.db',
     );
   }, 0);
+};
+
+export const reportPrintFailure = (): void => {
+  captureException(new Error('print failed'), {
+    tags: { error_code: 'PRINT_START_FAILED' },
+  });
 };

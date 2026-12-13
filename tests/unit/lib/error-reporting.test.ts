@@ -1,11 +1,18 @@
 import type { ErrorEvent, EventHint } from '@sentry/react';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { captureException } from '@sentry/react';
 import {
   beforeSend,
   osFromUserAgent,
   reportingOptions,
+  reportPrintFailure,
   shouldInitReporting,
 } from '../../../src/lib/error-reporting.ts';
+
+vi.mock('@sentry/react', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@sentry/react')>();
+  return { ...actual, captureException: vi.fn() };
+});
 
 const samples = [
   'Sample Person',
@@ -106,6 +113,19 @@ const sampleEvent: ErrorEvent = {
 };
 
 describe('frontend error reporting allowlist', () => {
+  it('reports print failures with a stable code and strips the message', () => {
+    reportPrintFailure();
+    const [error, context] = vi.mocked(captureException).mock.calls.at(-1) ?? [];
+    expect(error).toBeInstanceOf(Error);
+    expect(context).toMatchObject({ tags: { error_code: 'PRINT_START_FAILED' } });
+    const event = beforeSend({
+      type: undefined,
+      exception: { values: [{ type: 'Error', value: (error as Error).message }] },
+      tags: { error_code: 'PRINT_START_FAILED' },
+    } as ErrorEvent, {} as EventHint);
+    expect(event?.tags).toEqual({ error_code: 'PRINT_START_FAILED' });
+    expect(JSON.stringify(event)).not.toContain('print failed');
+  });
   it('parses only the Windows name and NT version from a browser user agent', () => {
     const windows10And11 =
       'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0';
