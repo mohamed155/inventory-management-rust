@@ -358,3 +358,24 @@ gates passing. The whole spec MUST be done before the spec 007 bridge release re
 - `[P]` tasks touch different files and depend on no unfinished task.
 - Commit after each task or logical group, with explicit paths only, and never push.
 - Never write invented manual results into `validation.md`.
+
+---
+
+## Phase 8: Convergence
+
+- [X] T035 Fix the print reset in `src/styles/print.css`: while the dialog is open, Radix's scroll lock
+  (`react-remove-scroll`) sets `body[data-scroll-locked] { overflow: hidden !important; position:
+  relative !important; margin-right: … !important }`, which is more specific than the current
+  `html, body { overflow: visible !important }`, so the reset loses and a long invoice can print as one
+  clipped page. Under `@media print` also target `body[data-scroll-locked]` with
+  `overflow: visible !important; position: static !important; margin: 0 !important; padding: 0 !important`,
+  per research R2 and FR-019, SC-002 (partial)
+- [X] T036 [P] Let the products table break across pages: `Table` in `src/components/ui/table.tsx` wraps
+  every `<table>` in `div[data-slot="table-container"]` with `overflow-x-auto`, which the print rules do
+  not neutralise. In `src/styles/print.css`, under `@media print`, set
+  `#invoice-print-root [data-slot="table-container"] { overflow: visible !important }`, per research R4,
+  FR-019 (partial)
+- [X] T037 [P] Add a guard test in `tests/unit/lib/print-css.test.ts` that reads `src/styles/print.css`
+  and fails unless the print block contains the `body[data-scroll-locked]` reset (T035), the table
+  container reset (T036), `thead { display: table-header-group }`, and `break-inside: avoid` for rows and
+  totals, because jsdom cannot render print layout, per Constitution VI and SC-002 (missing)

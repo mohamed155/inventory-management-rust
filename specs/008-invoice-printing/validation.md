@@ -1,6 +1,6 @@
 # Validation: Invoice printing (spec 008)
 
-## Automated (2026-12-13, branch `008-invoice-printing`, commit 06161c5)
+## Automated (2026-12-13, branch `008-invoice-printing`, commit 06161c5, frontend re-run after the convergence fixes T035–T037)
 
 | Check | Result |
 |-------|--------|
@@ -10,12 +10,12 @@
 | `git diff --exit-code src/lib/bindings.ts` after regeneration | no diff |
 | `bun run lint` | pass |
 | `bun run db:types && bun run typecheck` | pass |
-| `bun run test` | 52 files, 346 tests pass |
+| `bun run test` | 53 files, 349 tests pass |
 
 SC-004 coverage: `tests/unit/lib/invoice.test.ts` (grouping, rounding, created-by, date format),
 `tests/unit/components/invoice-dialog.test.tsx` (Print disabled while items load, retry, one print,
 failure toast and report), `tests/unit/components/invoice-print-root.test.tsx` (direction, plain
-text, page strings), `tests/unit/lib/print.test.ts`.
+text, page strings), `tests/unit/lib/print.test.ts`, `tests/unit/lib/print-css.test.ts` (guards the print reset, header and no-split rules; real layout is checked by hand, T032).
 
 ## Manual
 

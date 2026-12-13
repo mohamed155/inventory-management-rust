@@ -10,6 +10,16 @@
     overflow: visible !important;
     background: #fff !important;
   }
+  /* The open dialog's scroll lock sets `body[data-scroll-locked]` (overflow hidden, position relative,
+     a scrollbar-gap margin), all !important and more specific than `html, body`; undo it for paper. */
+  body[data-scroll-locked] {
+    overflow: visible !important;
+    position: static !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  /* The shared Table wraps every <table> in an overflow-x-auto box, which must not stop pagination. */
+  #invoice-print-root [data-slot="table-container"] { overflow: visible !important; }
   #invoice-print-root {
     display: block !important;
     position: static !important;
