@@ -81,10 +81,10 @@ Every story depends on this phase.
   `Invoice.statusLabel`, `Invoice.total`, `Invoice.discount`, `Invoice.totalAfterDiscount`,
   `Invoice.paid`, `Invoice.remaining` and `InvoiceLine.name`. Lines map one item to one line for
   now; grouping, dates and Created By come in US2. T006 passes
-- [ ] T008 Create `src/components/invoice/invoice-document.tsx`. It renders an `Invoice` in the
+- [X] T008 Create `src/components/invoice/invoice-document.tsx`. It renders an `Invoice` in the
   order given in contracts/print.md §3, with no formatting logic and no buttons. Every string is
   rendered as React text
-- [ ] T009 Refactor `src/components/dialogs/invoice-dialog.tsx` to build the invoice with
+- [X] T009 Refactor `src/components/dialogs/invoice-dialog.tsx` to build the invoice with
   `buildInvoice()` and render `<InvoiceDocument>`. Remove its own `netTotal = totalCost − discount`
   calculation (FR-017). Update the existing checks in
   `tests/unit/components/invoice-dialog.test.tsx` to the new amount strings (for example
@@ -116,7 +116,7 @@ and §2).
 - [X] T011 [P] [US1] Write a failing test in `tests/unit/lib/error-reporting.test.ts`:
   `reportPrintFailure()` sends an event tagged `error_code: 'PRINT_START_FAILED'`, and after
   `beforeSend` the event has no message text (FR-007)
-- [ ] T012 [P] [US1] Write failing dialog tests in `tests/unit/components/invoice-dialog.test.tsx`
+- [X] T012 [P] [US1] Write failing dialog tests in `tests/unit/components/invoice-dialog.test.tsx`
   (contracts/print.md §4):
   - Print is disabled while the items are pending;
   - on a load error, the translated `invoice.loadFailed` text and a Retry button appear, Retry
@@ -132,11 +132,11 @@ and §2).
 
 ### Implementation for User Story 1
 
-- [ ] T013 [US1] Implement `printInvoice()` in `src/lib/print.ts` per contracts/print.md §1 and
+- [X] T013 [US1] Implement `printInvoice()` in `src/lib/print.ts` per contracts/print.md §1 and
   research R8, and delete `src/util/print.ts` (its only user is the invoice dialog). T010 passes
 - [X] T014 [US1] Add `reportPrintFailure()` to `src/lib/error-reporting.ts` per contracts/print.md
   §5. T011 passes
-- [ ] T015 [US1] Create `src/components/invoice/invoice-print-root.tsx`. It renders
+- [X] T015 [US1] Create `src/components/invoice/invoice-print-root.tsx`. It renders
   `<InvoiceDocument>` through a React portal into `<div id="invoice-print-root">` under
   `document.body`, with the invoice title as its first heading, and it is mounted only while the
   dialog is open (contracts/print.md §2)
@@ -146,7 +146,7 @@ and §2).
   - set `html, body { height: auto !important; overflow: visible !important }`;
   - give the print root no height or overflow limits;
   - use fixed black text on white with grey borders, never theme variables.
-- [ ] T017 [US1] Wire `src/components/dialogs/invoice-dialog.tsx` per contracts/print.md §4:
+- [X] T017 [US1] Wire `src/components/dialogs/invoice-dialog.tsx` per contracts/print.md §4:
   - Print is disabled while the items are pending, after an error, or while `printing` is set;
   - on a load error, show the translated message and a Retry button that calls `refetch`;
   - on click, set `printing`, wait one animation frame, check that the dialog is still open, then
@@ -187,7 +187,7 @@ date format and currency, and a product sold from two batches, and compare every
 
   (data-model.md Invoice.createdBy, Invoice.date, Invoice.payDueDate, InvoiceLine.quantity,
   InvoiceLine.unitPrice, InvoiceLine.lineTotal, and the "Grouping rules")
-- [ ] T019 [P] [US2] Write a failing dialog test in `tests/unit/components/invoice-dialog.test.tsx`:
+- [X] T019 [P] [US2] Write a failing dialog test in `tests/unit/components/invoice-dialog.test.tsx`:
   with a sale whose `soldBy` is "Sara" and a signed-in user "Ahmed", Created By shows Sara in the
   dialog and in the print root (FR-013)
 
@@ -197,7 +197,7 @@ date format and currency, and a product sold from two batches, and compare every
   `src/lib/invoice.ts` (data-model.md Invoice.createdBy, Invoice.date, Invoice.payDueDate,
   InvoiceLine.key, InvoiceLine.quantity, InvoiceLine.unitPrice, InvoiceLine.lineTotal). T018
   passes
-- [ ] T021 [US2] In `src/components/dialogs/invoice-dialog.tsx`, read `dateFormat` and `currency`
+- [X] T021 [US2] In `src/components/dialogs/invoice-dialog.tsx`, read `dateFormat` and `currency`
   from the settings store, pass them to `buildInvoice()`, and remove the `useCurrentUserStore`
   read. T019 passes
 
@@ -214,7 +214,7 @@ mixed text (quickstart.md §2).
 
 ### Tests for User Story 3 ⚠️ (write first, see them fail)
 
-- [ ] T022 [P] [US3] Write failing tests in `tests/unit/lib/invoice.test.ts` and
+- [X] T022 [P] [US3] Write failing tests in `tests/unit/lib/invoice.test.ts` and
   `tests/unit/components/invoice-dialog.test.tsx`:
   - `Invoice.dir` is `rtl` for `ar` and `ltr` for `en` (data-model.md Invoice.dir);
   - the print root has matching `dir` and `lang` attributes;
@@ -224,7 +224,7 @@ mixed text (quickstart.md §2).
 
 ### Implementation for User Story 3
 
-- [ ] T023 [US3] Set `Invoice.dir` in `src/lib/invoice.ts`. Apply `dir`/`lang` on the print root
+- [X] T023 [US3] Set `Invoice.dir` in `src/lib/invoice.ts`. Apply `dir`/`lang` on the print root
   in `src/components/invoice/invoice-print-root.tsx`. Wrap user values in `<bdi>` in
   `src/components/invoice/invoice-document.tsx`, using logical alignment (`text-align: start`,
   `ms-`/`me-`; no physical left/right). T022 passes
@@ -248,7 +248,7 @@ mixed text (quickstart.md §2).
     `</style>` survives as literal text;
   - `Invoice.runningHeader` is title · name · date, with each user value wrapped in U+2068 and
     U+2069 (data-model.md Invoice.runningHeader; research R4).
-- [ ] T025 [P] [US4] Write a failing test in `tests/unit/components/invoice-dialog.test.tsx`: the
+- [X] T025 [P] [US4] Write a failing test in `tests/unit/components/invoice-dialog.test.tsx`: the
   print root's `<style>` element's `textContent` holds:
   - the translated page string with `counter(page)` and `counter(pages)`;
   - the escaped running line under `@top-center`;
@@ -259,7 +259,7 @@ mixed text (quickstart.md §2).
 
 - [X] T026 [US4] Implement `cssString()` and `Invoice.runningHeader` in `src/lib/invoice.ts`.
   T024 passes
-- [ ] T027 [US4] Write the page-margin `<style>` from contracts/print.md §2 in
+- [X] T027 [US4] Write the page-margin `<style>` from contracts/print.md §2 in
   `src/components/invoice/invoice-print-root.tsx`, through `textContent` only. T025 passes
 - [X] T028 [US4] Add the page rules to `src/styles/print.css` per research R4:
   - `@page { size: A4 portrait }` with margins;
@@ -275,10 +275,10 @@ Polish.
 
 ## Phase 7: Polish & Cross-Cutting Concerns
 
-- [ ] T029 Run every required gate from `CLAUDE.md`. All pass, and `bindings.ts` has no diff after
+- [X] T029 Run every required gate from `CLAUDE.md`. All pass, and `bindings.ts` has no diff after
   regeneration. The commit (and any PR) that adds `PurchaseRow.netTotal` states in its
   description that it changes the IPC contract (constitution, Development Workflow)
-- [ ] T030 [P] Update `CLAUDE.md`:
+- [X] T030 [P] Update `CLAUDE.md`:
   - under Source layout, add `src/lib/print.ts` (the single print entry point, which the mobile
     spec replaces), `src/lib/invoice.ts`, `src/components/invoice/` and `src/styles/print.css`;
   - note that `PurchaseRow.netTotal` comes from the backend.

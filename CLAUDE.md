@@ -28,6 +28,10 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
 - `src-tauri/windows/nsis-hooks.nsh`: installer hooks. The main binary is `inventory-management.exe`.
 - `.github/workflows/release.yml`: a `v*` tag runs the gates, builds, signs and publishes a pre-release.
 - `src/`: React frontend copied from the current app; backend calls pass through `src/services/*` and `src/lib/backend.ts`.
+- Invoice printing (spec 008): `src/lib/invoice.ts` builds the invoice view model (grouping, amounts,
+  dates; totals only from the backend, including the purchase row's `netTotal`); `src/components/invoice/`
+  renders it for both the dialog and the paper; `src/lib/print.ts` (`printInvoice`) is the single print
+  entry point, which the mobile spec replaces; `src/styles/print.css` holds the print rules.
 - `tests/`: frontend tests; `scripts/`: repository tooling and fixture generation.
 
 ## Commands
