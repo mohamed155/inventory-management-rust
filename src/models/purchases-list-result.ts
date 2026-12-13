@@ -6,6 +6,8 @@ export type PurchasesListResult = Purchase & {
   providerName: string;
   itemsCount: number;
   totalCost: number;
+  /** Total after discount, computed by the backend (spec 008, R7). */
+  netTotal: number;
   remainingCost: number;
   status: PurchaseStatus;
 };

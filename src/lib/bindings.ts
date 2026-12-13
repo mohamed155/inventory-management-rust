@@ -785,6 +785,7 @@ export type PurchaseRow = {
 	providerName: string,
 	itemsCount: number,
 	totalCost: number | null,
+	netTotal: number,
 	remainingCost: number | null,
 	status: PurchaseStatus,
 };
