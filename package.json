@@ -12,7 +12,7 @@
     "typecheck": "node node_modules/@typescript/native/bin/tsc -b",
     "tauri": "tauri",
     "android:dev": "tauri android dev",
-    "ios:dev": "tauri ios dev",
+    "ios:dev": "bun scripts/ios-dev.ts",
     "lint": "eslint .",
     "test": "vitest run",
     "test:watch": "vitest",

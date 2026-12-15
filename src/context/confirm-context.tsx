@@ -6,6 +6,8 @@ type ConfirmOptions = {
   title?: string;
   message?: string;
   variant?: 'default' | 'secondary' | 'destructive';
+  confirmLabel?: string;
+  cancelLabel?: string;
 };
 
 type ConfirmContextType = {
@@ -60,6 +62,8 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
         onConfirm={onConfirm}
         onCancel={onCancel}
         variant={options.variant || 'default'}
+        confirmLabel={options.confirmLabel}
+        cancelLabel={options.cancelLabel}
       />
     </ConfirmContext.Provider>
   );

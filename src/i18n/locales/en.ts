@@ -32,6 +32,7 @@ export default {
   'settings.lockTimeMinutes': '{{count}} minutes',
   'menu.open': 'Menu',
   'menu.close': 'Close menu',
+  'dialog.close': 'Close',
   'backup.title': 'Backup and restore',
   'backup.password': 'Backup password',
   'backup.confirmPassword': 'Confirm backup password',

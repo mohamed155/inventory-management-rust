@@ -23,7 +23,13 @@ describe('useUnsavedGuard', () => {
     const onClose = vi.fn();
     render(<Harness dirty onClose={onClose} />);
     fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-    expect(confirm).toHaveBeenCalledWith({ title: 'unsaved.title', message: 'unsaved.body' });
+    expect(confirm).toHaveBeenCalledWith({
+      title: 'unsaved.title',
+      message: 'unsaved.body',
+      confirmLabel: 'unsaved.discard',
+      cancelLabel: 'unsaved.keep',
+      variant: 'destructive',
+    });
     await Promise.resolve();
     expect(onClose).not.toHaveBeenCalled();
   });

@@ -16,7 +16,13 @@ export function useUnsavedGuard(form: DirtyForm, onClose: () => void): (open: bo
       return;
     }
     if (!confirm) return;
-    void confirm({ title: t('unsaved.title'), message: t('unsaved.body') }).then((approved) => {
+    void confirm({
+      title: t('unsaved.title'),
+      message: t('unsaved.body'),
+      confirmLabel: t('unsaved.discard'),
+      cancelLabel: t('unsaved.keep'),
+      variant: 'destructive',
+    }).then((approved) => {
       if (approved) onClose();
     });
   }, [confirm, form.formState.isDirty, onClose, t]);

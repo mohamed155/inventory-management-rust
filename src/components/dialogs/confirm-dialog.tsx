@@ -14,6 +14,8 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
   variant = 'default',
+  confirmLabel = 'Confirm',
+  cancelLabel = 'Cancel',
 }: {
   open: boolean;
   title: string;
@@ -21,6 +23,8 @@ export default function ConfirmDialog({
   onConfirm: () => void;
   onCancel: () => void;
   variant: 'default' | 'secondary' | 'destructive';
+  confirmLabel?: string;
+  cancelLabel?: string;
 }) {
   return (
     <Dialog open={open} onOpenChange={onCancel}>
@@ -33,10 +37,10 @@ export default function ConfirmDialog({
 
         <DialogFooter>
           <Button variant="outline" onClick={onCancel}>
-            Cancel
+            {cancelLabel}
           </Button>
           <Button onClick={onConfirm} variant={variant}>
-            Confirm
+            {confirmLabel}
           </Button>
         </DialogFooter>
       </DialogContent>

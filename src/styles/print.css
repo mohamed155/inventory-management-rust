@@ -51,6 +51,8 @@
   .invoice-lines th:nth-child(4), .invoice-lines td:nth-child(4) { width: 18%; }
   .invoice-lines thead { display: table-header-group; }
   .invoice-lines tr, .invoice-totals { break-inside: avoid; }
-  .invoice-lines th, .invoice-lines td { text-align: start; border: 1px solid #999; padding: 4pt; }
-  .invoice-text { overflow-wrap: anywhere; }
+  /* The shared TableCell and TableHead carry `whitespace-nowrap`, which would let long names run into the
+     next column. Paper must wrap them; `!important` beats the layered Tailwind utility. */
+  .invoice-lines th, .invoice-lines td { text-align: start; border: 1px solid #999; padding: 4pt; white-space: normal !important; }
+  .invoice-text { overflow-wrap: anywhere; white-space: normal !important; }
 }

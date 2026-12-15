@@ -53,7 +53,11 @@ class NativeShellPlugin(private val activity: Activity) : Plugin(activity) {
                 printManager.print(
                     args.jobName,
                     webView.createPrintDocumentAdapter(args.jobName),
-                    PrintAttributes.Builder().build(),
+                    // Spec 008 FR-019 / 009 FR-031: invoices are A4 portrait. Without a media size the
+                    // device default (Letter on the emulator) is used, and the `@page` size is not applied.
+                    PrintAttributes.Builder()
+                        .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                        .build(),
                 )
                 invoke.resolve()
             } catch (error: Exception) {

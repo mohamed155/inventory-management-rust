@@ -508,3 +508,31 @@ Lane D (phone):     T060–T062 → T064 → T065 → T066 → T067 → T068 →
 - Lanes A–D above use private `CARGO_TARGET_DIR=target-codex-<lane>` directories.
 - No network, no git changes, no `tasks.md` edits.
 - (main) and (manual) tasks stay with the main session and the maintainer.
+
+## Phase 12: Convergence
+
+- [X] T112 CRITICAL — Make the restore swap in `src-tauri/src/backup/restore.rs` recover a usable file-backed connection if reopening fails. Cover failure after promotion and ensure callers cannot continue against the in-memory placeholder per Constitution V, FR-022 and FR-028 (contradicts)
+- [X] T113 CRITICAL — Publish and recover the safety-copy database and metadata as one consistent generation in `src-tauri/src/backup/safety.rs`. Exercise interruption between publication steps and preserve a usable latest copy per Constitution V and FR-037 (contradicts)
+- [X] T114 CRITICAL — Localize the shared dialog close label in English and Arabic and use logical positioning for the dialog and its close control per Constitution VII and FR-008 (contradicts)
+- [X] T115 Give the shared dialog close target a 44×44 minimum on coarse pointers and keep it below the top safe-area inset. Check narrow portrait and landscape layouts per FR-013–015 (partial)
+- [X] T116 Route mobile swipe dismissal through the dirty-form guard and use the existing translated Keep Editing and Discard Changes labels. Verify button, swipe and Android Back dismissal per US4/AC2, FR-021 and T069 (partial)
+- [X] T117 Preserve the localized running invoice header and page counts when producing multipage Android invoices. Test long Arabic and English previews against the specified invoice page rules per US7/AC2 and FR-031 (partial)
+- [X] T118 Make the one-command iOS development setup reproducible from a clean checkout. Declare the compatible Xcode and simulator runtime setup or make the documented command select an installed compatible runtime, then verify it per US8/AC1 and FR-032 (partial)
+- [ ] T119 Complete the linked physical installation, release, safe-area and small-screen checks in T034, T050, T051 and T111 and record results in the existing validation files per SC-001, SC-003 and FR-009–015 (partial)
+- [ ] T120 Complete T070, T078, T093 and T094 on physical devices. Record Back and resume checks, lock snapshots and any required snapshot fix, backup provider behavior and any required native fallback, Windows round trips, and interrupted saves and restores per US4/AC1–4, US5, US6, SC-004 and SC-007 (partial)
+- [ ] T121 Complete T105 with Windows backend and mobile smoke results, signed artifacts, proof that a mobile CI failure does not affect the Windows release, and the maintainer’s offline key-backup record per SC-002 and FR-032–035 (partial)
+- [ ] T122 Complete T096 and T100 with long Arabic and English invoice previews on both phone platforms, PDF sharing, and Windows print parity evidence per US7/AC1–3 and FR-031 (partial)
+- [ ] T123 Capture the Windows baseline from the pre-mobile build specified by T002 and complete T110 with Windows comparisons and release-candidate cold-start, download-size and idle-memory measurements per SC-005, SC-006 and SC-009 (partial)
+
+## Phase 13: Convergence
+
+- [ ] T124 CRITICAL — Translate the default button labels in `src/components/dialogs/confirm-dialog.tsx` (English `Confirm`/`Cancel`, shown by the backup restore and safety-copy confirmations and by the delete confirmations) and the English `aria-label` and screen-reader text in `src/components/ui/pagination.tsx`, with keys in `en` and `ar` per Constitution VII and FR-008 (contradicts)
+- [ ] T125 CRITICAL — Replace the physical left/right utilities with logical ones in `src/components/ui/pagination.tsx`, `field.tsx`, `calendar.tsx`, `command.tsx`, `table.tsx`, `select.tsx`, `src/components/debounced-input.tsx` and `src/components/soon.tsx`. All of these predate spec 009 and the change can alter the Arabic layout on Windows, so record it with the maintainer's decision in T126 per Constitution VII and FR-008 (contradicts)
+- [ ] T126 Resolve the desktop-visible changes made by T114, T115 and T117: the RTL close-button position and header alignment and the height cap and scrolling in `src/components/ui/dialog.tsx`, and the cell wrapping in `src/styles/print.css`. Either limit them to mobile or record them with the maintainer's approval as accepted Windows changes, with Windows evidence per spec Context, US2/AC7, US7/AC3 and SC-006 (contradicts)
+- [ ] T127 Align the iOS job in `.github/workflows/mobile-release.yml` with the signing variables the Tauri CLI reads (`APPLE_API_KEY`, `APPLE_API_ISSUER`, `APPLE_API_KEY_PATH`, `APPLE_DEVELOPMENT_TEAM`, or the `IOS_CERTIFICATE*` and `IOS_MOBILE_PROVISION` set); the CLI does not reference the exported `APP_STORE_CONNECT_*` names and no development team is configured. Confirm with a `workflow_dispatch` run per FR-032 and US8/AC2 (contradicts)
+- [ ] T128 Give a 44×44 coarse-pointer minimum to `CommandItem` (product and customer picker), `SelectItem`, the calendar day cells and the password inputs in `src/components/settings/backup-section.tsx` per FR-014 and US2/AC4 (partial)
+- [ ] T129 Recompute the expiry labels in `src/pages/inventory.tsx` when the app resumes on a new day; its `products` query is not refreshed by `use-app-resume.ts` per FR-023 and US4/AC4 (partial)
+- [ ] T130 Remove, or record the maintainer's reason to keep, the slot, generation and manifest safety-copy compatibility code (with the `supersedes` list and startup cleanup that serve it), which handles layouts no committed build wrote; keep migration from the committed `safety-copy.db` plus `safety-copy.json` layout, and record the final layout in `data-model.md` per plan: Storage and data-model.md "Safety copy" (unrequested)
+- [ ] T131 Evaluate the background lock before the first render on cold start; `use-lock.ts` checks it in an effect, so content can paint before the lock screen per FR-024 and US5/AC1 (partial)
+- [ ] T132 Show the unfinished-form message in `src/components/lock-screen.tsx` only when a form is open, not for invoice, details or filter dialogs per FR-025 and US5/AC4 (partial)
+- [ ] T133 Show row actions once on expanded cards in `src/components/data-table.tsx`; the `id` action column also appears among the secondary fields per US2/AC3 (partial)

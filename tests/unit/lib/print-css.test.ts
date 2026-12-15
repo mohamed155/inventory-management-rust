@@ -15,6 +15,12 @@ describe('print.css', () => {
     expect(printBlock).toMatch(/\[data-slot="table-container"\][^{]*\{[^}]*overflow:\s*visible\s*!important/);
   });
 
+  it('lets long names wrap inside the invoice cells instead of running into the next column', () => {
+    // The shared TableCell and TableHead carry whitespace-nowrap, so the print rule must override it.
+    expect(printBlock).toMatch(/\.invoice-lines th,\s*\.invoice-lines td\s*\{[^}]*white-space:\s*normal\s*!important/);
+    expect(printBlock).toMatch(/\.invoice-text\s*\{[^}]*white-space:\s*normal\s*!important/);
+  });
+
   it('repeats the table header and keeps rows and totals whole', () => {
     expect(printBlock).toMatch(/thead\s*\{[^}]*display:\s*table-header-group/);
     expect(printBlock).toMatch(/\.invoice-lines tr,\s*\.invoice-totals\s*\{[^}]*break-inside:\s*avoid/);

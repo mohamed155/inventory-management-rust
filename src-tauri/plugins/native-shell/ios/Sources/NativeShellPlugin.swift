@@ -57,8 +57,21 @@ private final class InvoicePrintPageRenderer: UIPrintPageRenderer {
     }
 }
 
+// Spec 008 FR-019: asks the print dialog for A4 portrait. It only chooses the default paper; the user can still pick
+// another one, and the renderer lays out the page for whichever paper is chosen.
+// UIPrintInteractionController holds its delegate weakly, so the plugin keeps a strong reference to this object.
+private final class InvoicePrintDelegate: NSObject, UIPrintInteractionControllerDelegate {
+    func printInteractionController(
+        _ printInteractionController: UIPrintInteractionController,
+        choosePaper paperList: [UIPrintPaper]
+    ) -> UIPrintPaper {
+        UIPrintPaper.bestPaper(forPageSize: CGSize(width: 595.28, height: 841.89), withPapersFrom: paperList)
+    }
+}
+
 class NativeShellPlugin: Plugin {
     private weak var appView: WKWebView?
+    private var printDelegate: InvoicePrintDelegate?
 
     override func load(webview: WKWebView) {
         appView = webview
@@ -98,7 +111,11 @@ class NativeShellPlugin: Plugin {
             let renderer = InvoicePrintPageRenderer(header: args.header, pageLabels: args.pageLabels)
             renderer.addPrintFormatter(webView.viewPrintFormatter(), startingAtPageAt: 0)
             controller.printPageRenderer = renderer
-            let completion: UIPrintInteractionController.CompletionHandler = { _, _, error in
+            let delegate = InvoicePrintDelegate()
+            self.printDelegate = delegate
+            controller.delegate = delegate
+            let completion: UIPrintInteractionController.CompletionHandler = { [weak self] _, _, error in
+                self?.printDelegate = nil
                 if let error {
                     invoke.reject(error.localizedDescription)
                 } else {
@@ -113,6 +130,7 @@ class NativeShellPlugin: Plugin {
                 presented = controller.present(animated: true, completionHandler: completion)
             }
             if !presented {
+                self.printDelegate = nil
                 invoke.reject("Could not present the print dialog")
             }
         }

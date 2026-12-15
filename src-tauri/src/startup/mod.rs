@@ -159,6 +159,19 @@ pub fn remove_leftover_parts(directory: &Path) -> std::io::Result<usize> {
     Ok(removed)
 }
 
+/// What startup removes from the database folder before it opens the database. It never fails: a leftover that
+/// cannot be removed is reported and left for a later start or access.
+pub fn clean_startup_leftovers(directory: &Path) {
+    if let Err(error) = remove_leftover_parts(directory) {
+        eprintln!(
+            "could not remove unfinished restore files: {}",
+            error.kind()
+        );
+    }
+    // Superseded copies left by a crash between a commit and its cleanup (FR-037).
+    crate::backup::safety::settle_listed_records(directory);
+}
+
 fn run_with_paths_internal(
     database_path: &Path,
     app_log_dir: Option<&Path>,
@@ -166,12 +179,7 @@ fn run_with_paths_internal(
 ) -> Result<Db, StartupError> {
     if let Some(directory) = database_path.parent() {
         if directory.is_dir() {
-            if let Err(error) = remove_leftover_parts(directory) {
-                eprintln!(
-                    "could not remove unfinished restore files: {}",
-                    error.kind()
-                );
-            }
+            clean_startup_leftovers(directory);
         }
     }
     let result = run_database(database_path, inject_startup_fault);
@@ -590,7 +598,105 @@ mod database_existence_tests {
 
 #[cfg(test)]
 mod leftover_tests {
-    use super::remove_leftover_parts;
+    use std::fs;
+    use std::path::Path;
+
+    use super::{clean_startup_leftovers, remove_leftover_parts};
+
+    const GEN_1: &str = "safety-copy-0000000000000001.db";
+    const GEN_2: &str = "safety-copy-0000000000000002.db";
+
+    /// The copy file as the backup module writes it: its metadata table, with the list it supersedes.
+    fn write_copy_file(root: &Path, supersedes: Option<serde_json::Value>) {
+        let connection =
+            rusqlite::Connection::open(root.join("safety-copy.db")).expect("open copy");
+        connection
+            .execute_batch(
+                "CREATE TABLE _safety_copy_info (key TEXT PRIMARY KEY, value TEXT NOT NULL)",
+            )
+            .expect("create metadata");
+        let info = serde_json::json!({"createdAt": "2026-01-03T00:00:00.000Z", "appVersion": "t", "counts": {}});
+        connection
+            .execute(
+                "INSERT INTO _safety_copy_info (key, value) VALUES ('info', ?1)",
+                [info.to_string()],
+            )
+            .expect("write info");
+        if let Some(list) = supersedes {
+            connection
+                .execute(
+                    "INSERT INTO _safety_copy_info (key, value) VALUES ('supersedes', ?1)",
+                    [list.to_string()],
+                )
+                .expect("write list");
+        }
+    }
+
+    /// A slot record with the checksum the backup module expects: 16 hex digits, a newline, the JSON.
+    fn write_slot(root: &Path, index: usize, generation: &str, sequence: u64) {
+        let payload = serde_json::json!({
+            "createdAt": "2026-01-01T00:00:00.000Z",
+            "appVersion": "t",
+            "counts": {},
+            "generation": generation,
+            "sequence": sequence,
+        })
+        .to_string();
+        let checksum = payload
+            .bytes()
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+            });
+        let bytes = format!("{checksum:016x}\n{payload}");
+        fs::write(root.join(format!("safety-copy-slot-{index}.json")), bytes).expect("write slot");
+        fs::write(root.join(generation), b"not a database").expect("write generation");
+    }
+
+    fn test_root() -> std::path::PathBuf {
+        let root = std::env::temp_dir().join(format!("inventory-settle-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&root).expect("create test root");
+        root
+    }
+
+    #[test]
+    fn startup_removes_only_the_records_the_copy_file_lists() {
+        // Crash after the commit, before the cleanup: the copy file lists generation 1 and not generation 2.
+        let root = test_root();
+        write_copy_file(
+            &root,
+            Some(serde_json::json!([{"generation": GEN_1, "sequence": 1}])),
+        );
+        write_slot(&root, 0, GEN_1, 1);
+        write_slot(&root, 1, GEN_2, 2);
+
+        clean_startup_leftovers(&root);
+
+        assert!(
+            !root.join("safety-copy-slot-0.json").exists(),
+            "listed slot must go"
+        );
+        assert!(
+            !root.join(GEN_1).exists(),
+            "listed generation must go, without being validated"
+        );
+        for kept in ["safety-copy.db", "safety-copy-slot-1.json", GEN_2] {
+            assert!(root.join(kept).exists(), "{kept} must stay");
+        }
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn startup_keeps_everything_when_the_copy_file_lists_nothing() {
+        let root = test_root();
+        write_copy_file(&root, None);
+        write_slot(&root, 0, GEN_1, 1);
+
+        clean_startup_leftovers(&root);
+
+        assert!(root.join("safety-copy-slot-0.json").exists());
+        assert!(root.join(GEN_1).exists());
+        let _ = fs::remove_dir_all(root);
+    }
 
     #[test]
     fn startup_removes_only_unfinished_restore_and_safety_copy_parts() {

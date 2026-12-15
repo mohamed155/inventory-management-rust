@@ -9,7 +9,8 @@ use crate::error::{AppError, ErrorCode};
 
 fn table_names(connection: &Connection) -> Result<Vec<String>, AppError> {
     let mut statement = connection.prepare(
-        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name != '_applied_migrations' ORDER BY name",
+        // `_safety_copy_info` holds a safety copy's metadata; it is not data.
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name NOT IN ('_applied_migrations', '_safety_copy_info') ORDER BY name",
     )?;
     let rows = statement
         .query_map([], |row| row.get::<_, String>(0))?
@@ -17,7 +18,7 @@ fn table_names(connection: &Connection) -> Result<Vec<String>, AppError> {
     Ok(rows)
 }
 
-pub(crate) fn counts(
+pub fn counts(
     connection: &Connection,
 ) -> Result<std::collections::BTreeMap<String, i64>, AppError> {
     let mut counts = std::collections::BTreeMap::new();

@@ -1,6 +1,8 @@
 use std::fs::{self, File};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::MutexGuard;
+use std::thread;
 use std::time::Duration;
 
 use rusqlite::{Connection, OpenFlags};
@@ -17,12 +19,65 @@ use crate::error::{AppError, ErrorCode};
 #[cfg(feature = "fault-injection")]
 type ReauthorizationHook = Box<dyn FnOnce(&Connection) + Send>;
 
+/// Attempts for steps that can fail transiently on Windows, where antivirus, search indexing or backup
+/// software may hold the file for a moment (T112). They are spaced by `RETRY_DELAY`, about one second in all.
+#[doc(hidden)]
+pub const RETRY_ATTEMPTS: u32 = 10;
+const RETRY_DELAY: Duration = Duration::from_millis(100);
+
 #[derive(Clone, Debug, Serialize, Type)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum RestoreOutcome {
     Restored {
         counts: std::collections::BTreeMap<String, i64>,
     },
+}
+
+/// Test hooks for the restore path. Production always passes `Faults::default()`. `stop_after` ends the
+/// restore after a numbered step, `failing_reopens` makes that many opens of the live file fail, and
+/// `failing_renames` makes that many attempts of the promoting rename fail.
+#[doc(hidden)]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Faults {
+    pub stop_after: Option<u8>,
+    pub failing_reopens: u32,
+    pub failing_renames: u32,
+}
+
+/// Consumes one injected failure, if any are left.
+fn take_failure(remaining: &mut u32) -> bool {
+    if *remaining == 0 {
+        return false;
+    }
+    *remaining -= 1;
+    true
+}
+
+impl Faults {
+    fn stop_at(&self, step: u8) -> Result<(), AppError> {
+        if self.stop_after == Some(step) {
+            Err(restore_error())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn reopen_fails(&mut self) -> bool {
+        take_failure(&mut self.failing_reopens)
+    }
+
+    fn rename_fails(&mut self) -> bool {
+        take_failure(&mut self.failing_renames)
+    }
+}
+
+/// Where a restore that cannot finish sends the live database back to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Live {
+    /// The restored file is open again.
+    Target,
+    /// The restored file could not be opened, so the complete old data was put back.
+    RolledBack,
 }
 
 fn restore_error() -> AppError {
@@ -47,6 +102,29 @@ fn connection_for(path: &Path) -> Result<Connection, AppError> {
         .pragma_update(None, "foreign_keys", "ON")
         .map_err(|_| restore_error())?;
     Ok(connection)
+}
+
+/// The in-memory connection that holds the live slot while the file is swapped. It is read-only and
+/// has no tables, so any work through it fails instead of writing to memory (T112).
+fn placeholder_connection() -> Result<Connection, AppError> {
+    let connection = Connection::open_in_memory().map_err(|_| restore_error())?;
+    connection
+        .pragma_update(None, "query_only", "ON")
+        .map_err(|_| restore_error())?;
+    Ok(connection)
+}
+
+/// Folds the WAL into the main file, so the file alone holds the complete data before the handle closes.
+/// A checkpoint that another reader blocks is reported, so the restore stops before anything changes.
+fn checkpoint(connection: &Connection) -> Result<(), AppError> {
+    let busy: i64 = connection
+        .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |row| row.get(0))
+        .map_err(|_| restore_error())?;
+    if busy == 0 {
+        Ok(())
+    } else {
+        Err(restore_error())
+    }
 }
 
 fn table_exists(connection: &Connection, name: &str) -> Result<bool, AppError> {
@@ -120,18 +198,6 @@ fn validate_and_migrate(
     Ok(result_counts)
 }
 
-fn is_injected(step: u8, fault_after: Option<u8>) -> bool {
-    fault_after == Some(step)
-}
-
-fn inject(step: u8, fault_after: Option<u8>) -> Result<(), AppError> {
-    if is_injected(step, fault_after) {
-        Err(restore_error())
-    } else {
-        Ok(())
-    }
-}
-
 fn authorize_initial(db: &Db, admin: Option<&AdminCredentials>) -> Result<(), AppError> {
     let guard =
         db.0.lock()
@@ -139,9 +205,149 @@ fn authorize_initial(db: &Db, admin: Option<&AdminCredentials>) -> Result<(), Ap
     auth::check_admin(&guard, admin)
 }
 
-fn reopen_live(guard: &mut MutexGuard<'_, Connection>, path: &Path) -> Result<(), AppError> {
-    **guard = connection_for(path)?;
+/// Runs `attempt` up to `RETRY_ATTEMPTS` times, `RETRY_DELAY` apart, and returns the first success.
+fn with_retries<T>(mut attempt: impl FnMut() -> Result<T, AppError>) -> Result<T, AppError> {
+    let mut last = restore_error();
+    for index in 0..RETRY_ATTEMPTS {
+        if index > 0 {
+            thread::sleep(RETRY_DELAY);
+        }
+        match attempt() {
+            Ok(value) => return Ok(value),
+            Err(error) => last = error,
+        }
+    }
+    Err(last)
+}
+
+/// Deletes the WAL and shared-memory files next to `target`.
+fn remove_sidecar_files(target: &Path) -> Result<(), AppError> {
+    for sidecar in [
+        target.with_extension("db-wal"),
+        target.with_extension("db-shm"),
+    ] {
+        match fs::remove_file(sidecar) {
+            Ok(()) => {}
+            Err(error) if error.kind() == ErrorKind::NotFound => {}
+            Err(_) => return Err(restore_error()),
+        }
+    }
     Ok(())
+}
+
+/// Before the old file is replaced, its WAL must be empty. A WAL that still holds frames belongs to the
+/// old data, and would be replayed onto the new file.
+fn remove_sidecars(target: &Path) -> Result<(), AppError> {
+    let wal = target.with_extension("db-wal");
+    match fs::metadata(&wal) {
+        Ok(metadata) if metadata.len() > 0 => return Err(restore_error()),
+        Ok(_) => {}
+        Err(error) if error.kind() == ErrorKind::NotFound => {}
+        Err(_) => return Err(restore_error()),
+    }
+    remove_sidecar_files(target)
+}
+
+/// Moves the validated restore file into place. Before this returns `Ok`, the live path still holds
+/// the old database; after it, the live path holds the new one.
+fn promote(restore_path: &Path, target: &Path, faults: &mut Faults) -> Result<(), AppError> {
+    faults.stop_at(6)?;
+    remove_sidecars(target)?;
+    with_retries(|| {
+        if faults.rename_fails() {
+            return Err(restore_error());
+        }
+        fs::rename(restore_path, target).map_err(|_| restore_error())
+    })?;
+    // The new file is already in place. If this sync fails, a crash can only revert to the complete
+    // old file, so the error is not reported.
+    if let Some(parent) = target.parent() {
+        let _ = safety::sync_directory(parent);
+    }
+    Ok(())
+}
+
+fn open_live(target: &Path, faults: &mut Faults) -> Result<Connection, AppError> {
+    with_retries(|| {
+        if faults.reopen_fails() {
+            return Err(restore_error());
+        }
+        connection_for(target)
+    })
+}
+
+/// Puts `source` in place of `target`: copy it, flush it, then rename it over `target`. The rename is
+/// the only step that changes `target`, so a stop before it leaves the file as it was.
+fn install_copy(data_dir: &Path, source: &Path, target: &Path) -> Result<(), AppError> {
+    // The sidecars belong to the file being replaced. The copy is complete without them.
+    remove_sidecar_files(target)?;
+    let part = temp_restore_path(data_dir);
+    let result = copy_into_place(&part, source, target);
+    if result.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    result
+}
+
+fn copy_into_place(part: &Path, source: &Path, target: &Path) -> Result<(), AppError> {
+    fs::copy(source, part).map_err(|_| restore_error())?;
+    safety::sync_file(part)?;
+    with_retries(|| fs::rename(part, target).map_err(|_| restore_error()))?;
+    if let Some(parent) = target.parent() {
+        let _ = safety::sync_directory(parent);
+    }
+    Ok(())
+}
+
+/// Opens the live file again and puts it in the guard. If the promoted file cannot be opened, the
+/// complete old data (`rollback`) is installed in its place and opened instead (T112). Only when that
+/// fails too does the guard keep the read-only placeholder, which rejects all work.
+fn reinstall_live(
+    guard: &mut MutexGuard<'_, Connection>,
+    target: &Path,
+    data_dir: &Path,
+    rollback: &Path,
+    faults: &mut Faults,
+) -> Result<Live, AppError> {
+    if let Ok(connection) = open_live(target, faults) {
+        **guard = connection;
+        return Ok(Live::Target);
+    }
+    install_copy(data_dir, rollback, target)?;
+    **guard = open_live(target, faults)?;
+    Ok(Live::RolledBack)
+}
+
+/// The complete old data, kept until the swap is over: a private snapshot of the live database, taken
+/// under the same lock as the safety copy. It has no metadata table, and no concurrent publication can
+/// remove it.
+struct Rollback {
+    source: PathBuf,
+}
+
+impl Rollback {
+    /// Publishes the safety copy when the live database holds data (FR-037), then takes the snapshot.
+    fn prepare(connection: &Connection, data_dir: &Path) -> Result<Self, AppError> {
+        if safety::has_data(connection)? {
+            safety::create_safety_copy(connection, data_dir, env!("CARGO_PKG_VERSION"))?;
+        }
+        let path = data_dir.join(format!("restore-rollback-{}.db.part", uuid::Uuid::new_v4()));
+        let made = connection
+            .execute("VACUUM INTO ?1", [path.to_string_lossy().as_ref()])
+            .map_err(|_| restore_error())
+            .and_then(|_| safety::sync_file(&path));
+        if let Err(error) = made {
+            let _ = fs::remove_file(&path);
+            return Err(error);
+        }
+        Ok(Self { source: path })
+    }
+}
+
+impl Drop for Rollback {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.source);
+    }
 }
 
 fn swap_database(
@@ -149,7 +355,7 @@ fn swap_database(
     data_dir: &Path,
     restore_path: &Path,
     admin: Option<&AdminCredentials>,
-    fault_after: Option<u8>,
+    faults: &mut Faults,
     #[cfg(feature = "fault-injection")] before_authorization: Option<ReauthorizationHook>,
 ) -> Result<(), AppError> {
     let target = app_db_path(data_dir);
@@ -161,40 +367,30 @@ fn swap_database(
         before_authorization(&guard);
     }
     auth::check_admin(&guard, admin)?;
-    if safety::has_data(&guard)? {
-        safety::create_safety_copy(&guard, data_dir, env!("CARGO_PKG_VERSION"))?;
-    }
-    inject(5, fault_after)?;
+    let rollback = Rollback::prepare(&guard, data_dir)?;
+    faults.stop_at(5)?;
+    checkpoint(&guard)?;
+    // The restored file must be on disk before the rename makes it the database.
+    safety::sync_file(restore_path)?;
 
-    let placeholder = Connection::open_in_memory().map_err(|_| restore_error())?;
-    let old = std::mem::replace(&mut *guard, placeholder);
-    drop(old);
-    if is_injected(6, fault_after) {
-        reopen_live(&mut guard, &target)?;
+    // From here until `reinstall_live` returns, the guard holds the placeholder. The promotion result
+    // is kept and returned only after the live file has been reinstalled.
+    let placeholder = placeholder_connection()?;
+    drop(std::mem::replace(&mut *guard, placeholder));
+    let promotion = promote(restore_path, &target, faults);
+    let live = reinstall_live(
+        &mut guard,
+        &target,
+        data_dir,
+        rollback.source.as_path(),
+        faults,
+    )?;
+    promotion?;
+    if live == Live::RolledBack {
+        // The old data is live again, so the restore did not happen and must be reported as failed.
         return Err(restore_error());
     }
-
-    if let Err(_error) = fs::rename(restore_path, &target) {
-        reopen_live(&mut guard, &target)?;
-        return Err(restore_error());
-    }
-    for sidecar in [
-        target.with_extension("db-wal"),
-        target.with_extension("db-shm"),
-    ] {
-        match fs::remove_file(sidecar) {
-            Ok(()) => {}
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => {}
-        }
-    }
-    if let Some(parent) = target.parent() {
-        if let Ok(directory) = File::open(parent) {
-            let _ = directory.sync_all();
-        }
-    }
-    reopen_live(&mut guard, &target)?;
-    inject(7, fault_after)
+    faults.stop_at(7)
 }
 
 fn prepare_and_swap(
@@ -203,19 +399,19 @@ fn prepare_and_swap(
     restore_path: &Path,
     manifest: Option<&BackupManifest>,
     admin: Option<&AdminCredentials>,
-    fault_after: Option<u8>,
+    mut faults: Faults,
     #[cfg(feature = "fault-injection")] before_authorization: Option<ReauthorizationHook>,
 ) -> Result<RestoreOutcome, AppError> {
     let result = (|| {
         let counts = validate_and_migrate(restore_path, manifest)?;
-        inject(3, fault_after)?;
-        inject(4, fault_after)?;
+        faults.stop_at(3)?;
+        faults.stop_at(4)?;
         swap_database(
             db,
             data_dir,
             restore_path,
             admin,
-            fault_after,
+            &mut faults,
             #[cfg(feature = "fault-injection")]
             before_authorization,
         )?;
@@ -233,7 +429,7 @@ fn restore_from_inner(
     backup_path: &Path,
     backup_password: &str,
     admin: Option<&AdminCredentials>,
-    fault_after: Option<u8>,
+    faults: Faults,
 ) -> Result<RestoreOutcome, AppError> {
     authorize_initial(db, admin)?;
     fs::create_dir_all(data_dir).map_err(|_| restore_error())?;
@@ -248,7 +444,7 @@ fn restore_from_inner(
             return Err(error);
         }
     };
-    if let Err(error) = inject(2, fault_after) {
+    if let Err(error) = faults.stop_at(2) {
         let _ = fs::remove_file(&restore_path);
         return Err(error);
     }
@@ -258,7 +454,7 @@ fn restore_from_inner(
         &restore_path,
         Some(&manifest),
         admin,
-        fault_after,
+        faults,
         #[cfg(feature = "fault-injection")]
         None,
     )
@@ -272,7 +468,14 @@ pub fn restore_from(
     backup_password: &str,
     admin: Option<&AdminCredentials>,
 ) -> Result<RestoreOutcome, AppError> {
-    restore_from_inner(db, data_dir, backup_path, backup_password, admin, None)
+    restore_from_inner(
+        db,
+        data_dir,
+        backup_path,
+        backup_password,
+        admin,
+        Faults::default(),
+    )
 }
 
 #[cfg(feature = "fault-injection")]
@@ -284,14 +487,30 @@ pub fn restore_from_with_fault(
     admin: Option<&AdminCredentials>,
     stop_after_step: u8,
 ) -> Result<RestoreOutcome, AppError> {
-    restore_from_inner(
+    restore_from_with_faults(
         db,
         data_dir,
         backup_path,
         backup_password,
         admin,
-        Some(stop_after_step),
+        Faults {
+            stop_after: Some(stop_after_step),
+            ..Faults::default()
+        },
     )
+}
+
+/// Test hook: a restore with the given injected failures.
+#[cfg(feature = "fault-injection")]
+pub fn restore_from_with_faults(
+    db: &Db,
+    data_dir: &Path,
+    backup_path: &Path,
+    backup_password: &str,
+    admin: Option<&AdminCredentials>,
+    faults: Faults,
+) -> Result<RestoreOutcome, AppError> {
+    restore_from_inner(db, data_dir, backup_path, backup_password, admin, faults)
 }
 
 #[cfg(feature = "fault-injection")]
@@ -322,7 +541,7 @@ pub fn restore_from_with_reauthorization_hook(
         &restore_path,
         Some(&manifest),
         Some(admin),
-        None,
+        Faults::default(),
         Some(before_authorization),
     )
 }
@@ -333,16 +552,22 @@ pub(crate) fn restore_safety_database(
     admin: &AdminCredentials,
 ) -> Result<RestoreOutcome, AppError> {
     authorize_initial(db, Some(admin))?;
-    let saved_db = data_dir.join("safety-copy.db");
+    // Copy the committed safety copy first: the swap below replaces the database with it, so its metadata
+    // table is removed from the private copy. The copy is taken under the safety-copy lock.
     let restore_path = temp_restore_path(data_dir);
-    fs::copy(&saved_db, &restore_path).map_err(|_| restore_error())?;
+    let copied = safety::copy_current_database(data_dir, &restore_path)
+        .and_then(|()| safety::strip_metadata(&restore_path));
+    if let Err(error) = copied {
+        let _ = fs::remove_file(&restore_path);
+        return Err(error);
+    }
     prepare_and_swap(
         db,
         data_dir,
         &restore_path,
         None,
         Some(admin),
-        None,
+        Faults::default(),
         #[cfg(feature = "fault-injection")]
         None,
     )

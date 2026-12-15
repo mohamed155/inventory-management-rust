@@ -32,6 +32,7 @@ export default {
   'settings.lockTimeMinutes': '{{count}} دقيقة',
   'menu.open': 'القائمة',
   'menu.close': 'إغلاق القائمة',
+  'dialog.close': 'إغلاق',
   'backup.title': 'النسخ الاحتياطي والاستعادة',
   'backup.password': 'كلمة مرور النسخة الاحتياطية',
   'backup.confirmPassword': 'تأكيد كلمة مرور النسخة الاحتياطية',
