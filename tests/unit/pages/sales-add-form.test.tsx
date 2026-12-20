@@ -61,6 +61,9 @@ const addSale = async () => {
 const choose = async (label: string, option: string) => {
   fireEvent.click(field(label).getByRole('combobox'));
   fireEvent.click(await screen.findByRole('option', { name: new RegExp(option) }));
+  // The closing list hands focus back to its button on a timer. Wait for it, or that late focus
+  // change dismisses the next list the test opens.
+  await waitFor(() => expect(document.activeElement).toBe(field(label).getByRole('combobox')));
 };
 
 const fillSale = async () => {

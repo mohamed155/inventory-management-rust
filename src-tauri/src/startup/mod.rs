@@ -1,3 +1,7 @@
+// `StartupError` reaches clippy's 128-byte limit only on Windows, where paths are larger. It is returned
+// once, on the way to the startup failure dialog, so its size does not matter.
+#![allow(clippy::result_large_err)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;

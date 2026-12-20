@@ -19,7 +19,7 @@
 //!   cannot be flushed there, so `sync_directory` does nothing. None of this has been run on Windows; the
 //!   CI job runs the tests but not a power cut.
 
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, OpenOptions};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
@@ -78,7 +78,7 @@ fn stop_at(stop_after: Option<u8>, step: u8) -> Result<(), AppError> {
 pub(crate) fn sync_directory(data_dir: &Path) -> Result<(), AppError> {
     #[cfg(unix)]
     {
-        File::open(data_dir)
+        std::fs::File::open(data_dir)
             .and_then(|directory| directory.sync_all())
             .map_err(failed)
     }
