@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfirmProvider } from '@/context/confirm-context.tsx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -18,6 +18,12 @@ vi.mock('@/components/dialogs/inventory-dialog.tsx', () => ({
     <button onClick={() => onClose({ name: 'New batch', quantity: 3, isExpirable: false })}>Submit create</button>
     <button onClick={() => onClose({ id: 'batch-1', productId: 'product-1', quantity: 3, isExpirable: false })}>Submit update</button>
   </div> : null,
+}));
+
+const mobile = vi.hoisted(() => ({ value: true }));
+vi.mock('@/lib/backend.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/lib/backend.ts')>()),
+  isMobilePlatform: () => mobile.value,
 }));
 
 import { BackendError } from '@/lib/backend-errors.ts';
@@ -76,6 +82,35 @@ describe('Inventory batch error handling', () => {
     await waitFor(() => expect(products.deleteProductBatch).toHaveBeenCalledWith('batch-1'));
     await waitFor(() => expect(products.getAllProductBatchesPaginated).toHaveBeenCalledTimes(2));
     expect(toast.error).toHaveBeenCalledWith(expect.any(String));
+    queryClient.clear();
+  });
+});
+
+describe('Inventory expiry labels on resume', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+  });
+
+  it('recomputes the days-left label when the phone resumes on a new day', async () => {
+    mobile.value = true;
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date(2026, 0, 10, 12));
+    products.getAllProductBatchesPaginated.mockResolvedValue({
+      total: 1,
+      data: [{ id: 'batch-1', productId: 'product-1', name: 'Milk', description: null, unitPrice: 2, isExpirable: true, inventoryId: 'inventory-1', updatedAt: new Date(), quantity: 2, productionDate: null, expirationDate: new Date(2026, 0, 13), createdAt: new Date(), totalQuantity: 2 }],
+    });
+    const queryClient = createAppQueryClient();
+    render(<QueryClientProvider client={queryClient}><ConfirmProvider><Inventory /></ConfirmProvider></QueryClientProvider>);
+    expect(await screen.findByText(/\(2 days\)/)).toBeTruthy();
+
+    vi.setSystemTime(new Date(2026, 0, 11, 12));
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+
+    expect(await screen.findByText(/\(1 days\)/)).toBeTruthy();
+    expect(screen.queryByText(/\(2 days\)/)).toBeNull();
+    expect(products.getAllProductBatchesPaginated).toHaveBeenCalledTimes(1);
     queryClient.clear();
   });
 });

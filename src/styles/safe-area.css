@@ -1,0 +1,44 @@
+/* Respect device cutouts while keeping spacing logical for both text directions. */
+.app-safe-area {
+  padding-inline-start: env(safe-area-inset-left, 0px);
+  padding-inline-end: env(safe-area-inset-right, 0px);
+}
+
+:dir(rtl) .app-safe-area {
+  padding-inline-start: env(safe-area-inset-right, 0px);
+  padding-inline-end: env(safe-area-inset-left, 0px);
+}
+
+.safe-area-top { padding-block-start: env(safe-area-inset-top, 0px); }
+.safe-area-bottom { padding-block-end: env(safe-area-inset-bottom, 0px); }
+
+.mobile-nav-drawer,
+.mobile-dialog-content {
+  padding-inline-start: max(1rem, env(safe-area-inset-left, 0px));
+  padding-inline-end: max(1rem, env(safe-area-inset-right, 0px));
+}
+
+.mobile-nav-drawer {
+  padding-block-start: max(1rem, env(safe-area-inset-top, 0px));
+  padding-block-end: max(1rem, env(safe-area-inset-bottom, 0px));
+}
+
+:dir(rtl) .mobile-nav-drawer,
+:dir(rtl) .mobile-dialog-content {
+  padding-inline-start: max(1rem, env(safe-area-inset-right, 0px));
+  padding-inline-end: max(1rem, env(safe-area-inset-left, 0px));
+}
+
+@media (max-width: 767px) {
+  .mobile-dialog-content { padding-block-end: 0; }
+  .mobile-dialog-content [data-slot="dialog-footer"] {
+    padding-block-end: max(1rem, env(safe-area-inset-bottom, 0px));
+  }
+  .toaster {
+    inset-inline-end: max(1rem, env(safe-area-inset-right, 0px));
+    inset-block-start: max(1rem, env(safe-area-inset-top, 0px));
+  }
+  :dir(rtl) .toaster {
+    inset-inline-end: max(1rem, env(safe-area-inset-left, 0px));
+  }
+}

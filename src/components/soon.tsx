@@ -12,7 +12,7 @@ const Soon = ({ children }: Props) => {
   return (
     <div className="w-full h-full relative">
       <div className="w-full h-full rounded-xl">{children}</div>
-      <div className="absolute glass rounded-xl left-0 top-0 w-full h-full flex justify-center items-center flex-col">
+      <div className="absolute glass rounded-xl start-0 top-0 w-full h-full flex justify-center items-center flex-col">
         <Timer className="text-white text-shadow-md mb-4" size={'80px'} />
         <h5 className="text-white text-shadow-md">
           {t('This feature will be available soon!')}

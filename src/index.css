@@ -1,11 +1,14 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "./styles/globals.css";
+@import "./styles/print.css";
+@import "./styles/safe-area.css";
 
 /* components */
 @import "./styles/components/window-controls.css";
 @import "./styles/components/pagination.css";
 @import "./styles/components/panel.css";
+@import "./styles/components/mobile-nav.css";
 
 /* Utils */
 @import "./styles/utils/glass.css";
@@ -124,7 +127,19 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Full height down to #root, so h-full layouts fill the screen and scroll inside themselves. Phones
+     have no window frame to give them a height. */
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
   body {
     @apply bg-background text-foreground;
+  }
+  /* Desktop only: the native window is transparent and the window frame draws the rounded shape. */
+  html.desktop-frame,
+  html.desktop-frame body {
+    background: transparent;
   }
 }

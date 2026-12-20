@@ -5,7 +5,9 @@ node_modules/
 dist/
 coverage/
 *.tsbuildinfo
-src-tauri/gen/
+src-tauri/gen/*
+!src-tauri/gen/apple/
+!src-tauri/gen/android/
 
 # Prisma types (dev-only type generator, research R14)
 /generated/
@@ -35,3 +37,20 @@ Thumbs.db
 
 # Parallel agent worktrees
 .worktrees/
+
+# Mobile signing material (spec 009 FR-034): never committed
+*.jks
+*.keystore
+*.p12
+*.mobileprovision
+AuthKey_*.p8
+src-tauri/gen/android/keystore.properties
+
+# Local Tauri plugin API copied by the iOS build
+src-tauri/plugins/native-shell/.tauri/
+src-tauri/plugins/native-shell/ios/.build/
+src-tauri/gen/apple/Pods/
+src-tauri/gen/apple/assets/*
+src-tauri/plugins/native-shell/android/.tauri/
+src-tauri/plugins/native-shell/android/build/
+src-tauri/plugins/native-shell/android/.gradle/

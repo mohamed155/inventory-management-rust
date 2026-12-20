@@ -10,9 +10,10 @@ import { useIsRTL } from '@/hooks/is-rtl.hook.ts';
 import { cn } from '@/lib/utils';
 
 function Pagination({ className, ...props }: React.ComponentProps<'nav'>) {
+  const { t } = useTranslation();
   return (
     <nav
-      aria-label="pagination"
+      aria-label={t('pagination.label')}
       data-slot="pagination"
       className={cn('mx-auto flex w-full justify-center', className)}
       {...props}
@@ -58,6 +59,7 @@ function PaginationLink({
           variant: isActive ? 'outline' : 'ghost',
           size,
         }),
+        'pointer-coarse:min-h-11 pointer-coarse:min-w-11',
         className,
       )}
       {...props}
@@ -74,9 +76,9 @@ function PaginationPrevious({
 
   return (
     <PaginationLink
-      aria-label="Go to previous page"
+      aria-label={t('pagination.previousPage')}
       size="default"
-      className={cn('gap-1 px-2.5 sm:pl-2.5', className)}
+      className={cn('gap-1 px-2.5 sm:ps-2.5', className)}
       {...props}
     >
       {isRtl ? <ChevronRightIcon /> : <ChevronLeftIcon />}
@@ -94,9 +96,9 @@ function PaginationNext({
 
   return (
     <PaginationLink
-      aria-label="Go to next page"
+      aria-label={t('pagination.nextPage')}
       size="default"
-      className={cn('gap-1 px-2.5 sm:pr-2.5', className)}
+      className={cn('gap-1 px-2.5 sm:pe-2.5', className)}
       {...props}
     >
       <span className="hidden sm:block">{t('Next')}</span>
@@ -109,6 +111,7 @@ function PaginationEllipsis({
   className,
   ...props
 }: React.ComponentProps<'span'>) {
+  const { t } = useTranslation();
   return (
     <span
       aria-hidden
@@ -117,7 +120,7 @@ function PaginationEllipsis({
       {...props}
     >
       <MoreHorizontalIcon className="size-4" />
-      <span className="sr-only">More pages</span>
+      <span className="sr-only">{t('pagination.morePages')}</span>
     </span>
   );
 }

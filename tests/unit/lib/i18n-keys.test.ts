@@ -25,6 +25,15 @@ describe('i18n translation key coverage', () => {
     expect(missingKeys).toEqual([]);
   });
 
+  it('every Arabic key exists in the English locale', () => {
+    const arKeys = collectKeys(ar as unknown as Record<string, unknown>);
+    const enKeys = new Set(collectKeys(en as unknown as Record<string, unknown>));
+
+    const missingKeys = arKeys.filter((key) => !enKeys.has(key));
+
+    expect(missingKeys).toEqual([]);
+  });
+
   it.each([
     'Failed to delete purchase',
     'Failed to load purchase',

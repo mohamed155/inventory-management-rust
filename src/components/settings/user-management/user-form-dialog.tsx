@@ -30,6 +30,7 @@ import {
 } from '@/components/ui/select.tsx';
 import type { CurrentUser, UserRole } from '@/models/user.ts';
 import { createUser, updateUser } from '@/services/auth.ts';
+import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
 
 type UserFormDialogProps = {
   open: boolean;
@@ -124,14 +125,12 @@ function UserFormDialog({
     }
   };
 
-  const openChange = (isOpen: boolean) => {
-    if (!isOpen) onClose();
-  };
+  const openChange = useUnsavedGuard(form, onClose);
 
   return (
     <Dialog open={open} onOpenChange={openChange}>
       <form onSubmit={form.handleSubmit(onSubmit)}>
-        <DialogContent>
+        <DialogContent data-form-dialog>
           <DialogHeader>
             <DialogTitle>
               {isEdit ? t('Edit User') : t('Create User')}

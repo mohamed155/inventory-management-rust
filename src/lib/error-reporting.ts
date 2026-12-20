@@ -1,5 +1,7 @@
 import type { ErrorEvent, EventHint } from '@sentry/react';
+import { captureException } from '@sentry/react';
 import { isBackendErrorCode } from './backend-errors.ts';
+import { isMobileEnv, type PlatformEnvironment } from './platform-env.ts';
 
 const rewriteUserProfilePath = (path: string) =>
   path.replace(/C:\\Users\\[^\\]+\\/gi, 'C:\\Users\\<user>\\');
@@ -111,14 +113,14 @@ export const reportingOptions = (
   };
 };
 
-type ReportingEnvironment = {
+type ReportingEnvironment = PlatformEnvironment & {
   PROD: boolean;
   VITE_SENTRY_DSN?: string;
 };
 
-export const shouldInitReporting = (
-  env: ReportingEnvironment,
-) => env.PROD && Boolean(env.VITE_SENTRY_DSN?.trim());
+// Spec 009 research R1: reporting is off on phones in this spec, which use no network.
+export const shouldInitReporting = (env: ReportingEnvironment) =>
+  env.PROD && Boolean(env.VITE_SENTRY_DSN?.trim()) && !isMobileEnv(env);
 
 /**
  * Quickstart section 5.1: throws one error that carries SC-005's sample customer data, so the maintainer
@@ -131,4 +133,10 @@ export const throwReportTestError = (): void => {
       'Sample Person +1-555-0100 12 Sample Street sample-user sample-password 1234.56 C:\\Users\\Sample Person\\AppData\\Roaming\\app.db',
     );
   }, 0);
+};
+
+export const reportPrintFailure = (): void => {
+  captureException(new Error('print failed'), {
+    tags: { error_code: 'PRINT_START_FAILED' },
+  });
 };

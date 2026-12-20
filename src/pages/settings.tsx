@@ -1,11 +1,14 @@
 import { Settings as SettingsIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ColorSwatch } from '@/components/color-swatch.tsx';
 import UserManagement from '@/components/settings/user-management/user-management.tsx';
+import BackupSection from '@/components/settings/backup-section.tsx';
 import { ArithmeticInput } from '@/components/ui/arithmetic-input.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Field, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input.tsx';
+import { isMobilePlatform } from '@/lib/backend.ts';
 import {
   Select,
   SelectContent,
@@ -17,6 +20,7 @@ import { useCurrentLang } from '@/store/lang.store.ts';
 import {
   type CurrencyCode,
   type DateFormatPattern,
+  type LockMinutes,
   type PurchaseSaleEditMode,
   useCurrentSettings,
 } from '@/store/settings.store.ts';
@@ -28,6 +32,36 @@ const DATE_FORMATS: { value: DateFormatPattern; label: string }[] = [
   { value: 'MM/dd/yyyy', label: 'MM/DD/YYYY' },
   { value: 'yyyy-MM-dd', label: 'YYYY-MM-DD' },
 ];
+
+// Plain whole-number field for phones: numeric keypad, no arithmetic operator bar.
+// Reports NaN for an empty or invalid entry so the caller shows its error.
+function WholeNumberInput({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+
+  useEffect(() => {
+    setText((current) => (Number(current) === value ? current : String(value)));
+  }, [value]);
+
+  return (
+    <Input
+      type="number"
+      inputMode="numeric"
+      min={1}
+      step={1}
+      value={text}
+      onChange={(event) => {
+        setText(event.target.value);
+        onChange(event.target.value === '' ? Number.NaN : Number(event.target.value));
+      }}
+    />
+  );
+}
 
 function Settings() {
   const { t } = useTranslation();
@@ -44,6 +78,7 @@ function Settings() {
   const purchaseSaleEditMode = useCurrentSettings(
     (s) => s.purchaseSaleEditMode,
   );
+  const lockMinutes = useCurrentSettings((s) => s.lockMinutes);
   const setPrimaryColor = useCurrentSettings((s) => s.setPrimaryColor);
   const setCurrency = useCurrentSettings((s) => s.setCurrency);
   const setDateFormat = useCurrentSettings((s) => s.setDateFormat);
@@ -56,13 +91,19 @@ function Settings() {
   const setPurchaseSaleEditMode = useCurrentSettings(
     (s) => s.setPurchaseSaleEditMode,
   );
+  const setLockMinutes = useCurrentSettings((s) => s.setLockMinutes);
   const resetSettings = useCurrentSettings((s) => s.resetSettings);
 
   const [expiryError, setExpiryError] = useState('');
   const [stockError, setStockError] = useState('');
+  const mobile = isMobilePlatform();
+  // On phones every control spans the card; desktop keeps the fixed 12.5rem width.
+  const fieldWidth = mobile ? 'w-full' : 'w-50';
+  const triggerWidth = mobile ? 'w-full' : undefined;
 
   function handleExpiryChange(n: number) {
-    if (n < 1) setExpiryError(t('Must be at least 1'));
+    if (!Number.isFinite(n)) setExpiryError(t('number.invalid'));
+    else if (n < 1) setExpiryError(t('Must be at least 1'));
     else {
       setExpiryError('');
       setExpiryWarningDays(n);
@@ -70,7 +111,8 @@ function Settings() {
   }
 
   function handleStockChange(n: number) {
-    if (n < 1) setStockError(t('Must be at least 1'));
+    if (!Number.isFinite(n)) setStockError(t('number.invalid'));
+    else if (n < 1) setStockError(t('Must be at least 1'));
     else {
       setStockError('');
       setLowStockThreshold(n);
@@ -98,10 +140,10 @@ function Settings() {
       <div className="flex flex-col gap-4 bg-white rounded-lg p-4 border border-solid">
         <h5>{t('General Settings')}</h5>
         <div className="flex flex-wrap gap-4">
-          <Field className="w-50">
+          <Field className={fieldWidth}>
             <FieldLabel>{t('Language')}</FieldLabel>
             <Select value={currentLang} onValueChange={setCurrentLang}>
-              <SelectTrigger>
+              <SelectTrigger className={triggerWidth}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -110,10 +152,10 @@ function Settings() {
               </SelectContent>
             </Select>
           </Field>
-          <Field className="w-50">
+          <Field className={fieldWidth}>
             <FieldLabel>{t('Currency')}</FieldLabel>
             <Select value={currency} onValueChange={setCurrency}>
-              <SelectTrigger>
+              <SelectTrigger className={triggerWidth}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -125,10 +167,10 @@ function Settings() {
               </SelectContent>
             </Select>
           </Field>
-          <Field className="w-50">
+          <Field className={fieldWidth}>
             <FieldLabel>{t('Date Format')}</FieldLabel>
             <Select value={dateFormat} onValueChange={setDateFormat}>
-              <SelectTrigger>
+              <SelectTrigger className={triggerWidth}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -141,7 +183,7 @@ function Settings() {
             </Select>
           </Field>
           {currentUser?.role === 'admin' && (
-            <Field className="w-50">
+            <Field className={fieldWidth}>
               <FieldLabel>{t('Edit Mode')}</FieldLabel>
               <Select
                 value={purchaseSaleEditMode}
@@ -149,7 +191,7 @@ function Settings() {
                   setPurchaseSaleEditMode(value as PurchaseSaleEditMode)
                 }
               >
-                <SelectTrigger>
+                <SelectTrigger className={triggerWidth}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -157,6 +199,24 @@ function Settings() {
                     {t('Payment only')}
                   </SelectItem>
                   <SelectItem value="fullEdit">{t('Full record')}</SelectItem>
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+          {mobile && (
+            <Field className={fieldWidth}>
+              <FieldLabel>{t('settings.lockTime')}</FieldLabel>
+              <Select
+                value={String(lockMinutes)}
+                onValueChange={(value) => setLockMinutes(Number(value) as LockMinutes)}
+              >
+                <SelectTrigger className={triggerWidth}><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {([1, 5, 15, 30, 60] as const).map((minutes) => (
+                    <SelectItem key={minutes} value={String(minutes)}>
+                      {t('settings.lockTimeMinutes', { count: minutes })}
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </Field>
@@ -177,22 +237,36 @@ function Settings() {
       <div className="flex flex-col gap-4 bg-white rounded-lg p-4 border border-solid">
         <h5>{t('Dashboard Alerts')}</h5>
         <div className="flex flex-wrap gap-4">
-          <Field className="w-50">
+          <Field className={fieldWidth}>
             <FieldLabel>{t('Expiry Warning (days)')}</FieldLabel>
-            <ArithmeticInput
-              value={expiryWarningDays}
-              onChange={handleExpiryChange}
-            />
+            {mobile ? (
+              <WholeNumberInput
+                value={expiryWarningDays}
+                onChange={handleExpiryChange}
+              />
+            ) : (
+              <ArithmeticInput
+                value={expiryWarningDays}
+                onChange={handleExpiryChange}
+              />
+            )}
             {expiryError && (
               <p className="text-xs text-destructive mt-1">{expiryError}</p>
             )}
           </Field>
-          <Field className="w-50">
+          <Field className={fieldWidth}>
             <FieldLabel>{t('Low Stock Threshold (units)')}</FieldLabel>
-            <ArithmeticInput
-              value={lowStockThreshold}
-              onChange={handleStockChange}
-            />
+            {mobile ? (
+              <WholeNumberInput
+                value={lowStockThreshold}
+                onChange={handleStockChange}
+              />
+            ) : (
+              <ArithmeticInput
+                value={lowStockThreshold}
+                onChange={handleStockChange}
+              />
+            )}
             {stockError && (
               <p className="text-xs text-destructive mt-1">{stockError}</p>
             )}
@@ -200,7 +274,12 @@ function Settings() {
         </div>
       </div>
 
-      {currentUser?.role === 'admin' && <UserManagement />}
+      {currentUser?.role === 'admin' && (
+        <>
+          <BackupSection />
+          <UserManagement />
+        </>
+      )}
     </div>
   );
 }

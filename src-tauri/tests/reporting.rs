@@ -147,7 +147,15 @@ fn only_database_internal_and_busy_errors_are_reported() {
             | ErrorCode::UserHasRecords
             | ErrorCode::NotFound
             | ErrorCode::NotImplemented
-            | ErrorCode::InvalidDashboardSetting => false,
+            | ErrorCode::InvalidDashboardSetting
+            | ErrorCode::NotSupported
+            | ErrorCode::NotAdmin
+            | ErrorCode::BackupPasswordTooShort
+            | ErrorCode::BackupWrongPassword
+            | ErrorCode::BackupDamaged
+            | ErrorCode::BackupTooNew
+            | ErrorCode::BackupWriteFailed
+            | ErrorCode::RestoreFailed => false,
         }
     }
 
@@ -173,6 +181,14 @@ fn only_database_internal_and_busy_errors_are_reported() {
         ErrorCode::DbBusy,
         ErrorCode::Database,
         ErrorCode::InvalidDashboardSetting,
+        ErrorCode::NotSupported,
+        ErrorCode::NotAdmin,
+        ErrorCode::BackupPasswordTooShort,
+        ErrorCode::BackupWrongPassword,
+        ErrorCode::BackupDamaged,
+        ErrorCode::BackupTooNew,
+        ErrorCode::BackupWriteFailed,
+        ErrorCode::RestoreFailed,
         ErrorCode::Internal,
     ] {
         assert_eq!(code.is_reported(), expected_reported(code), "{code:?}");

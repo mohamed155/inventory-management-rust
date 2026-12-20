@@ -2,8 +2,9 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
+// A Windows checkout has CRLF line endings; the patterns below expect LF.
 const read = (name: string) =>
-  readFileSync(join(process.cwd(), '.github/workflows', name), 'utf8');
+  readFileSync(join(process.cwd(), '.github/workflows', name), 'utf8').replace(/\r\n/g, '\n');
 const release = read('release.yml');
 const ci = read('ci.yml');
 

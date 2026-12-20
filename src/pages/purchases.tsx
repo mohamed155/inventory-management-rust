@@ -195,11 +195,13 @@ function Purchases() {
         cell: (info) => formatDate(info.getValue() as Date, dateFormat),
         meta: {
           filterVariant: 'date',
+          mobile: 'primary',
         },
       },
       {
         accessorKey: 'providerName',
         header: () => t('Provider'),
+        meta: { mobile: 'primary' },
       },
       {
         accessorKey: 'itemsCount',
@@ -210,6 +212,7 @@ function Purchases() {
         accessorKey: 'totalCost',
         header: () => t('Total Cost'),
         cell: (info) => `${info.getValue()} ${t(currency)}`,
+        meta: { mobile: 'primary' },
       },
       {
         accessorKey: 'paidAmount',
@@ -220,6 +223,7 @@ function Purchases() {
         accessorKey: 'remainingCost',
         header: () => t('Remaining'),
         cell: (info) => `${info.getValue()} ${t(currency)}`,
+        meta: { mobile: 'primary' },
       },
       {
         id: 'status',
@@ -236,6 +240,7 @@ function Purchases() {
         meta: {
           filterVariant: 'select',
           selectOptions: [t('all'), t('Paid'), t('Partial')],
+          mobile: 'primary',
         },
       },
       {
@@ -379,7 +384,7 @@ function Purchases() {
         <div className="flex items-center gap-2">
           <Button
             variant={showFilters ? 'outline' : 'default'}
-            className="border-primary border-2"
+            className="border-primary border-2 max-md:hidden"
             onClick={() => setShowFilters(!showFilters)}
           >
             {showFilters ? <FunnelX /> : <Funnel />}

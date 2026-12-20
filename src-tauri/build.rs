@@ -3,6 +3,12 @@ use std::io;
 use std::path::Path;
 
 fn main() -> io::Result<()> {
+    // NDK r27 otherwise aligns the shared library to 4 KiB, forcing compatibility
+    // mode on Android devices with 16 KiB pages.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        println!("cargo:rustc-link-arg-cdylib=-Wl,-z,max-page-size=16384");
+    }
+
     let manifest_path = std::env::var("CARGO_MANIFEST_DIR").map_err(io::Error::other)?;
     let manifest_dir = Path::new(&manifest_path);
     let migrations_dir = manifest_dir.join("migrations");
@@ -100,6 +106,9 @@ fn main() -> io::Result<()> {
             "platform",
             "is_maximized",
             "restore_window",
+            "leave_app",
+            "print_webview",
+            "startup_status",
             "take_preferences_import",
             "confirm_preferences_import",
             "get_old_app_status",
@@ -107,6 +116,11 @@ fn main() -> io::Result<()> {
             "get_update_status",
             "download_update",
             "install_update",
+            "export_backup",
+            "restore_backup",
+            "get_safety_copy",
+            "restore_safety_copy",
+            "delete_safety_copy",
         ]),
     ))
     .map_err(io::Error::other)?;

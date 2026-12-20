@@ -53,7 +53,7 @@ function Button({
       data-slot="button"
       className={cn(
         buttonVariants({ variant, size, className }),
-        'cursor-pointer',
+        'cursor-pointer pointer-coarse:min-h-11 pointer-coarse:min-w-11',
       )}
       {...props}
     />

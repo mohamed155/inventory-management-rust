@@ -20,6 +20,8 @@ import {
 } from '@/services/inventory.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import type { Inventory } from '@/models/inventory.ts';
+import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
+import { isMobilePlatform } from '@/lib/backend.ts';
 
 function ManageInventoriesDialog({
   open,
@@ -40,6 +42,25 @@ function ManageInventoriesDialog({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editingName, setEditingName] = useState('');
   const [renaming, setRenaming] = useState(false);
+
+  const editingOriginal = inventories.find((inv) => inv.id === editingId)?.name ?? '';
+  // Typed input that a close would lose, including a cleared rename.
+  const hasPendingInput =
+    newName.trim() !== '' ||
+    (editingId !== null && editingName !== editingOriginal);
+
+  const clearPendingInput = () => {
+    setNewName('');
+    setEditingId(null);
+    setEditingName('');
+  };
+
+  // Closing with typed input asks first on mobile, like other form dialogs. Discarding clears the input so
+  // a reopened dialog does not show it. Desktop closes as before.
+  const openChange = useUnsavedGuard({ formState: { isDirty: hasPendingInput } }, () => {
+    if (isMobilePlatform()) clearPendingInput();
+    onClose();
+  });
 
   const handleAdd = async () => {
     const trimmed = newName.trim();
@@ -104,8 +125,8 @@ function ManageInventoriesDialog({
   };
 
   return (
-    <Dialog open={open} onOpenChange={(isOpen) => { if (!isOpen) onClose(); }}>
-      <DialogContent>
+    <Dialog open={open} onOpenChange={openChange}>
+      <DialogContent data-form-dialog>
         <DialogHeader>
           <DialogTitle>{t('Manage Inventories')}</DialogTitle>
         </DialogHeader>
@@ -119,7 +140,7 @@ function ManageInventoriesDialog({
                     onChange={(e) => setEditingName(e.target.value)}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter') handleRename(inv.id);
-                      if (e.key === 'Escape') cancelEdit();
+                      if (e.key === 'Escape' && !isMobilePlatform()) cancelEdit();
                     }}
                     disabled={renaming}
                     className="h-7 text-sm"

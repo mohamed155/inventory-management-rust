@@ -11,6 +11,7 @@
     "frontendDist": "../dist"
   },
   "app": {
+    "macOSPrivateApi": true,
     "windows": [
       {
         "label": "splash",
@@ -29,6 +30,7 @@
         "width": 1400,
         "height": 800,
         "decorations": false,
+        "transparent": true,
         "visible": false,
         "create": false
       }

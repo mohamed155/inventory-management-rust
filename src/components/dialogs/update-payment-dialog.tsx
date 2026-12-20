@@ -19,6 +19,7 @@ import {
   FieldLabel,
 } from '@/components/ui/field.tsx';
 import { ArithmeticInput } from '@/components/ui/arithmetic-input.tsx';
+import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
 import type { PurchasesListResult } from '@/models/purchases-list-result.ts';
 import type { SalesListResult } from '@/models/sales-list-result.ts';
 
@@ -47,7 +48,7 @@ function UpdatePaymentDialog({
     () =>
       z.object({
         amount: z
-          .number()
+          .number({ error: t('number.invalid') })
           .min(0.01, t('Paid can not be zero or less'))
           .max(currentRemainingCost + 0.005, t('New paid amount cannot exceed remaining cost')),
         payDueDate: z.date(),
@@ -62,6 +63,7 @@ function UpdatePaymentDialog({
       payDueDate: data?.payDueDate,
     },
   });
+  const openChange = useUnsavedGuard(form, () => onClose());
 
   useEffect(() => {
     form.reset({
@@ -78,9 +80,9 @@ function UpdatePaymentDialog({
     const { totalCost, paidAmount, remainingCost } = data;
 
     return (
-      <Dialog open={open} onOpenChange={() => onClose()}>
+      <Dialog open={open} onOpenChange={openChange}>
         <form onSubmit={form.handleSubmit(onSubmit)}>
-          <DialogContent>
+          <DialogContent data-form-dialog>
             <DialogHeader>
               <DialogTitle>{t('Update Payment')}</DialogTitle>
             </DialogHeader>

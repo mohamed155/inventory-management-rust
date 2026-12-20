@@ -220,6 +220,33 @@ fn paginated_purchase_list_replays_every_golden_case_and_computed_row() {
 }
 
 #[test]
+fn purchase_list_net_total_matches_every_golden_purchase() {
+    let (_path, db, golden) = fixture();
+    let connection = db.0.lock().unwrap();
+
+    for case in &golden.list_cases {
+        let actual =
+            list::list_paginated(&connection, &case.inventory_id, &from_golden(&case.params))
+                .unwrap();
+        for (row, expected) in actual.data.iter().zip(&case.expected_rows) {
+            let shape = serde_json::to_value(row).unwrap();
+            let net_total = shape
+                .get("netTotal")
+                .and_then(Value::as_f64)
+                .unwrap_or_else(|| panic!("purchase {} netTotal is missing or null", row.id));
+            assert!(
+                (net_total - (expected.total_cost - expected.discount)).abs() < 1e-9,
+                "purchase {}: netTotal {}, expected {} - {}",
+                row.id,
+                net_total,
+                expected.total_cost,
+                expected.discount
+            );
+        }
+    }
+}
+
+#[test]
 fn computed_sorts_page_across_ties_in_both_directions() {
     let (_path, db, golden) = fixture();
     let connection = db.0.lock().unwrap();

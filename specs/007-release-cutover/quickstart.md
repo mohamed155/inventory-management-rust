@@ -45,6 +45,9 @@ Expected:
      which folder holds `app.db`: `inventory-management` or `Inventory Management`.
    - If it is not `inventory-management`, change research R9's order and the code before release.
    - Correct spec 1's FR text in the same change.
+5. **Invoice printing must be validated first (spec 008)**: do not publish the bridge release until
+   `specs/008-invoice-printing/validation.md` records spec 008's tasks T032 (Windows printing checks)
+   and T033 (comparison with the Electron invoices) as passed.
 
 ## 2. Installer (US5, FR-019, FR-020)
 

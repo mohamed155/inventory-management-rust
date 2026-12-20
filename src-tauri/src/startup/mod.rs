@@ -1,6 +1,13 @@
+// `StartupError` reaches clippy's 128-byte limit only on Windows, where paths are larger. It is returned
+// once, on the way to the startup failure dialog, so its size does not matter.
+#![allow(clippy::result_large_err)]
+
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
+use serde::Serialize;
+use specta::Type;
 use tauri::Manager;
 use thiserror::Error;
 
@@ -38,9 +45,76 @@ impl StartupError {
     }
 }
 
+/// Where startup stands (spec 009, research R2). On a phone the window exists before the database is open,
+/// so the frontend waits for `ready`; on Windows the window appears only after startup.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "status", rename_all = "camelCase")]
+pub enum StartupStatus {
+    #[default]
+    Starting,
+    Ready,
+    /// A fixed failure code from spec 007; never the cause text or a path.
+    Failed {
+        code: String,
+    },
+}
+
+/// The managed startup status cell.
+#[derive(Default)]
+pub struct StartupState(Mutex<StartupStatus>);
+
+impl StartupState {
+    fn set(&self, status: StartupStatus) {
+        if let Ok(mut current) = self.0.lock() {
+            *current = status;
+        }
+    }
+
+    fn get(&self) -> StartupStatus {
+        self.0
+            .lock()
+            .map(|current| current.clone())
+            .unwrap_or(StartupStatus::Failed {
+                code: "DB_OPEN_FAILED".to_owned(),
+            })
+    }
+}
+
+#[tauri::command]
+#[specta::specta]
+pub fn startup_status(state: tauri::State<'_, StartupState>) -> StartupStatus {
+    state.get()
+}
+
+fn set_startup_status(app: &tauri::AppHandle, status: StartupStatus) {
+    if let Some(state) = app.try_state::<StartupState>() {
+        state.set(status);
+    }
+}
+
 /// Opens or creates the database and applies the startup migration state machine.
 pub fn run(app: &tauri::AppHandle) -> Result<Db, StartupError> {
     let database_path = paths::resolve_database_path(app)?;
+    #[cfg(target_os = "ios")]
+    {
+        use tauri_plugin_native_shell::NativeShellExt;
+
+        // FR-005: protect the private data directory before SQLite creates any files.
+        let failure =
+            |cause: String| StartupError::new("DB_OPEN_FAILED", cause, Some(database_path.clone()));
+        let data = app
+            .path()
+            .app_data_dir()
+            .map_err(|e| failure(e.to_string()))?;
+        let home = app.path().home_dir().map_err(|e| failure(e.to_string()))?;
+        let paths = [data, home.join("Library/WebKit")]
+            .into_iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        app.native_shell()
+            .exclude_from_backup(paths)
+            .map_err(|e| failure(e.to_string()))?;
+    }
     let _ = configure_runtime_logging(app, &database_path);
     let app_log_dir = app.path().app_log_dir().ok();
     #[cfg(feature = "fault-injection")]
@@ -69,11 +143,41 @@ pub fn run_with_paths_and_fault_injection(
     run_with_paths_internal(database_path, app_log_dir, true)
 }
 
+/// Deletes the unfinished files a stopped restore can leave next to the database (spec 009, research R5;
+/// data-model.md Safety copy, "Leftovers"). Returns how many were removed.
+pub fn remove_leftover_parts(directory: &Path) -> std::io::Result<usize> {
+    let mut removed = 0;
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let restore_part = name.starts_with("restore-") && name.ends_with(".db.part");
+        let safety_part = name == "safety-copy.db.part" || name == "safety-copy.json.part";
+        if (restore_part || safety_part) && entry.file_type()?.is_file() {
+            fs::remove_file(entry.path())?;
+            removed += 1;
+        }
+    }
+    Ok(removed)
+}
+
 fn run_with_paths_internal(
     database_path: &Path,
     app_log_dir: Option<&Path>,
     inject_startup_fault: bool,
 ) -> Result<Db, StartupError> {
+    if let Some(directory) = database_path.parent() {
+        if directory.is_dir() {
+            if let Err(error) = remove_leftover_parts(directory) {
+                eprintln!(
+                    "could not remove unfinished restore files: {}",
+                    error.kind()
+                );
+            }
+        }
+    }
     let result = run_database(database_path, inject_startup_fault);
     result.map_err(|mut error| {
         let database_dir = database_path.parent().unwrap_or_else(|| Path::new("."));
@@ -315,7 +419,8 @@ fn write_adoption_marker(database_path: &Path) -> std::io::Result<()> {
 }
 
 pub fn launch_startup(app: tauri::AppHandle) {
-    #[cfg(not(debug_assertions))]
+    // The old Electron app exists only on Windows (spec 009 FR-003).
+    #[cfg(all(not(debug_assertions), desktop))]
     {
         use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
 
@@ -356,6 +461,13 @@ pub fn launch_startup(app: tauri::AppHandle) {
             if !app.manage(db) {
                 return;
             }
+            // Spec 009 research R2: a phone creates its only window at launch, so there is nothing to build.
+            if app.get_webview_window("main").is_some() {
+                #[cfg(all(mobile, feature = "mobile-smoke"))]
+                crate::smoke::run_on_startup(&app);
+                set_startup_status(&app, StartupStatus::Ready);
+                return;
+            }
             let Some(window_config) = app
                 .config()
                 .app
@@ -392,9 +504,10 @@ pub fn launch_startup(app: tauri::AppHandle) {
                     StartupError::new("DB_OPEN_FAILED", error.to_string(), None),
                 );
             } else {
+                set_startup_status(&app, StartupStatus::Ready);
                 // Spec 007 FR-015: check for updates at start and every 6 hours. Never in debug builds,
                 // so `bun run tauri dev` stays offline.
-                #[cfg(not(debug_assertions))]
+                #[cfg(all(not(debug_assertions), desktop))]
                 {
                     let manager = app.state::<crate::updater::UpdateManager>().inner().clone();
                     let _ = crate::updater::spawn_schedule(manager);
@@ -407,6 +520,12 @@ pub fn launch_startup(app: tauri::AppHandle) {
 
 fn show_startup_failure(app: &tauri::AppHandle, error: StartupError) {
     let mut error = error;
+    set_startup_status(
+        app,
+        StartupStatus::Failed {
+            code: error.code.to_owned(),
+        },
+    );
     // Spec 007 FR-021: the fixed failure code is reported, never the cause text or the paths. It is only
     // queued here; the exit handler in `run()` sends it after the dialog closes (`show_startup_error`
     // ends with `app.exit(1)`), so an offline machine never waits before seeing the dialog (FR-024).
@@ -431,6 +550,8 @@ fn show_startup_failure(app: &tauri::AppHandle, error: StartupError) {
             error.log_path = report::write_log(&database_dir, app_log_dir.as_deref(), &entry);
         }
     }
+    // On a phone the open window shows the failure (spec 009, research R2); Windows keeps its dialog.
+    #[cfg(desktop)]
     report::show_startup_error(app, error.code, error.log_path.as_deref());
 }
 
@@ -467,6 +588,37 @@ mod database_existence_tests {
             .expect("freshness lookup error must fail startup");
         assert_eq!(error.code, "DB_OPEN_FAILED");
 
+        let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod leftover_tests {
+    use super::remove_leftover_parts;
+
+    #[test]
+    fn startup_removes_only_unfinished_restore_and_safety_copy_parts() {
+        // data-model.md Safety copy, "Leftovers": `*.part` files of a stopped restore go at the next start.
+        let root = std::env::temp_dir().join(format!("inventory-parts-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&root).expect("create test root");
+        for name in [
+            "restore-1234.db.part",
+            "safety-copy.db.part",
+            "safety-copy.json.part",
+            "app.db",
+            "safety-copy.db",
+            "safety-copy.json",
+            "notes.part",
+        ] {
+            std::fs::write(root.join(name), b"x").expect("write file");
+        }
+
+        let removed = remove_leftover_parts(&root).expect("cleanup");
+
+        assert_eq!(removed, 3);
+        for kept in ["app.db", "safety-copy.db", "safety-copy.json", "notes.part"] {
+            assert!(root.join(kept).exists(), "{kept} must stay");
+        }
         let _ = std::fs::remove_dir_all(root);
     }
 }

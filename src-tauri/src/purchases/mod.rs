@@ -50,6 +50,8 @@ pub struct PurchaseRow {
     pub provider_name: String,
     pub items_count: i32,
     pub total_cost: f64,
+    #[specta(type = specta_typescript::Number)]
+    pub net_total: f64,
     pub remaining_cost: f64,
     pub status: PurchaseStatus,
 }

@@ -20,6 +20,7 @@ import {
 } from '@/components/ui/field.tsx';
 import { Input } from '@/components/ui/input.tsx';
 import { useConfirm } from '@/context/confirm-context.tsx';
+import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
 import type { Customer } from '../../../generated/prisma/browser.ts';
 
 function CustomerDialog({
@@ -95,16 +96,12 @@ function CustomerDialog({
     }
   };
 
-  const openChange = (isOpen: boolean) => {
-    if (!isOpen && onClose) {
-      onClose();
-    }
-  };
+  const openChange = useUnsavedGuard(form, () => onClose?.());
 
   return (
     <Dialog open={open} onOpenChange={openChange}>
       <form onSubmit={form.handleSubmit(onSubmit)}>
-        <DialogContent>
+        <DialogContent data-form-dialog>
           <DialogHeader>
             <DialogTitle>
               {customer ? t('Edit Customer') : t('Add Customer')}

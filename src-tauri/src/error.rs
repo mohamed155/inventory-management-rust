@@ -24,6 +24,14 @@ pub enum ErrorCode {
     UserHasRecords,
     NotFound,
     NotImplemented,
+    NotSupported,
+    NotAdmin,
+    BackupPasswordTooShort,
+    BackupWrongPassword,
+    BackupDamaged,
+    BackupTooNew,
+    BackupWriteFailed,
+    RestoreFailed,
     DbBusy,
     Database,
     InvalidDashboardSetting,
@@ -56,6 +64,14 @@ impl ErrorCode {
             | Self::UserHasRecords
             | Self::NotFound
             | Self::NotImplemented
+            | Self::NotSupported
+            | Self::NotAdmin
+            | Self::BackupPasswordTooShort
+            | Self::BackupWrongPassword
+            | Self::BackupDamaged
+            | Self::BackupTooNew
+            | Self::BackupWriteFailed
+            | Self::RestoreFailed
             | Self::InvalidDashboardSetting => false,
         }
     }

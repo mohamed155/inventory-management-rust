@@ -1,0 +1,7 @@
+<resources>
+    <!-- Android 12 and later draw the launch screen from these attributes. -->
+    <style name="Theme.inventory_management.Starting" parent="Theme.inventory_management">
+        <item name="android:windowSplashScreenBackground">@color/splash_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@mipmap/ic_launcher_foreground</item>
+    </style>
+</resources>

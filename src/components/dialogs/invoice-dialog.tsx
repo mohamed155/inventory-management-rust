@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { Printer } from 'lucide-react';
-import { useCallback, useRef } from 'react';
+import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Badge } from '@/components/ui/badge.tsx';
+import { toast } from 'sonner';
 import { Button } from '@/components/ui/button.tsx';
 import {
   Dialog,
@@ -11,20 +11,16 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog.tsx';
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from '@/components/ui/table.tsx';
+import { InvoiceDocument } from '@/components/invoice/invoice-document.tsx';
+import { InvoicePrintRoot } from '@/components/invoice/invoice-print-root.tsx';
+import { buildInvoice } from '@/lib/invoice.ts';
+import { printInvoice } from '@/lib/print.ts';
+import { reportPrintFailure } from '@/lib/error-reporting.ts';
 import type { PurchasesListResult } from '@/models/purchases-list-result.ts';
 import type { SalesListResult } from '@/models/sales-list-result.ts';
 import { getAllPurchaseItems } from '@/services/purchases.ts';
 import { getAllSaleItems } from '@/services/sales.ts';
-import { useCurrentUserStore } from '@/store/user.store.ts';
-import { printContent } from '@/util/print.ts';
+import { useCurrentSettings } from '@/store/settings.store.ts';
 
 type InvoiceData =
   | (PurchasesListResult & { type: 'purchase' })
@@ -38,138 +34,104 @@ type InvoiceDialogProps = {
 };
 
 function InvoiceDialog({ open, type, data, close }: InvoiceDialogProps) {
-  const { t } = useTranslation();
-  const contentRef = useRef<HTMLDivElement>(null);
-  const currentUser = useCurrentUserStore((s) => s.currentUser);
+  const { t, i18n } = useTranslation();
+  const dateFormat = useCurrentSettings((settings) => settings.dateFormat);
+  const currency = useCurrentSettings((settings) => settings.currency);
+  const [printing, setPrinting] = useState(false);
+  const openRef = useRef(open);
+  useLayoutEffect(() => {
+    openRef.current = open;
+    return () => {
+      openRef.current = false;
+    };
+  }, [open]);
 
-  const { data: items } = useQuery({
+  const {
+    data: items,
+    isPending,
+    isError,
+    refetch,
+  } = useQuery({
     queryKey: ['invoice-items', type, data?.id],
     queryFn: () => {
-      if (!data) return undefined;
-      if (type === 'purchase') {
-        return getAllPurchaseItems(data.id);
-      } else {
-        return getAllSaleItems(data.id);
-      }
+      if (!data) return Promise.resolve([]);
+      return type === 'purchase'
+        ? getAllPurchaseItems(data.id)
+        : getAllSaleItems(data.id);
     },
     enabled: !!data?.id,
   });
 
-  const handlePrint = useCallback(() => {
-    if (!contentRef.current) return;
-    printContent({
-      title: type === 'purchase' ? t('Purchase Details') : t('Sale Details'),
-      content: contentRef.current.innerHTML,
-    });
-  }, [type, t]);
+  const invoice = useMemo(() => {
+    if (!data) return null;
+    return buildInvoice(
+      data,
+      items ?? [],
+      { dateFormat, currency, language: i18n.language },
+      t,
+    );
+  }, [currency, data, dateFormat, i18n.language, items, t]);
 
-  if (data) {
-    const { totalCost, paidAmount, remainingCost } = data;
-    const discount = data.discount ?? 0;
-    // Purchases use totalCost; sales expose the pre-discount amount as gross.
-    const rawTotal = data.type === 'purchase' ? totalCost : data.gross;
-    const netTotal = data.type === 'purchase' ? totalCost - discount : totalCost;
-    return (
+  const handlePrint = useCallback(() => {
+    if (printing || !openRef.current || isPending || isError || !invoice) return;
+    setPrinting(true);
+    window.requestAnimationFrame(() => {
+      if (!openRef.current) {
+        setPrinting(false);
+        return;
+      }
+      void printInvoice({
+        jobName: invoice.title,
+        header: invoice.runningHeader,
+        pageLabels: {
+          prefix: t('print.pagePrefix'),
+          middle: t('print.pageMiddle'),
+          suffix: t('print.pageSuffix'),
+        },
+      })
+        .then((result) => {
+          if (!result.ok && result.reason === 'failed') {
+            toast.error(t('print.failed'));
+            reportPrintFailure();
+          }
+        })
+        .finally(() => setPrinting(false));
+    });
+  }, [invoice, isError, isPending, printing, t]);
+
+  if (!data || !invoice) return null;
+
+  return (
+    <>
+      {open && <InvoicePrintRoot invoice={invoice} />}
       <Dialog open={open} onOpenChange={close}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>
-              {type === 'purchase' ? t('Purchase Details') : t('Sale Details')}
-            </DialogTitle>
+            <DialogTitle>{invoice.title}</DialogTitle>
           </DialogHeader>
-          <div ref={contentRef}>
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <h6>{type === 'purchase' ? t('Provider') : t('Customer')}</h6>
-                <p>
-                  {data.type === 'purchase'
-                    ? data.providerName
-                    : data.customerName}
-                </p>
-              </div>
-              <div>
-                <h6>{t('Date')}</h6>
-                <p>{data.date?.toDateString()}</p>
-              </div>
-              <div>
-                <h6>{t('Payment Due')}</h6>
-                <p>{data.payDueDate?.toDateString()}</p>
-              </div>
-              <div>
-                <h6>{t('Status')}</h6>
-                <Badge>
-                  {data.type === 'purchase'
-                    ? data.status === 'paid'
-                      ? t('Paid')
-                      : t('Partial')
-                    : data.status === 'paid'
-                      ? t('Paid')
-                      : t('Partial')}
-                </Badge>
-              </div>
-              <div>
-                <h6>{t('Created By')}</h6>
-                <p>{currentUser ? `${currentUser.firstname} ${currentUser.lastname}` : ''}</p>
-              </div>
+          <InvoiceDocument invoice={invoice} />
+          {isError && (
+            <div role="alert" className="space-y-2">
+              <p>{t('invoice.loadFailed')}</p>
+              <Button variant="outline" onClick={() => void refetch()}>
+                {t('Retry')}
+              </Button>
             </div>
-            <div>
-              <h6>{t('Products')}</h6>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>{t('Product')}</TableHead>
-                    <TableHead>{t('Quantity')}</TableHead>
-                    <TableHead>{t('Unit Price')}</TableHead>
-                    <TableHead>{t('Total')}</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {items?.map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell>{item.name}</TableCell>
-                      <TableCell>{item.quantity}</TableCell>
-                      <TableCell>{item.unitPrice}</TableCell>
-                      <TableCell>{item.quantity * item.unitPrice}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-            <div className="flex justify-between items-center">
-              <h6>{t('Total Amount:')}</h6>
-              <p>{rawTotal}</p>
-            </div>
-            {discount > 0 && (
-              <>
-                <div className="flex justify-between items-center">
-                  <h6>{t('Discount')}</h6>
-                  <p>{discount}</p>
-                </div>
-                <div className="flex justify-between items-center">
-                  <h6>{t('Total After Discount')}</h6>
-                  <p>{netTotal}</p>
-                </div>
-              </>
-            )}
-            <div className="flex justify-between items-center">
-              <h6>{t('Paid Amount:')}</h6>
-              <p className="text-green-600">{paidAmount}</p>
-            </div>
-            <div className="flex justify-between items-center">
-              <h6>{t('Remaining Amount:')}</h6>
-              <p className="text-red-600">{remainingCost}</p>
-            </div>
-          </div>
+          )}
           <DialogFooter>
-            <Button variant="outline" onClick={handlePrint}>
+            <Button
+              variant="outline"
+              onClick={handlePrint}
+              disabled={isPending || isError || printing}
+            >
               <Printer className="w-4 h-4 me-2" />
               {t('Print')}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
-    );
-  }
+    </>
+  );
 }
 
 export default InvoiceDialog;

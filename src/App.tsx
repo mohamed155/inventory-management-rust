@@ -11,6 +11,12 @@ import { useCurrentLang } from '@/store/lang.store.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 import OldAppRemovalDialog from '@/components/dialogs/old-app-removal-dialog.tsx';
 import { useCurrentUserStore } from '@/store/user.store.ts';
+import { useAppResume } from '@/hooks/use-app-resume.ts';
+import { useBackButton } from '@/hooks/use-back-button.ts';
+import { useLock } from '@/hooks/use-lock.ts';
+import { useLockStore } from '@/store/lock.store.ts';
+import { LockScreen } from '@/components/lock-screen.tsx';
+import StartupGate from '@/components/startup-gate.tsx';
 
 // initialize translations
 import '@/i18n/i18n.ts';
@@ -19,6 +25,7 @@ import '@/i18n/i18n.ts';
 applyPrimaryColor(useCurrentSettings.getState().primaryColor);
 
 function App() {
+  useBackButton();
   const lang = useCurrentLang((s) => s.lang);
   const primaryColor = useCurrentSettings((s) => s.primaryColor);
   const signedIn = useCurrentUserStore((s) => s.currentUser !== null);
@@ -41,9 +48,11 @@ function App() {
   return (
     <ConfirmProvider>
       <WindowFrame>
-        <QueryClientProvider client={queryClient}>
-          <Router />
-        </QueryClientProvider>
+        <StartupGate>
+          <QueryClientProvider client={queryClient}>
+            <AppRouter />
+          </QueryClientProvider>
+        </StartupGate>
       </WindowFrame>
       <OldAppRemovalDialog
         open={showOldAppRemovalOffer}
@@ -51,6 +60,18 @@ function App() {
       />
       <Toaster />
     </ConfirmProvider>
+  );
+}
+
+function AppRouter() {
+  useAppResume();
+  useLock();
+  const appKey = useLockStore((state) => state.appKey);
+  return (
+    <>
+      <Router key={appKey} />
+      <LockScreen />
+    </>
   );
 }
 

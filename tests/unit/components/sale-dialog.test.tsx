@@ -52,8 +52,11 @@ describe('SaleDialog expired-stock warning', () => {
       }} />
     </QueryClientProvider>);
 
+    const saveButton = await screen.findByRole('button', { name: 'Save' });
+    expect(saveButton.closest('[data-slot="dialog-footer"]')).not.toBeNull();
+    expect(screen.getByRole('button', { name: 'Cancel' }).closest('[data-slot="dialog-footer"]')).not.toBeNull();
     expect(await screen.findByText('Expired units to be sold: 2')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    fireEvent.click(saveButton);
     await waitFor(() => expect(onClose).toHaveBeenCalledWith(expect.objectContaining({
       products: [expect.objectContaining({ id: 'product-1', quantity: 5 })],
     })));

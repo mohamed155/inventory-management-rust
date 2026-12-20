@@ -1,4 +1,4 @@
-import { createHashRouter, RouterProvider, redirect } from 'react-router';
+import { createHashRouter, RouterProvider, replace } from 'react-router';
 import Layout from '@/layout.tsx';
 import Customers from '@/pages/customers.tsx';
 import Dashboard from '@/pages/dashboard.tsx';
@@ -22,11 +22,11 @@ const router = createHashRouter([
     loader: async () => {
       const currentUser = useCurrentUserStore.getState().currentUser;
       if (currentUser) {
-        return redirect('/dashboard');
+        return replace('/dashboard');
       }
       const usersCount = await getUsersCount();
       if (usersCount > 0) {
-        return redirect('/login');
+        return replace('/login');
       }
       return null;
     },
@@ -37,11 +37,11 @@ const router = createHashRouter([
     loader: async () => {
       const currentUser = useCurrentUserStore.getState().currentUser;
       if (currentUser) {
-        return redirect('/dashboard');
+        return replace('/dashboard');
       }
       const usersCount = await getUsersCount();
       if (usersCount === 0) {
-        return redirect('/signup');
+        return replace('/signup');
       }
       return null;
     },
@@ -52,7 +52,7 @@ const router = createHashRouter([
     loader: async () => {
       const currentUser = useCurrentUserStore.getState().currentUser;
       if (!currentUser) {
-        return redirect('/login');
+        return replace('/login');
       }
 
       const inventories = await getAllInventories();
@@ -73,10 +73,10 @@ const router = createHashRouter([
         loader: async () => {
           const currentUser = useCurrentUserStore.getState().currentUser;
           if (currentUser) {
-            return redirect('/dashboard');
+            return replace('/dashboard');
           }
           const usersCount = await getUsersCount();
-          return redirect(usersCount ? '/login' : '/signup');
+          return replace(usersCount ? '/login' : '/signup');
         },
         element: null,
       },

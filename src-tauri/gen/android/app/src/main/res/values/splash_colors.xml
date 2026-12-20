@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Same colour as the desktop splash window (public/splash.html). -->
+    <color name="splash_background">#FFF0F2F5</color>
+</resources>

@@ -26,7 +26,11 @@ import { BackendError } from '@/lib/backend-errors.ts';
 
 const bridgeMethods = [
   'isMaximized',
+  'onBackButton',
+  'leaveApp',
+  'printWebview',
   'platform',
+  'startupStatus',
   'onWindowMaximized',
   'onUpdateAvailable',
   'onUpdateDownloaded',
@@ -37,6 +41,11 @@ const bridgeMethods = [
   'confirmPreferencesImport',
   'getOldAppStatus',
   'answerOldAppRemoval',
+  'exportBackup',
+  'restoreBackup',
+  'getSafetyCopy',
+  'restoreSafetyCopy',
+  'deleteSafetyCopy',
   'closeWindow',
   'maximizeWindow',
   'minimizeWindow',
@@ -309,7 +318,8 @@ describe('backend adapter', () => {
     ].map((match) => match[1]);
     expect(methodNames.length).toBeGreaterThan(0);
     // `getUpdateStatus` is used inside the update subscriptions (status replay), not exposed on its own.
-    const internalOnlyCommands = new Set(['getUpdateStatus']);
+    // `leaveApp` does nothing on Windows; the phone case is tested separately below.
+    const internalOnlyCommands = new Set(['getUpdateStatus', 'leaveApp', 'printWebview']);
     const adapterNames: Record<string, string> = {
       getCustomersPaginated: 'getAllCustomersPaginated',
       getCustomers: 'getAllCustomers',
@@ -339,15 +349,53 @@ describe('backend adapter', () => {
     }
   });
 
+  it('leaveApp does nothing on Windows and calls leave_app on a phone', async () => {
+    await backend.leaveApp();
+    expect(tauri.invoke).not.toHaveBeenCalled();
+
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'android');
+    try {
+      tauri.invoke.mockResolvedValueOnce(null);
+      await backend.leaveApp();
+      expect(tauri.invoke).toHaveBeenCalledWith('leave_app', undefined, undefined);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it('printWebview is a no-op on Windows and routes the invoice details on mobile', async () => {
+    const args = {
+      jobName: 'Sale Details',
+      header: 'Sale Details · Ada · 12/13/2026',
+      pageLabels: { prefix: 'Page ', middle: ' of ', suffix: '' },
+    };
+    await expect(backend.printWebview(args)).resolves.toBe('started');
+    expect(tauri.invoke).not.toHaveBeenCalled();
+
+    vi.stubEnv('TAURI_ENV_PLATFORM', 'ios');
+    try {
+      tauri.invoke.mockResolvedValueOnce(undefined);
+      await expect(backend.printWebview(args)).resolves.toBe('started');
+      expect(tauri.invoke).toHaveBeenCalledWith('print_webview', args, undefined);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it.each([
     ['platform', 'platform'],
+    ['startupStatus', 'startup_status'],
     ['isMaximized', 'is_maximized'],
     ['restoreWindow', 'restore_window'],
   ] as const)(
     '%s invokes the %s generated command',
     async (method, command) => {
       tauri.invoke.mockResolvedValueOnce(
-        method === 'platform' ? 'linux' : false,
+        method === 'platform'
+          ? 'linux'
+          : method === 'startupStatus'
+            ? { status: 'ready' }
+            : false,
       );
       const result = backend[method]();
       await Promise.resolve(result);

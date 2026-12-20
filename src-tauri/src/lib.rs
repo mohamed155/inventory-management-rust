@@ -2,6 +2,7 @@
 
 use tauri::Manager;
 
+pub mod backup;
 pub mod contacts;
 pub mod customers;
 pub mod dashboard;
@@ -15,6 +16,7 @@ pub mod purchases;
 pub mod reporting;
 pub mod sales;
 pub mod shell;
+pub mod smoke;
 pub mod startup;
 pub mod time;
 pub mod updater;
@@ -91,6 +93,9 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             shell::platform,
             shell::is_maximized,
             shell::restore_window,
+            shell::leave_app,
+            shell::print_webview,
+            startup::startup_status,
             handover::preferences::take_preferences_import,
             handover::preferences::confirm_preferences_import,
             handover::old_app::get_old_app_status,
@@ -98,10 +103,16 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             updater::get_update_status,
             updater::download_update,
             updater::install_update,
+            backup::commands::export_backup,
+            backup::commands::restore_backup,
+            backup::commands::get_safety_copy,
+            backup::commands::restore_safety_copy,
+            backup::commands::delete_safety_copy,
         ])
 }
 
 /// Starts the application.
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Spec 007: reporting starts first, so startup failures are reported too. Off in debug builds and
     // when no address was compiled in.
@@ -110,7 +121,8 @@ pub fn run() {
     reporting::fire_test_reports();
 
     let specta_builder = specta_builder();
-    #[cfg(debug_assertions)]
+    // The bindings are written into the source tree, which exists only on the desktop host.
+    #[cfg(all(debug_assertions, desktop))]
     if let Err(error) = specta_builder.export(
         specta_typescript::Typescript::default(),
         concat!(env!("CARGO_MANIFEST_DIR"), "/../src/lib/bindings.ts"),
@@ -118,7 +130,10 @@ pub fn run() {
         eprintln!("failed to export TypeScript bindings: {error}");
     }
 
-    let app_builder = tauri::Builder::default()
+    let app_builder = tauri::Builder::default();
+    // Spec 009 research R1: phones have no second instance and no desktop updater.
+    #[cfg(desktop)]
+    let app_builder = app_builder
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             if let Some(main) = app.get_webview_window("main") {
                 if matches!(main.is_minimized(), Ok(true)) {
@@ -128,9 +143,13 @@ pub fn run() {
                 let _ = main.set_focus();
             }
         }))
+        .plugin(tauri_plugin_updater::Builder::new().build());
+    let app_builder = app_builder
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_fs::init())
+        .plugin(tauri_plugin_native_shell::init())
         .manage(shell::MaximizedState::default())
+        .manage(startup::StartupState::default())
         .invoke_handler(specta_builder.invoke_handler())
         .on_window_event(|window, event| {
             if matches!(event, tauri::WindowEvent::Resized(_)) {

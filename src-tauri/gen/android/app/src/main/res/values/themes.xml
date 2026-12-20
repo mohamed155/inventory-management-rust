@@ -1,0 +1,12 @@
+<resources xmlns:tools="http://schemas.android.com/tools">
+    <!-- Base application theme. -->
+    <style name="Theme.inventory_management" parent="Theme.Material3.DayNight.NoActionBar">
+        <!-- Anything behind the web view shows this colour instead of white or black. -->
+        <item name="android:windowBackground">@color/splash_background</item>
+    </style>
+
+    <!-- Theme of the launch screen only. MainActivity switches to the base theme in onCreate. -->
+    <style name="Theme.inventory_management.Starting" parent="Theme.inventory_management">
+        <item name="android:windowBackground">@drawable/splash</item>
+    </style>
+</resources>

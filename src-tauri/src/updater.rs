@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use tauri::{AppHandle, State};
+#[cfg(desktop)]
 use tauri_plugin_updater::{Update, UpdaterExt};
 use tauri_specta::Event;
 
@@ -106,10 +107,12 @@ impl UpdateManager {
     }
 
     pub fn from_app(app: AppHandle) -> Self {
-        Self::new(
-            Arc::new(TauriUpdateSource::new(app.clone())),
-            Arc::new(TauriUpdateEmitter(app)),
-        )
+        // Spec 009 FR-033: phones update only through the app stores, so their source never finds one.
+        #[cfg(desktop)]
+        let source: Arc<dyn UpdateSource> = Arc::new(TauriUpdateSource::new(app.clone()));
+        #[cfg(mobile)]
+        let source: Arc<dyn UpdateSource> = Arc::new(StoreOnlyUpdateSource);
+        Self::new(source, Arc::new(TauriUpdateEmitter(app)))
     }
 
     pub fn get_update_status(&self) -> UpdateStatus {
@@ -297,12 +300,33 @@ pub fn spawn_schedule_with_clock(
         })
 }
 
+/// Spec 009 FR-033: on phones the app never offers its own update.
+#[cfg(mobile)]
+struct StoreOnlyUpdateSource;
+
+#[cfg(mobile)]
+impl UpdateSource for StoreOnlyUpdateSource {
+    fn check(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+
+    fn download(&self) -> Result<(), String> {
+        Err("updates come from the app store".to_owned())
+    }
+
+    fn install(&self) -> Result<(), String> {
+        Err("updates come from the app store".to_owned())
+    }
+}
+
+#[cfg(desktop)]
 struct TauriUpdateSource {
     app: AppHandle,
     update: Mutex<Option<Update>>,
     bytes: Mutex<Option<Vec<u8>>>,
 }
 
+#[cfg(desktop)]
 impl TauriUpdateSource {
     fn new(app: AppHandle) -> Self {
         Self {
@@ -313,6 +337,7 @@ impl TauriUpdateSource {
     }
 }
 
+#[cfg(desktop)]
 impl UpdateSource for TauriUpdateSource {
     fn check(&self) -> Result<bool, String> {
         let update = tauri::async_runtime::block_on(async {

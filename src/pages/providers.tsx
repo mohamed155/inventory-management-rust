@@ -112,7 +112,7 @@ function Providers() {
 
   const columns = useMemo<ColumnDef<Provider>[]>(
     () => [
-      { accessorKey: 'name', header: () => t('Name') },
+      { accessorKey: 'name', header: () => t('Name'), meta: { mobile: 'primary' } },
       { accessorKey: 'phone', header: () => t('Phone') },
       { accessorKey: 'address', header: () => t('Address') },
       {
@@ -203,7 +203,7 @@ function Providers() {
         <div className="flex items-center gap-2">
           <Button
             variant={showFilters ? 'outline' : 'default'}
-            className="border-primary border-2"
+            className="border-primary border-2 max-md:hidden"
             onClick={() => setShowFilters(!showFilters)}
           >
             {showFilters ? <FunnelX /> : <Funnel />}

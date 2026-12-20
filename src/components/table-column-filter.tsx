@@ -11,7 +11,13 @@ import {
   SelectValue,
 } from '@/components/ui/select.tsx';
 
-function TableColumnFilter<T>({ column }: { column: Column<T, unknown> }) {
+function TableColumnFilter<T>({
+  column,
+  debounce,
+}: {
+  column: Column<T, unknown>;
+  debounce?: number;
+}) {
   const { t } = useTranslation();
 
   const { filterVariant, selectOptions } = column.columnDef.meta ?? {};
@@ -57,6 +63,7 @@ function TableColumnFilter<T>({ column }: { column: Column<T, unknown> }) {
     default:
       return (
         <DebouncedInput
+          debounce={debounce}
           className="bg-white text-black"
           value={(column.getFilterValue() ?? '') as string | number}
           onChange={handleValueChange}

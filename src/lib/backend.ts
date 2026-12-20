@@ -1,5 +1,6 @@
 import type { IpcResponse } from './ipc.ts';
 import { commands, events } from './bindings.ts';
+import { isMobileEnv } from './platform-env.ts';
 import type {
   CustomerInput_Deserialize as CustomerInput,
   CustomerListParams_Deserialize as CustomerListParams,
@@ -26,6 +27,7 @@ import type {
   ProductBatch_Serialize as ProductBatchDto,
   ProductPick,
   PlatformValue,
+  StartupStatus,
   ProviderInput_Deserialize as ProviderInput,
   ProviderListParams_Deserialize as ProviderListParams,
   ProviderPick,
@@ -38,11 +40,17 @@ import type {
   Sale as SaleDto,
   SaleItemRow_Serialize as SaleItemRowDto,
   CustomerSale as CustomerSaleDto,
+  AdminCredentials,
+  BackupOutcome,
+  RestoreCommandOutcome,
+  SafetyCopyInfo,
   StockRow_Serialize as StockRowDto,
   UserUpdate,
   UpcomingPayment_Serialize as UpcomingPaymentDto,
 } from './bindings.ts';
 export type {
+  AdminCredentials,
+  BackupOutcome,
   AppError,
   CustomerInput_Deserialize as CustomerInput,
   CustomerListParams_Deserialize as CustomerListParams,
@@ -71,6 +79,8 @@ export type {
   ProductBatch_Serialize as ProductBatchDto,
   ProductPick,
   PlatformValue,
+  RestoreCommandOutcome,
+  SafetyCopyInfo,
   ProviderInput_Deserialize as ProviderInput,
   ProviderListParams_Deserialize as ProviderListParams,
   ProviderPick,
@@ -134,6 +144,16 @@ export type OldAppRemoval = 'declined' | 'removed' | 'cancelled' | 'failed';
 export interface BackendApi {
   setWindowTitle: (title: string) => void;
   platform: () => Promise<PlatformValue>;
+  /** Spec 009: where startup stands; phones wait for `ready` before showing the app. */
+  startupStatus: () => Promise<StartupStatus>;
+  onBackButton: (handler: () => void) => () => void;
+  leaveApp: () => Promise<void>;
+  printWebview: (args: PrintWebviewArgs) => Promise<'started' | 'failed'>;
+  exportBackup: (admin: AdminCredentials, backupPassword: string) => Promise<IpcResponse<BackupOutcome>>;
+  restoreBackup: (admin: AdminCredentials | null, backupPassword: string) => Promise<IpcResponse<RestoreCommandOutcome>>;
+  getSafetyCopy: () => Promise<IpcResponse<SafetyCopyInfo | null>>;
+  restoreSafetyCopy: (admin: AdminCredentials) => Promise<IpcResponse<RestoreCommandOutcome>>;
+  deleteSafetyCopy: (admin: AdminCredentials) => Promise<IpcResponse<void>>;
 
   // window properties
   isMaximized: () => Promise<boolean>;
@@ -345,6 +365,12 @@ export interface BackendApi {
   ) => Promise<IpcResponse<CustomerSaleDto[]>>;
 }
 
+export type PrintWebviewArgs = {
+  jobName: string;
+  header: string | null;
+  pageLabels: { prefix: string; middle: string; suffix: string } | null;
+};
+
 const toBackendError = (error: unknown): BackendError => {
   const detail =
     typeof error === 'object' && error !== null && 'detail' in error &&
@@ -461,10 +487,62 @@ const onUpdateError: BackendApi['onUpdateError'] = (callback) => {
   subscribeUpdateError(callback);
 };
 
+/** Spec 009: true in Android and iOS builds. Synchronous, so it is known before the first render. */
+export const isMobilePlatform = (): boolean => isMobileEnv(import.meta.env);
+
+export const onBackButton: BackendApi['onBackButton'] = (handler) => {
+  if (!isMobilePlatform()) return () => {};
+
+  let disposed = false;
+  let unregister: (() => void) | undefined;
+  void import('@tauri-apps/api/app')
+    .then(({ onBackButtonPress }) => onBackButtonPress(() => handler()))
+    .then((listener) => {
+      if (disposed) void listener.unregister();
+      else unregister = () => { void listener.unregister(); };
+    })
+    .catch(() => {});
+
+  return () => {
+    disposed = true;
+    unregister?.();
+  };
+};
+
+export const leaveApp: BackendApi['leaveApp'] = async () => {
+  if (!isMobilePlatform()) return;
+  await runCommand(commands.leaveApp());
+};
+
+export const printWebview: BackendApi['printWebview'] = async (args) => {
+  if (!isMobilePlatform()) return 'started';
+  try {
+    await runCommand(commands.printWebview(args.jobName, args.header, args.pageLabels));
+    return 'started';
+  } catch {
+    return 'failed';
+  }
+};
+
 export const backend: BackendApi = {
   setWindowTitle,
   isMaximized: () => runCommand(commands.isMaximized()),
   platform: () => runCommand(commands.platform()),
+  startupStatus: () => runCommand(commands.startupStatus()),
+  onBackButton,
+  leaveApp,
+  printWebview,
+  exportBackup: (admin, backupPassword) =>
+    wrapCommandResult(commands.exportBackup(admin, backupPassword)),
+  restoreBackup: (admin, backupPassword) =>
+    wrapCommandResult(commands.restoreBackup(admin, backupPassword)),
+  getSafetyCopy: () => wrapCommandResult(commands.getSafetyCopy()),
+  restoreSafetyCopy: (admin) =>
+    wrapCommandResult(commands.restoreSafetyCopy(admin)),
+  deleteSafetyCopy: async (admin) => {
+    await runCommand(commands.deleteSafetyCopy(admin));
+    return { success: true, data: undefined };
+  },
   onWindowMaximized,
   onUpdateAvailable,
   onUpdateDownloaded,

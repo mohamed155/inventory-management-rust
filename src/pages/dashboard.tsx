@@ -10,6 +10,7 @@ import {
   AlertSubtitle,
   AlertTitle,
 } from '@/components/ui/alert';
+import { useLocalDay } from '@/hooks/use-app-resume.ts';
 import { formatDate } from '@/lib/format-date.ts';
 import {
   getExpiredProducts,
@@ -27,6 +28,9 @@ function Dashboard() {
   const lowStockThreshold = useCurrentSettings((s) => s.lowStockThreshold);
   const currency = useCurrentSettings((s) => s.currency);
   const dateFormat = useCurrentSettings((s) => s.dateFormat);
+  // The days-left counts below are computed from the clock during render. Subscribing to the local day makes
+  // the page render again when the phone resumes on a new day (FR-023), even if a refetch returns equal rows.
+  useLocalDay();
 
   const { data: expiredProducts } = useQuery({
     queryKey: ['expiredProducts'],
@@ -58,7 +62,7 @@ function Dashboard() {
       <div className="flex justify-between items-center">
         <h2 className="text-xl font-semibold pb-2">{t('Dashboard')}</h2>
       </div>
-      <div className="grid grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
         <Button
           className="h-16 text-base font-semibold gap-2 bg-primary text-white"
           onClick={() => navigate('/sales', { state: { openDialog: true } })}

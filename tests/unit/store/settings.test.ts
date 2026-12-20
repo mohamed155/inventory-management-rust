@@ -8,6 +8,7 @@ const defaults = {
   expiryWarningDays: 10,
   lowStockThreshold: 10,
   purchaseSaleEditMode: 'fullEdit' as const,
+  lockMinutes: 15 as const,
 };
 
 beforeEach(() => {
@@ -23,6 +24,7 @@ describe('settings store', () => {
     expect(state.expiryWarningDays).toBe(10);
     expect(state.lowStockThreshold).toBe(10);
     expect(state.purchaseSaleEditMode).toBe('fullEdit');
+    expect(state.lockMinutes).toBe(15);
   });
 
   it('setPrimaryColor updates the color', () => {
@@ -33,6 +35,11 @@ describe('settings store', () => {
   it('setCurrency updates the currency', () => {
     useCurrentSettings.getState().setCurrency('USD');
     expect(useCurrentSettings.getState().currency).toBe('USD');
+  });
+
+  it('persists a supported lock duration', () => {
+    useCurrentSettings.getState().setLockMinutes(30);
+    expect(useCurrentSettings.getState().lockMinutes).toBe(30);
   });
 
   it('setDateFormat updates the format pattern', () => {

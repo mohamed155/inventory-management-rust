@@ -45,7 +45,7 @@ function DebouncedInput({
       <Activity mode={value && dismissable ? 'visible' : 'hidden'}>
         <Button
           variant="link"
-          className="absolute right-0 text-destructive"
+          className="absolute end-0 text-destructive"
           onClick={(e) => {
             e.preventDefault();
             clearValue();

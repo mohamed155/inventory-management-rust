@@ -4,7 +4,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     environment: 'node',
-    setupFiles: ['tests/setup/localstorage.ts'],
+    setupFiles: ['tests/setup/localstorage.ts', 'tests/setup/flush-timers.ts'],
     include: ['tests/**/*.test.{ts,tsx}'],
     typecheck: {
       tsconfig: './tsconfig.test.json',

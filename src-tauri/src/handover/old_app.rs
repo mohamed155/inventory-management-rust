@@ -237,6 +237,13 @@ fn data_dir(db: &Db) -> Result<PathBuf, AppError> {
 #[tauri::command]
 #[specta::specta]
 pub async fn get_old_app_status(db: State<'_, Db>) -> Result<OldAppStatus, AppError> {
+    // Spec 009 FR-003: the Electron app never existed on a phone, so there is nothing to offer.
+    if cfg!(mobile) {
+        return Ok(OldAppStatus {
+            installed: false,
+            offer_answered: true,
+        });
+    }
     let directory = data_dir(&db)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
         get_old_app_status_with(&directory, crate::win::reg_query_value)
@@ -254,6 +261,10 @@ pub async fn answer_old_app_removal(
     db: State<'_, Db>,
     accept: bool,
 ) -> Result<OldAppRemoval, AppError> {
+    if cfg!(mobile) {
+        let _ = accept;
+        return Ok(OldAppRemoval::Declined);
+    }
     let directory = data_dir(&db)?;
     let result = tauri::async_runtime::spawn_blocking(move || {
         let executable = std::env::current_exe().map_err(|error| {

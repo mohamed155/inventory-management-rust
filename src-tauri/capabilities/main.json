@@ -3,6 +3,7 @@
   "identifier": "main-capability",
   "description": "Window and event permissions for the main application window.",
   "windows": ["main"],
+  "platforms": ["windows", "macOS", "linux"],
   "permissions": [
     "core:window:allow-start-dragging",
     "core:window:allow-internal-toggle-maximize",
@@ -79,6 +80,14 @@
     "allow-download-update",
     "allow-install-update",
     "allow-is-maximized",
-    "allow-restore-window"
+    "allow-restore-window",
+    "allow-startup-status",
+    "allow-leave-app",
+    "allow-print-webview",
+    "allow-export-backup",
+    "allow-restore-backup",
+    "allow-get-safety-copy",
+    "allow-restore-safety-copy",
+    "allow-delete-safety-copy"
   ]
 }

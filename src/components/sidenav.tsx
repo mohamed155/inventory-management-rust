@@ -47,36 +47,9 @@ function MenuItem({
   );
 }
 
-function Sidenav() {
+export function SidenavMenuItems({ onItemClick }: { onItemClick?: () => void }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
-  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
-  // The backend subscriptions cannot be removed, so subscribe once and read the current `t` through a ref.
-  const tRef = useRef(t);
-  useEffect(() => {
-    tRef.current = t;
-  }, [t]);
-
-  useEffect(() => {
-    backend.onUpdateAvailable(() => setUpdateStatus('available'));
-    backend.onUpdateDownloaded(() => setUpdateStatus('downloaded'));
-    backend.onUpdateError(() => {
-      toast.error(tRef.current('Update failed'), {
-        description: tRef.current('Check your connection and try again.'),
-      });
-      setUpdateStatus('available');
-    });
-  }, []);
-
-  const handleUpdateClick = () => {
-    if (updateStatus === 'available') {
-      setUpdateStatus('downloading');
-      backend.downloadUpdate();
-    } else if (updateStatus === 'downloaded') {
-      backend.installUpdate();
-    }
-  };
-
   const menuItems = useMemo(
     () => [
       {
@@ -129,17 +102,82 @@ function Sidenav() {
     return window.location.hash.includes(name.toLowerCase());
   };
 
+  return <>{menuItems.map((item) => (
+    <MenuItem
+      key={item.name}
+      selected={isItemSelected(item.name)}
+      {...item}
+      onClick={() => {
+        item.onClick();
+        onItemClick?.();
+      }}
+    />
+  ))}</>;
+}
+
+export function SidenavAccountItems({ onItemClick }: { onItemClick?: () => void }) {
+  const { t } = useTranslation();
+  const navigate = useNavigate();
+
+  return <>
+    <MenuItem
+      name="settings"
+      title={t('Settings')}
+      icon={<Settings size={18} />}
+      selected={window.location.hash.includes('settings')}
+      onClick={() => {
+        navigate('/settings');
+        onItemClick?.();
+      }}
+    />
+    <Button
+      className={cn(
+        'w-full', 'shadow-none', 'bg-white', 'justify-start', 'font-semibold',
+        'flex', 'px-3', 'py-2', 'hover:bg-red-500/10', 'rounded-md', 'text-red-700',
+        'text-sm', 'align-center', 'mb-1', 'cursor-pointer', 'transition',
+      )}
+      onClick={() => {
+        logout();
+        onItemClick?.();
+      }}
+    >
+      <div className="me-2 flex justify-center items-center"><LogOut size={18} /></div>
+      {t('Logout')}
+    </Button>
+  </>;
+}
+
+function Sidenav() {
+  const { t } = useTranslation();
+  const [updateStatus, setUpdateStatus] = useState<UpdateStatus>('idle');
+  const tRef = useRef(t);
+  useEffect(() => { tRef.current = t; }, [t]);
+
+  useEffect(() => {
+    backend.onUpdateAvailable(() => setUpdateStatus('available'));
+    backend.onUpdateDownloaded(() => setUpdateStatus('downloaded'));
+    backend.onUpdateError(() => {
+      toast.error(tRef.current('Update failed'), {
+        description: tRef.current('Check your connection and try again.'),
+      });
+      setUpdateStatus('available');
+    });
+  }, []);
+
+  const handleUpdateClick = () => {
+    if (updateStatus === 'available') {
+      setUpdateStatus('downloading');
+      backend.downloadUpdate();
+    } else if (updateStatus === 'downloaded') {
+      backend.installUpdate();
+    }
+  };
+
   return (
     <div className="w-[250px] p-3 h-full flex flex-col justify-between">
       <div>
         <div>
-          {menuItems.map((item) => (
-            <MenuItem
-              key={item.name}
-              selected={isItemSelected(item.name)}
-              {...item}
-            />
-          ))}
+          <SidenavMenuItems />
         </div>
       </div>
       <div>
@@ -163,39 +201,7 @@ function Sidenav() {
             </Button>
           </div>
         )}
-        <MenuItem
-          name="settings"
-          title={t('Settings')}
-          icon={<Settings size={18} />}
-          selected={isItemSelected('settings')}
-          onClick={() => navigate('/settings')}
-        />
-        <Button
-          className={cn(
-            'w-full',
-            'shadow-none',
-            'bg-white',
-            'justify-start',
-            'font-semibold',
-            'flex',
-            'px-3',
-            'py-2',
-            'hover:bg-red-500/10',
-            'rounded-md',
-            'text-red-700',
-            'text-sm',
-            'align-center',
-            'mb-1',
-            'cursor-pointer',
-            'transition',
-          )}
-          onClick={logout}
-        >
-          <div className="me-2 flex justify-center items-center">
-            <LogOut size={18} />
-          </div>
-          {t('Logout')}
-        </Button>
+        <SidenavAccountItems />
       </div>
     </div>
   );

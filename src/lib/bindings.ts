@@ -67,6 +67,14 @@ export const commands = {
 	platform: (options?: InvokeOptions) => __TAURI_INVOKE<PlatformValue>("platform", undefined, options),
 	isMaximized: (options?: InvokeOptions) => __TAURI_INVOKE<boolean>("is_maximized", undefined, options),
 	restoreWindow: (options?: InvokeOptions) => __TAURI_INVOKE<null>("restore_window", undefined, options),
+	/**
+	 *  Android back from the first screen (spec 009 FR-020): sends the app to the background. Does nothing on
+	 *  Windows and iOS.
+	 */
+	leaveApp: (options?: InvokeOptions) => __TAURI_INVOKE<null>("leave_app", undefined, options),
+	/**  Starts the native invoice print flow on mobile; desktop platforms intentionally no-op. */
+	printWebview: (jobName: string, header: string | null, pageLabels: PrintPageLabels | null, options?: InvokeOptions) => __TAURI_INVOKE<null>("print_webview", { jobName, header, pageLabels }, options),
+	startupStatus: (options?: InvokeOptions) => __TAURI_INVOKE<StartupStatus>("startup_status", undefined, options),
 	/**  Returns the pending preferences import using the managed database's parent directory. */
 	takePreferencesImport: (options?: InvokeOptions) => __TAURI_INVOKE<PreferencesImport_Serialize>("take_preferences_import", undefined, options),
 	/**  Records that the frontend applied preferences before its first render. */
@@ -78,6 +86,11 @@ export const commands = {
 	getUpdateStatus: (options?: InvokeOptions) => __TAURI_INVOKE<UpdateStatus>("get_update_status", undefined, options),
 	downloadUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<void>("download_update", undefined, options),
 	installUpdate: (options?: InvokeOptions) => __TAURI_INVOKE<void>("install_update", undefined, options),
+	exportBackup: (admin: AdminCredentials, backupPassword: string, options?: InvokeOptions) => __TAURI_INVOKE<BackupOutcome>("export_backup", { admin, backupPassword }, options),
+	restoreBackup: (admin: AdminCredentials | null, backupPassword: string, options?: InvokeOptions) => __TAURI_INVOKE<RestoreCommandOutcome>("restore_backup", { admin, backupPassword }, options),
+	getSafetyCopy: (options?: InvokeOptions) => __TAURI_INVOKE<SafetyCopyInfo | null>("get_safety_copy", undefined, options),
+	restoreSafetyCopy: (admin: AdminCredentials, options?: InvokeOptions) => __TAURI_INVOKE<RestoreCommandOutcome>("restore_safety_copy", { admin }, options),
+	deleteSafetyCopy: (admin: AdminCredentials, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_safety_copy", { admin }, options),
 };
 
 /** Events */
@@ -88,6 +101,11 @@ export const events = {
 };
 
 /* Types */
+export type AdminCredentials = {
+	username: string,
+	password: string,
+};
+
 /**  An error safe to serialize over IPC. */
 export type AppError = AppError_Serialize | AppError_Deserialize;
 
@@ -102,6 +120,8 @@ export type AppError_Serialize = {
 	code: ErrorCode,
 	detail: string | null,
 };
+
+export type BackupOutcome = { status: "saved" } | { status: "cancelled" };
 
 /**  A batch and its complete product for batch pickers. */
 export type BatchWithProduct = BatchWithProduct_Serialize | BatchWithProduct_Deserialize;
@@ -253,7 +273,7 @@ export type DayRange = {
 };
 
 /**  Stable error codes returned across the backend boundary. */
-export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "CUSTOMER_NOT_IN_INVENTORY" | "SALE_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "DB_BUSY" | "DATABASE" | "INVALID_DASHBOARD_SETTING" | "INTERNAL";
+export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "CUSTOMER_NOT_IN_INVENTORY" | "SALE_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "NOT_SUPPORTED" | "NOT_ADMIN" | "BACKUP_PASSWORD_TOO_SHORT" | "BACKUP_WRONG_PASSWORD" | "BACKUP_DAMAGED" | "BACKUP_TOO_NEW" | "BACKUP_WRITE_FAILED" | "RESTORE_FAILED" | "DB_BUSY" | "DATABASE" | "INVALID_DASHBOARD_SETTING" | "INTERNAL";
 
 /**  A product batch whose expiration date has passed. */
 export type ExpiredBatch = {
@@ -362,7 +382,7 @@ export type Page<T> = {
 	total: number,
 };
 
-export type PlatformValue = "win32" | "darwin" | "linux";
+export type PlatformValue = "win32" | "darwin" | "linux" | "android" | "ios";
 
 /**  Result returned to the frontend's two-phase import flow. */
 export type PreferencesImport = PreferencesImport_Serialize | PreferencesImport_Deserialize;
@@ -375,6 +395,12 @@ export type PreferencesImport_Serialize = { kind: "none" } | { kind: "apply"; pr
 
 /**  The imported primary color setting. */
 export type PrimaryColor = "violet" | "blue" | "green" | "orange" | "red" | "zinc";
+
+export type PrintPageLabels = {
+	prefix: string,
+	middle: string,
+	suffix: string,
+};
 
 /**  Product fields exposed on the IPC boundary. */
 export type Product = Product_Serialize | Product_Deserialize;
@@ -785,6 +811,7 @@ export type PurchaseRow = {
 	providerName: string,
 	itemsCount: number,
 	totalCost: number | null,
+	netTotal: number,
 	remainingCost: number | null,
 	status: PurchaseStatus,
 };
@@ -798,6 +825,8 @@ export type PurchaseSort = "date" | "payDueDate" | "paidAmount" | "discount" | "
 /**  Payment state derived from a purchase's remaining amount. */
 export type PurchaseStatus = "paid" | "partial";
 
+export type RestoreCommandOutcome = { status: "restored"; counts: { [key in string]: number } } | { status: "cancelled" };
+
 /**  User fields safe to return to the frontend. */
 export type SafeUser = {
 	id: string,
@@ -807,6 +836,12 @@ export type SafeUser = {
 	role: string,
 	createdAt: string,
 	updatedAt: string,
+};
+
+export type SafetyCopyInfo = {
+	createdAt: string,
+	appVersion: string,
+	counts: { [key in string]: number },
 };
 
 /**  Sale header fields returned over IPC. */
@@ -981,6 +1016,14 @@ export type SaleStatus = "paid" | "partial";
 
 /**  Direction used by the closed customer and provider sort enums. */
 export type SortDirection = "asc" | "desc";
+
+/**
+ *  Where startup stands (spec 009, research R2). On a phone the window exists before the database is open,
+ *  so the frontend waits for `ready`; on Windows the window appears only after startup.
+ */
+export type StartupStatus = { status: "starting" } | { status: "ready" } | 
+/**  A fixed failure code from spec 007; never the cause text or a path. */
+{ status: "failed"; code: string };
 
 /**  A batch row joined with its product for the Inventory page. */
 export type StockRow = StockRow_Serialize | StockRow_Deserialize;

@@ -124,7 +124,7 @@ function Reports() {
 
       {chartData && chartData.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          <div className="flex flex-col gap-4 bg-white rounded-lg p-4 border border-solid">
+          <div className="flex flex-col gap-4 bg-white rounded-lg p-4 border border-solid max-md:min-w-0 max-md:overflow-hidden">
             <h6 className="font-normal">{t('Monthly Trends')}</h6>
             <ResponsiveContainer width="100%" height={300}>
               <LineChart
@@ -158,7 +158,7 @@ function Reports() {
               </LineChart>
             </ResponsiveContainer>
           </div>
-          <div className="flex flex-col gap-4 bg-white rounded-lg p-4 border border-solid">
+          <div className="flex flex-col gap-4 bg-white rounded-lg p-4 border border-solid max-md:min-w-0 max-md:overflow-hidden">
             <h6 className="font-normal">{t('Monthly Comparison')}</h6>
             <ResponsiveContainer width="100%" height={300}>
               <BarChart

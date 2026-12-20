@@ -1,0 +1,124 @@
+import { useEffect, useState, type FormEvent } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import { useTranslation } from 'react-i18next';
+import { Button } from '@/components/ui/button.tsx';
+import {
+  Dialog,
+  DialogContent,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog.tsx';
+import { Input } from '@/components/ui/input.tsx';
+import { isMobilePlatform } from '@/lib/backend.ts';
+import { signIn } from '@/services/auth.ts';
+import { useCurrentUserStore } from '@/store/user.store.ts';
+import { useLockStore } from '@/store/lock.store.ts';
+
+export function LockScreen() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const locked = useLockStore((state) => state.locked);
+  const currentUser = useCurrentUserStore((state) => state.currentUser);
+  const [otherUserMode, setOtherUserMode] = useState(false);
+  const [username, setUsername] = useState('');
+  const [password, setPassword] = useState('');
+  const [error, setError] = useState('');
+  const [unfinishedForm, setUnfinishedForm] = useState(false);
+
+  // Only form dialogs carry `data-form-dialog`. Invoice, details and filter dialogs do not, so they never
+  // trigger the unfinished-form message.
+  useEffect(() => {
+    if (!locked) return;
+    setUnfinishedForm(
+      document.querySelector('[role="dialog"][data-form-dialog]') !== null,
+    );
+  }, [locked]);
+
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const loginName = otherUserMode ? username : currentUser?.username;
+    if (!loginName) return;
+    setError('');
+    try {
+      const user = await signIn(loginName, password);
+      if (!user) {
+        setError(t('lock.wrongPassword'));
+        return;
+      }
+      if (user.id === currentUser?.id) {
+        useLockStore.getState().unlock();
+      } else {
+        useCurrentUserStore.getState().setCurrentUser(user);
+        queryClient.clear();
+        useLockStore.getState().switchUser();
+      }
+      setPassword('');
+      setUsername('');
+    } catch {
+      setError(t('lock.wrongPassword'));
+    }
+  };
+
+  if (!isMobilePlatform() || !locked || !currentUser) return null;
+
+  return (
+    <Dialog open onOpenChange={() => {}}>
+      <DialogContent
+        id="lock-screen-dialog"
+        showCloseButton={false}
+        onEscapeKeyDown={(event) => event.preventDefault()}
+        onPointerDownOutside={(event) => event.preventDefault()}
+        onInteractOutside={(event) => event.preventDefault()}
+        style={{
+          inset: 0,
+          transform: 'none',
+          maxWidth: 'none',
+          width: '100%',
+          height: '100dvh',
+          borderRadius: 0,
+          border: 0,
+          backgroundColor: 'var(--background)',
+          zIndex: 100,
+        }}
+        className="fixed z-[100] grid content-center gap-6 overflow-y-auto p-6"
+      >
+        <DialogHeader>
+          <DialogTitle>{t('lock.title')}</DialogTitle>
+        </DialogHeader>
+        {!otherUserMode && (
+          <p>{`${currentUser.firstname} ${currentUser.lastname}`}</p>
+        )}
+        {unfinishedForm && <p>{t('lock.unfinishedForm')}</p>}
+        <form onSubmit={(event) => void submit(event)} className="mx-auto flex w-full max-w-sm flex-col gap-4">
+          {otherUserMode && (
+            <Input
+              aria-label={t('Username')}
+              autoComplete="username"
+              value={username}
+              onChange={(event) => setUsername(event.target.value)}
+            />
+          )}
+          <Input
+            aria-label={t('lock.password')}
+            autoComplete="current-password"
+            autoFocus
+            type="password"
+            value={password}
+            onChange={(event) => setPassword(event.target.value)}
+          />
+          {error && <p role="alert" className="text-destructive">{error}</p>}
+          <Button type="submit">{t('lock.unlock')}</Button>
+          {!otherUserMode && (
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => { setOtherUserMode(true); setError(''); }}
+            >
+              {t('lock.otherUser')}
+            </Button>
+          )}
+        </form>
+      </DialogContent>
+    </Dialog>
+  );
+}

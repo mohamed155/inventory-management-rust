@@ -1,10 +1,28 @@
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-#[cfg(not(debug_assertions))]
+#[cfg(any(not(debug_assertions), mobile))]
 use tauri::Manager;
 
 use super::StartupError;
 
+/// Spec 009 research R3: on a phone the database always lives in the private app data folder, in debug
+/// and release builds alike, so a phone build never looks for the host's `dev.db`.
+pub fn mobile_database_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("app.db")
+}
+
+#[cfg(mobile)]
+pub fn resolve_database_path(app: &tauri::AppHandle) -> Result<PathBuf, StartupError> {
+    let directory = app
+        .path()
+        .app_data_dir()
+        .map_err(|error| StartupError::new("DB_OPEN_FAILED", error.to_string(), None))?;
+    std::fs::create_dir_all(&directory)
+        .map_err(|error| StartupError::new("DB_OPEN_FAILED", error.to_string(), None))?;
+    Ok(mobile_database_path(&directory))
+}
+
+#[cfg(desktop)]
 pub fn resolve_database_path(app: &tauri::AppHandle) -> Result<PathBuf, StartupError> {
     #[cfg(feature = "verify-db")]
     if let Some(path) = std::env::var_os("INVENTORY_DB_PATH") {
@@ -218,5 +236,12 @@ mod tests {
             (root.join("inventory-management"), FolderReason::Fresh)
         );
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn mobile_database_lives_in_the_private_app_data_folder() {
+        // Spec 009 research R3: no `../dev.db`, no `INVENTORY_DB_PATH`, only the app data folder.
+        let dir = Path::new("/data/data/com.example/files");
+        assert_eq!(super::mobile_database_path(dir), dir.join("app.db"));
     }
 }

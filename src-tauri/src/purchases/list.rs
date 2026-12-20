@@ -19,6 +19,7 @@ const PAGE_SIZE: i64 = 10;
 pub(crate) struct DerivedValueSql {
     pub(crate) items_count: &'static str,
     pub(crate) total_cost: &'static str,
+    pub(crate) net_total: &'static str,
     pub(crate) remaining_cost: &'static str,
     pub(crate) status: &'static str,
 }
@@ -27,6 +28,7 @@ pub(crate) const fn derived_values_sql() -> DerivedValueSql {
     DerivedValueSql {
         items_count: "COALESCE(a.itemsCount, 0)",
         total_cost: "COALESCE(a.totalCost, 0)",
+        net_total: "COALESCE(a.totalCost, 0) - p.discount",
         // A purchase paid in full can differ from zero by float noise (3 x 0.7 is just under 2.1).
         remaining_cost: "(CASE WHEN ABS(COALESCE(a.totalCost, 0) - p.discount - p.paidAmount) < 0.000001 THEN 0.0 ELSE COALESCE(a.totalCost, 0) - p.discount - p.paidAmount END)",
         status: "CASE WHEN (COALESCE(a.totalCost, 0) - p.discount - p.paidAmount) < 0.005 THEN 'paid' ELSE 'partial' END",
@@ -46,6 +48,7 @@ struct PurchaseRecord {
     updated_at: String,
     items_count: i32,
     total_cost: f64,
+    net_total: f64,
     remaining_cost: f64,
     status: PurchaseStatus,
 }
@@ -206,7 +209,7 @@ fn build_page_query(
 }
 
 fn read_record(row: &Row<'_>) -> rusqlite::Result<PurchaseRecord> {
-    let status = match row.get::<_, String>(13)?.as_str() {
+    let status = match row.get::<_, String>(14)?.as_str() {
         "paid" => PurchaseStatus::Paid,
         _ => PurchaseStatus::Partial,
     };
@@ -223,15 +226,16 @@ fn read_record(row: &Row<'_>) -> rusqlite::Result<PurchaseRecord> {
         updated_at: row.get(9)?,
         items_count: row.get(10)?,
         total_cost: row.get(11)?,
-        remaining_cost: row.get(12)?,
+        net_total: row.get(12)?,
+        remaining_cost: row.get(13)?,
         status,
     })
 }
 
 fn purchase_select(derived: DerivedValueSql) -> String {
     format!(
-        "SELECT p.id, p.userId, p.providerId, p.inventoryId, p.paidAmount, p.discount, p.date, p.payDueDate, p.createdAt, p.updatedAt, {} AS itemsCount, {} AS totalCost, {} AS remainingCost, {} AS status ",
-        derived.items_count, derived.total_cost, derived.remaining_cost, derived.status
+        "SELECT p.id, p.userId, p.providerId, p.inventoryId, p.paidAmount, p.discount, p.date, p.payDueDate, p.createdAt, p.updatedAt, {} AS itemsCount, {} AS totalCost, {} AS netTotal, {} AS remainingCost, {} AS status ",
+        derived.items_count, derived.total_cost, derived.net_total, derived.remaining_cost, derived.status
     )
 }
 
@@ -373,6 +377,7 @@ pub fn list_paginated(
                 .unwrap_or_default(),
             items_count: record.items_count,
             total_cost: record.total_cost,
+            net_total: record.net_total,
             remaining_cost: record.remaining_cost,
             status: record.status,
         });

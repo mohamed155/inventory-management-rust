@@ -15,6 +15,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from '@/components/ui/popover.tsx';
+import { isMobilePlatform } from '@/lib/backend.ts';
 
 function Combobox<T>({
   list,
@@ -53,7 +54,13 @@ function Combobox<T>({
   };
 
   return (
-    <Popover open={open} onOpenChange={(open) => setOpen(open)}>
+    // A modal popover adds its own scroll lock. Inside a Radix dialog, the dialog's lock would
+    // otherwise block finger scrolling in this portaled list. Mobile only, so desktop is unchanged.
+    <Popover
+      open={open}
+      onOpenChange={(open) => setOpen(open)}
+      modal={isMobilePlatform()}
+    >
       <PopoverTrigger asChild>
         <Button
           type="button"
@@ -66,10 +73,10 @@ function Combobox<T>({
           <ChevronsUpDownIcon className="ms-2 h-4 w-4 shrink-0 opacity-50" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent className="w-full p-0">
-        <Command className="w-[460px]">
+      <PopoverContent className="w-full max-w-[calc(100vw-1.5rem)] p-0 pointer-coarse:flex pointer-coarse:max-h-(--radix-popover-content-available-height) pointer-coarse:flex-col">
+        <Command className="w-full max-w-[min(460px,calc(100vw-1.5rem))] pointer-coarse:min-h-0 pointer-coarse:flex-1">
           <CommandInput placeholder={t('Search')} />
-          <CommandList>
+          <CommandList className="pointer-coarse:min-h-0 pointer-coarse:flex-1 pointer-coarse:overscroll-contain">
             <CommandEmpty>{t('No results found')}</CommandEmpty>
             <CommandGroup>
               {list.map((item) => (
