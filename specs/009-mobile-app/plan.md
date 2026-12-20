@@ -46,7 +46,8 @@ Swift (iOS) only inside the local plugin.
 - No new npm package.
 
 **Storage**: the SQLite `app.db` in the app data directory, which is private on mobile. Two new files
-sit beside it: `safety-copy.db` and `safety-copy.json`. The `.imsbackup` file is written wherever the
+sit beside it: `safety-copy.db`, which holds its own metadata in a table; `safety-copy.json` exists only for a copy
+made by the layout committed at c24370a, until the first access migrates it (data-model.md, Safety copy). The `.imsbackup` file is written wherever the
 user saves it.
 
 **Testing**:

@@ -473,6 +473,60 @@ fn a_legacy_safety_copy_pair_restores_until_the_next_restore_replaces_it() {
     ));
 }
 
+/// A copy file with its metadata, and an extra row that an earlier build may have written, still restores, and
+/// the extra row never reaches the live database.
+#[test]
+fn a_single_copy_with_an_extra_supersedes_row_restores() {
+    let (source_path, source_db) = fixture("electron-latest.db");
+    let (target_path, target_db) = target_fixture();
+    let data_dir = target_path.parent().expect("target parent");
+    let backup_path = source_path.with_extension("imsbackup");
+    export_fixture(&source_db, &backup_path);
+    restore::restore_from(
+        &target_db,
+        data_dir,
+        &backup_path,
+        BACKUP_PASSWORD,
+        Some(&admin()),
+    )
+    .expect("first restore");
+    let info = safety::get_safety_copy(data_dir)
+        .expect("read safety copy")
+        .expect("a safety copy exists");
+    let copy_path = safety::safety_copy_database_path(data_dir).expect("copy path");
+    Connection::open(&copy_path)
+        .expect("open safety copy")
+        .execute(
+            "INSERT INTO _safety_copy_info (key, value) VALUES ('supersedes', '[]')",
+            [],
+        )
+        .expect("add the extra row");
+    {
+        let connection = target_db.0.lock().expect("lock live");
+        connection
+            .execute(
+                "UPDATE Inventory SET name = 'CHANGED' WHERE id = 'default'",
+                [],
+            )
+            .expect("change live data");
+    }
+
+    assert_eq!(
+        safety::get_safety_copy(data_dir).expect("read with the extra row"),
+        Some(info.clone())
+    );
+    safety::restore_safety_copy(&target_db, data_dir, &admin())
+        .expect("restore with the extra row");
+
+    let connection = target_db.0.lock().expect("lock restored");
+    assert_eq!(
+        export::counts(&connection).expect("count restored data"),
+        info.counts
+    );
+    assert_eq!(metadata_table_count(&connection), 0);
+    assert_ne!(inventory_name(&connection), "CHANGED");
+}
+
 #[cfg(feature = "fault-injection")]
 #[test]
 fn authorization_is_rechecked_at_the_swap_boundary() {
@@ -890,80 +944,4 @@ fn rollback_without_a_safety_copy_uses_a_snapshot_and_removes_it() {
     assert_eq!(default_name(&connection), before);
     assert_writable(&connection);
     assert_no_restore_leftovers(&data_dir);
-}
-
-/// Writes the copy in the per-generation layout that earlier builds used: the live data as a generation file,
-/// and a slot record that names it. Returns the metadata that the record carries.
-fn write_prior_slot(data_dir: &Path, connection: &Connection) -> safety::SafetyCopyInfo {
-    const GENERATION: &str = "safety-copy-0000000000000001.db";
-    connection
-        .execute(
-            "VACUUM INTO ?1",
-            [data_dir.join(GENERATION).to_string_lossy().as_ref()],
-        )
-        .expect("write generation");
-    let info = safety::SafetyCopyInfo {
-        created_at: "2026-01-01T00:00:00.000Z".to_owned(),
-        app_version: "prior-version".to_owned(),
-        counts: export::counts(connection).expect("count live data"),
-    };
-    let mut record = serde_json::to_value(&info).expect("serialize info");
-    record["generation"] = GENERATION.into();
-    record["sequence"] = 1.into();
-    let payload = serde_json::to_vec(&record).expect("serialize record");
-    let checksum = payload
-        .iter()
-        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-            (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
-        });
-    let mut bytes = format!("{checksum:016x}\n").into_bytes();
-    bytes.extend_from_slice(&payload);
-    fs::write(data_dir.join("safety-copy-slot-0.json"), bytes).expect("write slot");
-    info
-}
-
-#[test]
-fn a_copy_in_the_per_generation_layout_restores_and_is_migrated() {
-    let (source_path, source_db) = fixture("electron-latest.db");
-    let (target_path, target_db) = target_fixture();
-    let data_dir = target_path.parent().expect("target parent");
-    let backup_path = source_path.with_extension("imsbackup");
-    export_fixture(&source_db, &backup_path);
-    restore::restore_from(
-        &target_db,
-        data_dir,
-        &backup_path,
-        BACKUP_PASSWORD,
-        Some(&admin()),
-    )
-    .expect("first restore");
-
-    // Move the copy into the earlier layout: the single file goes, and the generation takes its place.
-    let info = {
-        let connection = target_db.0.lock().expect("lock target");
-        fs::remove_file(data_dir.join("safety-copy.db")).expect("remove single copy");
-        write_prior_slot(data_dir, &connection)
-    };
-    let before = {
-        let connection = target_db.0.lock().expect("lock target");
-        let name = inventory_name(&connection);
-        connection
-            .execute(
-                "UPDATE Inventory SET name = 'CHANGED' WHERE id = 'default'",
-                [],
-            )
-            .expect("change live data");
-        name
-    };
-
-    safety::restore_safety_copy(&target_db, data_dir, &admin())
-        .expect("the earlier layout restores");
-
-    let connection = target_db.0.lock().expect("lock restored");
-    assert_eq!(inventory_name(&connection), before);
-    assert_eq!(
-        export::counts(&connection).expect("count restored"),
-        info.counts
-    );
-    assert_eq!(metadata_table_count(&connection), 0);
 }

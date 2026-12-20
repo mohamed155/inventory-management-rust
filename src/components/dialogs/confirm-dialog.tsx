@@ -1,3 +1,4 @@
+import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -14,8 +15,8 @@ export default function ConfirmDialog({
   onConfirm,
   onCancel,
   variant = 'default',
-  confirmLabel = 'Confirm',
-  cancelLabel = 'Cancel',
+  confirmLabel,
+  cancelLabel,
 }: {
   open: boolean;
   title: string;
@@ -26,6 +27,7 @@ export default function ConfirmDialog({
   confirmLabel?: string;
   cancelLabel?: string;
 }) {
+  const { t } = useTranslation();
   return (
     <Dialog open={open} onOpenChange={onCancel}>
       <DialogContent>
@@ -37,10 +39,10 @@ export default function ConfirmDialog({
 
         <DialogFooter>
           <Button variant="outline" onClick={onCancel}>
-            {cancelLabel}
+            {cancelLabel ?? t('Cancel')}
           </Button>
           <Button onClick={onConfirm} variant={variant}>
-            {confirmLabel}
+            {confirmLabel ?? t('Confirm')}
           </Button>
         </DialogFooter>
       </DialogContent>

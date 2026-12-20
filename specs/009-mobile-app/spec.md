@@ -20,11 +20,34 @@ same codebase, with the same features and business rules.
 - The Windows app MUST NOT change, except for:
   - the new backup and restore option (US6);
   - the number-entry fixes (US3);
-  - invoice sharing staying on the system print dialog (US7 changes nothing visible on Windows).
+  - invoice sharing staying on the system print dialog (US7 changes nothing visible on Windows);
+  - the Arabic close-button side and header alignment of dialogs, and the dialog height cap with
+    scrolling (accepted 2026-12-15, see below);
+  - invoice cell wrapping in printed invoices (accepted 2026-12-15, see below);
+  - the logical left/right style change in shared components (accepted 2026-12-15, see below);
+  - translated Confirm and Cancel buttons in confirmation dialogs (see below).
 
 Under constitution Principle II (post-cutover), each Windows behavior change is listed below with its
-reason:
+reason. The maintainer accepted the four layout changes on 2026-12-15. Windows evidence for them is
+still outstanding; see [validation.md](validation.md):
 
+- **Arabic dialog close button and header**: the close button sits at the end side of the dialog, which is
+  the left in Arabic, and the dialog header text aligns to the start side. Both follow the reading direction.
+  Before, the close button was fixed to the physical right and the header text to the physical left, which
+  is wrong for right-to-left text.
+- **Dialog height cap**: a dialog taller than the window scrolls inside itself instead of running past
+  the top edge. This matters on short windows and on phones in landscape.
+- **Invoice cell wrapping**: long product and customer names wrap inside their cell on printed invoices.
+  Before, they ran into the next column, and the quantity and price figures were hard to read.
+- **Logical left/right styles**: shared components (pagination, fields, calendar, command, table, select,
+  debounced input and soon) use start and end utilities instead of left and right. Before, physical
+  utilities could put Arabic layouts on the wrong side, so this can change how an Arabic Windows screen
+  looks. Select dropdowns now take their direction from the app language, so Arabic dropdowns lay out
+  right to left on Windows.
+
+- **Confirmation buttons**: confirmation dialogs showed the English words "Confirm" and "Cancel" in
+  Arabic too. Constitution VII requires every user-facing string in both languages, so Arabic users now
+  see Arabic buttons. The maintainer has not yet confirmed this one.
 - **Number entry, invalid input**: today an invalid entry is silently replaced by the old value. That
   hides typing mistakes in prices and quantities, so an error is shown instead.
 - **Number entry, Save while focused**: today the typed value is applied only when the field loses

@@ -30,6 +30,13 @@ function DesktopWindowFrame({ children }: { children: React.ReactNode }) {
       .catch(() => undefined);
   }, []);
 
+  // The native window is transparent, so the frame below sets the visible shape. Mobile never gets
+  // this class, so its page keeps the normal opaque background.
+  useEffect(() => {
+    document.documentElement.classList.add('desktop-frame');
+    return () => document.documentElement.classList.remove('desktop-frame');
+  }, []);
+
   const closeWindow = () => {
     backend.closeWindow();
   };
@@ -48,7 +55,7 @@ function DesktopWindowFrame({ children }: { children: React.ReactNode }) {
 
   return (
     <div
-      className={`border-4 border-primary w-dvw h-dvh shadow-xl window-${platform} ${isMaximized ? 'maximized' : ''}`}
+      className={`border-4 border-primary bg-background overflow-hidden w-dvw h-dvh shadow-xl window-${platform} ${isMaximized ? 'maximized' : ''}`}
     >
       <div
         className="h-10 w-full relative window-top-bar flex items-center px-4"

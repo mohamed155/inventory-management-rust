@@ -1,0 +1,27 @@
+/* The phone side menu slides in from the start edge instead of using the dialog's fade and zoom.
+   Unlayered on purpose, so it wins over the animation utilities on DialogContent. */
+@media (max-width: 767px) {
+  .mobile-nav-drawer {
+    --drawer-offscreen: -100%;
+  }
+
+  .mobile-nav-drawer:dir(rtl) {
+    --drawer-offscreen: 100%;
+  }
+
+  .mobile-nav-drawer[data-state='open'] {
+    animation: mobile-nav-in 250ms ease-out;
+  }
+
+  .mobile-nav-drawer[data-state='closed'] {
+    animation: mobile-nav-out 200ms ease-in forwards;
+  }
+}
+
+@keyframes mobile-nav-in {
+  from { transform: translateX(var(--drawer-offscreen)); }
+}
+
+@keyframes mobile-nav-out {
+  to { transform: translateX(var(--drawer-offscreen)); }
+}

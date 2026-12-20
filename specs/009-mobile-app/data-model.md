@@ -42,13 +42,13 @@ and the derived key (FR-006, FR-007).
 
 | Item | Value |
 |------|-------|
-| File | `<app data dir>/safety-copy.db`, beside `app.db`. Windows uses the folder chosen by spec 007; mobile uses the private app data directory (FR-005). |
-| Info file | `<app data dir>/safety-copy.json`: `{ "createdAt": ISO-8601 UTC, "appVersion": string, "counts": {...} }`. |
-| Count | At most one. A new safety copy replaces the old one through a temporary file and a rename (FR-037). |
+| File | `<app data dir>/safety-copy.db`, beside `app.db`. Windows uses the folder chosen by spec 007; mobile uses the private app data directory (FR-005). The file is the copy and its metadata together: a table `_safety_copy_info` holds one row, `info` = `{ "createdAt": ISO-8601 UTC, "appVersion": string, "counts": {...} }`. The table is not counted as data and is dropped from a restore's private copy before the swap. |
+| Committed pair | Only the layout committed at c24370a predates the table: `safety-copy.db` without the table, beside `<app data dir>/safety-copy.json` holding the same `info` JSON. The first access that finds it moves the metadata into `safety-copy.db` and removes the JSON file. A stale JSON file beside a copy file that has the table is removed on access. No other layout is read. |
+| Count | At most one. A new safety copy replaces the old one through a temporary file and a rename of the file itself, which carries its metadata (FR-037). |
 | Created | During a restore, but only when the current data holds at least one row in any business table or in `User`. A fresh install gets none (edge case). |
 | Used by | "Restore the safety copy" (admin, same confirmation as any restore). The data it replaces becomes the new safety copy. |
 | Removed by | "Delete the safety copy" (admin, with confirmation). |
-| Leftovers | `*.part` files from a stopped restore are deleted at the next start. |
+| Leftovers | `*.part` files from a stopped restore or publication (`restore-*.db.part`, `safety-copy.db.part`, `safety-copy.json.part`) are deleted at the next start. |
 
 ## Lock settings and state (frontend, per device)
 

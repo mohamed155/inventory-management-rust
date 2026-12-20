@@ -130,7 +130,7 @@ function UserFormDialog({
   return (
     <Dialog open={open} onOpenChange={openChange}>
       <form onSubmit={form.handleSubmit(onSubmit)}>
-        <DialogContent>
+        <DialogContent data-form-dialog>
           <DialogHeader>
             <DialogTitle>
               {isEdit ? t('Edit User') : t('Create User')}

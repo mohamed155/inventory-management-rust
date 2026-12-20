@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { isMobilePlatform } from '@/lib/backend.ts';
 import { checkLockNow } from '@/hooks/use-lock.ts';
@@ -23,6 +23,28 @@ const refreshKeys = new Set([
   'allOverduePayments',
   'monthlyChartData',
 ]);
+
+/**
+ * The local calendar day as `YYYY-MM-DD`. On mobile it moves forward when the app becomes visible on a new
+ * day (FR-023), so anything computed from it, such as expiry labels, is rendered again. Windows keeps the day
+ * it was rendered with.
+ */
+export function useLocalDay(): string {
+  const [day, setDay] = useState(() => localDay(new Date()));
+
+  useEffect(() => {
+    if (!isMobilePlatform()) return;
+    const onVisibilityChange = () => {
+      if (document.visibilityState !== 'visible') return;
+      const next = localDay(new Date());
+      setDay((previous) => (previous === next ? previous : next));
+    };
+    document.addEventListener('visibilitychange', onVisibilityChange);
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange);
+  }, []);
+
+  return day;
+}
 
 export function useAppResume(): void {
   const queryClient = useQueryClient();

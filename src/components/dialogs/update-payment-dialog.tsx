@@ -82,7 +82,7 @@ function UpdatePaymentDialog({
     return (
       <Dialog open={open} onOpenChange={openChange}>
         <form onSubmit={form.handleSubmit(onSubmit)}>
-          <DialogContent>
+          <DialogContent data-form-dialog>
             <DialogHeader>
               <DialogTitle>{t('Update Payment')}</DialogTitle>
             </DialogHeader>

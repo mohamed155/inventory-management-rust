@@ -41,6 +41,19 @@ describe('BackupSection', () => {
     expect(container.querySelector('section')).toBeNull();
   });
 
+  it('password inputs get the 44 px coarse-pointer minimum (T128)', async () => {
+    stubBackend({
+      getSafetyCopy: vi.fn().mockResolvedValue({ success: true, data: null }),
+    });
+    const { container } = renderSection();
+    expect(await screen.findByText(i18n.t('backup.exportPasswordWarning'))).toBeTruthy();
+    const passwordInputs = container.querySelectorAll('input[type="password"]');
+    expect(passwordInputs.length).toBeGreaterThan(0);
+    passwordInputs.forEach((input) => {
+      expect(input.className).toContain('pointer-coarse:min-h-11');
+    });
+  });
+
   it('requires matching backup passwords of at least 8 characters and explains recovery limits', async () => {
     const backend = stubBackend({
       exportBackup: vi.fn().mockResolvedValue({ success: true, data: { status: 'saved' } }),

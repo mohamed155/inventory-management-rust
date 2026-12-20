@@ -27,8 +27,25 @@ Mobile build observations are tracked in [spikes.md](spikes.md).
   emulator. Verified private app.db creation, Arabic sign-up, APK alignment and
   first-screen Back. See [spikes.md](spikes.md) for the initial failures and fixes.
 
+## Accepted Windows changes
+
+On 15 December 2026 the maintainer accepted the Windows layout changes listed in
+[spec.md](spec.md) Context: the Arabic dialog close button and header alignment, the dialog height cap
+with scrolling, invoice cell wrapping, and the logical left/right style change (T125).
+
+The translated Confirm and Cancel buttons (T124) also change what Arabic Windows users see. They are
+listed in [spec.md](spec.md) Context and are not yet confirmed by the maintainer.
+
+**Windows evidence for these changes is still outstanding.** Windows has not been run against them.
+The checks that depend on it are US2/AC7, US7/AC3 and SC-006 in [spec.md](spec.md).
+
 ## Outstanding validation
 
 The Windows baseline, signed release workflow, offline signing backup and physical device
 checks in [quickstart.md](quickstart.md) are unverified. No performance measurements,
 backup round trips, interrupted restores or print previews have been recorded.
+
+The iOS signing names in `.github/workflows/mobile-release.yml` were checked against the strings in the
+installed Tauri 2.13 CLI and against the iOS code signing page in the `tauri-apps/tauri-docs`
+repository. The workflow has not been run: it needs a `workflow_dispatch` run with the repository
+secrets, which this checkout cannot provide.

@@ -383,7 +383,7 @@ function Sales() {
         <div className="flex items-center gap-2">
           <Button
             variant={showFilters ? 'outline' : 'default'}
-            className="border-primary border-2"
+            className="border-primary border-2 max-md:hidden"
             onClick={() => setShowFilters(!showFilters)}
           >
             {showFilters ? <FunnelX /> : <Funnel />}

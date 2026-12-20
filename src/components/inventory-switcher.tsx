@@ -14,7 +14,10 @@ import {
 import { getAllInventories, inventoryKeys } from '@/services/inventory.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 
-function InventorySwitcher() {
+// `header` is for the phone header: the wrapper disappears so the dropdown and the manage button
+// become cells of the header grid (dropdown in the middle, manage button at the end). `drawer` is
+// for the phone side menu: the dropdown sits at the start and the manage button at the end.
+function InventorySwitcher({ variant = 'inline' }: { variant?: 'inline' | 'header' | 'drawer' }) {
   const { t } = useTranslation();
   const { activeInventoryId, setActiveInventoryId } = useInventoryStore();
   const [manageOpen, setManageOpen] = useState(false);
@@ -25,12 +28,18 @@ function InventorySwitcher() {
   });
 
   return (
-    <div className="flex items-center gap-1">
+    <div
+      className={
+        variant === 'header'
+          ? 'contents'
+          : `flex items-center gap-1 ${variant === 'drawer' ? 'justify-between' : ''}`
+      }
+    >
       <Select
         value={activeInventoryId ?? ''}
         onValueChange={setActiveInventoryId}
       >
-        <SelectTrigger className="w-[180px] h-8 text-sm">
+        <SelectTrigger className={`w-[180px] h-8 text-sm ${variant === 'header' ? 'justify-self-center' : ''}`}>
           <SelectValue placeholder={t('Select Inventory')} />
         </SelectTrigger>
         <SelectContent position="popper" side="bottom" sideOffset={4}>
@@ -44,7 +53,7 @@ function InventorySwitcher() {
       <Button
         variant="ghost"
         size="icon"
-        className="h-8 w-8"
+        className={`h-8 w-8 ${variant === 'header' ? 'justify-self-end' : ''}`}
         onClick={() => setManageOpen(true)}
         title={t('Manage Inventories')}
       >

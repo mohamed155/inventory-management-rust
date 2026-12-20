@@ -21,7 +21,7 @@ export function ColorSwatch({ value, onChange }: ColorSwatchProps) {
           title={t(token.charAt(0).toUpperCase() + token.slice(1))}
           onClick={() => onChange(token)}
           className={cn(
-            'w-8 h-8 rounded-full border-2 flex items-center justify-center transition-transform hover:scale-110',
+            'w-8 h-8 pointer-coarse:w-11 pointer-coarse:h-11 rounded-full border-2 flex items-center justify-center transition-transform hover:scale-110',
             value === token ? 'border-foreground' : 'border-transparent',
           )}
           style={{ backgroundColor: hex }}

@@ -65,6 +65,63 @@ describe('mobile release workflow', () => {
     ).toBe('');
   });
 
+  it('passes the iOS certificate and profile straight from secrets to the build step', () => {
+    const source = readFileSync(join(root, '.github/workflows/mobile-release.yml'), 'utf8');
+    const workflow = load(source) as {
+      jobs: {
+        ios: {
+          steps: Array<{ name?: string; run?: string; env?: Record<string, string> }>;
+        };
+      };
+    };
+    const steps = workflow.jobs.ios.steps;
+    const configure = steps.find((step) => step.name === 'Configure App Store signing');
+    const build = steps.find((step) => step.name === 'Build signed iOS package');
+    const configureRun = configure?.run ?? '';
+    const exported = [...configureRun.matchAll(/echo "([A-Z_]+)=/g)].map((match) => match[1]);
+
+    // Single-line values the Tauri CLI reads, written to GITHUB_ENV by the configure step.
+    expect(exported.sort()).toEqual(
+      ['APPLE_API_ISSUER', 'APPLE_API_KEY', 'APPLE_API_KEY_PATH', 'APPLE_DEVELOPMENT_TEAM'].sort(),
+    );
+    expect(configureRun).toContain('echo "APPLE_API_KEY=$APP_STORE_CONNECT_API_KEY_ID"');
+    expect(configureRun).toContain('echo "APPLE_API_ISSUER=$APP_STORE_CONNECT_ISSUER_ID"');
+    expect(configureRun).toContain('echo "APPLE_API_KEY_PATH=$api_key"');
+    expect(configureRun).toContain('echo "APPLE_DEVELOPMENT_TEAM=$APPLE_TEAM_ID"');
+
+    // The certificate and profile are no longer written to GITHUB_ENV or imported by hand.
+    expect(configureRun).not.toMatch(/IOS_CERTIFICATE|IOS_MOBILE_PROVISION/);
+    expect(configureRun).not.toMatch(/\bsecurity\b|create-keychain|Provisioning Profiles|\.mobileprovision/);
+    expect(configureRun).not.toMatch(/\bopenssl\b/);
+
+    // Presence checks stay in the configure step, and the .p8 is still decoded there.
+    for (const check of [
+      'test -n "$IOS_DISTRIBUTION_CERTIFICATE_B64"',
+      'test -n "$IOS_DISTRIBUTION_CERTIFICATE_PASSWORD"',
+      'test -n "$IOS_PROVISIONING_PROFILE_B64"',
+      'test -n "$APPLE_TEAM_ID"',
+    ]) {
+      expect(configureRun).toContain(check);
+    }
+    expect(configureRun).toContain('base64 --decode > "$api_key"');
+
+    expect(build?.env).toEqual({
+      IOS_CERTIFICATE: '${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_B64 }}',
+      IOS_CERTIFICATE_PASSWORD: '${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}',
+      IOS_MOBILE_PROVISION: '${{ secrets.IOS_PROVISIONING_PROFILE_B64 }}',
+    });
+    expect(build?.run).toBe('bun run tauri ios build --export-method app-store-connect');
+
+    for (const legacy of [
+      'APP_STORE_CONNECT_API_KEY_PATH',
+      'APP_STORE_CONNECT_API_KEY_ID',
+      'APP_STORE_CONNECT_ISSUER_ID',
+      'APPLE_TEAM_ID',
+    ]) {
+      expect(exported, legacy).not.toContain(legacy);
+    }
+  });
+
   it('pads only a distinct scratch copy and leaves the input fixture untouched', () => {
     const directory = mkdtempSync(join(tmpdir(), 'pad-db-test-'));
     scratchDirectories.push(directory);

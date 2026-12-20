@@ -25,11 +25,12 @@ export function LockScreen() {
   const [error, setError] = useState('');
   const [unfinishedForm, setUnfinishedForm] = useState(false);
 
+  // Only form dialogs carry `data-form-dialog`. Invoice, details and filter dialogs do not, so they never
+  // trigger the unfinished-form message.
   useEffect(() => {
     if (!locked) return;
     setUnfinishedForm(
-      Array.from(document.querySelectorAll<HTMLElement>('[role="dialog"]'))
-        .some((dialog) => dialog.id !== 'lock-screen-dialog'),
+      document.querySelector('[role="dialog"][data-form-dialog]') !== null,
     );
   }, [locked]);
 

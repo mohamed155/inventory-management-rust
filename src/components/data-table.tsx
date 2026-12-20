@@ -22,7 +22,13 @@ import {
 import { useTranslation } from 'react-i18next';
 import TableColumnFilter from '@/components/table-column-filter.tsx';
 import { Button } from '@/components/ui/button.tsx';
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog.tsx';
+import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from '@/components/ui/dialog.tsx';
 import { useMediaQuery } from '@/hooks/use-media-query.ts';
 import {
   Pagination,
@@ -70,6 +76,9 @@ function DataTableInner<T>({
   const [expandedRows, setExpandedRows] = useState<Set<string>>(() => new Set());
   const [actionsRow, setActionsRow] = useState<string | null>(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  // The phone "Sort and filter" sheet edits a draft, applied only by its Apply button.
+  const [draftSorting, setDraftSorting] = useState<SortingState>([]);
+  const [draftFilters, setDraftFilters] = useState<ColumnFiltersState>([]);
 
   const table = useReactTable<T>({
     columns,
@@ -88,6 +97,32 @@ function DataTableInner<T>({
     manualSorting: true,
     manualFiltering: true,
   });
+
+  // Holds the draft, so the sheet sorts and filters exactly as the table itself would.
+  const draftTable = useReactTable<T>({
+    columns,
+    data: data || [],
+    getCoreRowModel: getCoreRowModel(),
+    onSortingChange: setDraftSorting,
+    onColumnFiltersChange: setDraftFilters,
+    state: { sorting: draftSorting, columnFilters: draftFilters },
+    // All manual: it only tracks the draft, and must not reset anything when rows reload.
+    manualPagination: true,
+    manualSorting: true,
+    manualFiltering: true,
+  });
+
+  const openFilters = () => {
+    setDraftSorting(sorting ?? []);
+    setDraftFilters(columnFilters ?? []);
+    setFiltersOpen(true);
+  };
+
+  const applyFilters = () => {
+    table.setSorting(draftSorting);
+    table.setColumnFilters(draftFilters);
+    setFiltersOpen(false);
+  };
 
   const visiblePages = useMemo(() => {
     if (data) {
@@ -135,15 +170,17 @@ function DataTableInner<T>({
   if (isMobile) {
     return (
       <div className="space-y-3">
-        <Button variant="outline" className="w-full" onClick={() => setFiltersOpen(true)}>
+        <Button variant="outline" className="w-full" onClick={openFilters}>
           {t('table.sortAndFilter')}
         </Button>
         <div className="space-y-3">
           {table.getRowModel().rows.map((row) => {
             const cells = row.getVisibleCells();
             const primary = cells.filter((cell) => cell.column.columnDef.meta?.mobile === 'primary');
-            const secondary = cells.filter((cell) => cell.column.columnDef.meta?.mobile === 'secondary' || cell.column.columnDef.meta?.mobile === undefined);
-            const actions = cells.filter((cell) => cell.column.id === 'actions' || cell.column.id === 'id');
+            // Action columns are shown once, in the actions menu, never as expanded fields (US2/AC3).
+            const isActionCell = (cell: (typeof cells)[number]) => cell.column.id === 'actions' || cell.column.id === 'id';
+            const secondary = cells.filter((cell) => !isActionCell(cell) && (cell.column.columnDef.meta?.mobile === 'secondary' || cell.column.columnDef.meta?.mobile === undefined));
+            const actions = cells.filter(isActionCell);
             const expanded = expandedRows.has(row.id);
 
             return (
@@ -194,21 +231,24 @@ function DataTableInner<T>({
           <DialogContent>
             <DialogHeader><DialogTitle>{t('table.sortAndFilter')}</DialogTitle></DialogHeader>
             <div className="space-y-4">
-              {table.getAllLeafColumns().filter((column) => column.getCanSort() || column.getCanFilter()).map((column) => {
-                const header = table.getFlatHeaders().find((candidate) => candidate.column.id === column.id);
+              {draftTable.getAllLeafColumns().filter((column) => column.getCanSort() || column.getCanFilter()).map((column) => {
+                const header = draftTable.getFlatHeaders().find((candidate) => candidate.column.id === column.id);
                 return (
-                  <div key={column.id} className="space-y-2">
+                  <div key={column.id} className="space-y-2 [&_[data-slot=select-trigger]]:w-full">
                     {column.getCanSort() && header ? (
                       <Button variant="ghost" className="w-full justify-start" onClick={column.getToggleSortingHandler()}>
                         {flexRender(column.columnDef.header, header.getContext())}
                         {column.getIsSorted() === 'asc' ? <MoveUp size={16} /> : column.getIsSorted() === 'desc' ? <MoveDown size={16} /> : null}
                       </Button>
                     ) : <div className="font-medium">{column.id}</div>}
-                    {column.getCanFilter() && <TableColumnFilter column={column} />}
+                    {column.getCanFilter() && <TableColumnFilter column={column} debounce={0} />}
                   </div>
                 );
               })}
             </div>
+            <DialogFooter className="max-md:mt-auto">
+              <Button type="button" onClick={applyFilters}>{t('table.apply')}</Button>
+            </DialogFooter>
           </DialogContent>
         </Dialog>
         <Pagination>
@@ -240,7 +280,7 @@ function DataTableInner<T>({
                   <div
                     className={`flex ${
                       header.column.getCanSort()
-                        ? 'cursor-pointer select-none'
+                        ? 'cursor-pointer select-none pointer-coarse:min-h-11 pointer-coarse:min-w-11 pointer-coarse:items-center'
                         : ''
                     }`}
                     {...{

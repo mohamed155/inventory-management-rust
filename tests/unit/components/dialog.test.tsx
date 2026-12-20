@@ -19,6 +19,14 @@ describe('mobile dialog primitive', () => {
     expect(content.querySelector('[data-slot="dialog-footer"]')?.className).toContain('max-md:sticky');
   });
 
+  it('pads the header below md so the title clears the close button', () => {
+    mobileViewport();
+    render(<Dialog open><DialogContent><DialogHeader><DialogTitle>Form</DialogTitle></DialogHeader></DialogContent></Dialog>);
+    const header = screen.getByRole('dialog').querySelector('[data-slot="dialog-header"]');
+    expect(header?.className).toContain('max-md:px-10');
+    expect(header?.className).toContain('max-md:py-2');
+  });
+
   it('scrolls a focused field into view', () => {
     mobileViewport();
     const scrollIntoView = vi.fn();

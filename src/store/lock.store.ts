@@ -1,5 +1,8 @@
 import { createJSONStorage, persist } from 'zustand/middleware';
 import { create } from 'zustand/react';
+import { isMobilePlatform } from '@/lib/backend.ts';
+import { useCurrentSettings } from '@/store/settings.store.ts';
+import { useCurrentUserStore } from '@/store/user.store.ts';
 
 export type LockState = {
   backgroundedAt: number | null;
@@ -43,3 +46,15 @@ export const useLockStore = create<LockState>()(
     },
   ),
 );
+
+/** Applies the lock rule to the current state on mobile. Desktop is never locked. */
+export function checkLockNow(): void {
+  if (!isMobilePlatform()) return;
+  const lockMinutes = useCurrentSettings.getState().lockMinutes;
+  const hasUser = useCurrentUserStore.getState().currentUser !== null;
+  useLockStore.getState().checkLock(Date.now(), lockMinutes, hasUser);
+}
+
+// The stores above hydrate from synchronous storage, so the persisted background time and user are already
+// known here. Deciding now, before any component renders, keeps the lock screen from being painted late.
+checkLockNow();

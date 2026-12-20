@@ -102,29 +102,24 @@ jobs:
           test -n "$IOS_DISTRIBUTION_CERTIFICATE_PASSWORD"
           test -n "$IOS_PROVISIONING_PROFILE_B64"
           test -n "$APPLE_TEAM_ID"
-          keychain="$RUNNER_TEMP/mobile-release.keychain-db"
-          keychain_password="$(openssl rand -base64 24)"
-          security create-keychain -p "$keychain_password" "$keychain"
-          security set-keychain-settings -lut 21600 "$keychain"
-          security unlock-keychain -p "$keychain_password" "$keychain"
-          certificate="$RUNNER_TEMP/distribution.p12"
-          printf '%s' "$IOS_DISTRIBUTION_CERTIFICATE_B64" | base64 --decode > "$certificate"
-          security import "$certificate" -k "$keychain" -P "$IOS_DISTRIBUTION_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
-          security list-keychains -d user -s "$keychain"
-          profile="$HOME/Library/MobileDevice/Provisioning Profiles"
-          mkdir -p "$profile"
-          printf '%s' "$IOS_PROVISIONING_PROFILE_B64" | base64 --decode > "$profile/mobile-release.mobileprovision"
           api_key="$RUNNER_TEMP/AuthKey_${APP_STORE_CONNECT_API_KEY_ID}.p8"
           printf '%s' "$APP_STORE_CONNECT_API_KEY_B64" | base64 --decode > "$api_key"
+          chmod 600 "$api_key"
+          # Names read by the Tauri CLI (v2.13): APPLE_API_KEY is the key ID, APPLE_API_KEY_PATH the .p8 file.
+          # The certificate and profile are passed to the build step's env below, not written here.
           {
-            echo "APP_STORE_CONNECT_API_KEY_PATH=$api_key"
-            echo "APP_STORE_CONNECT_API_KEY_ID=$APP_STORE_CONNECT_API_KEY_ID"
-            echo "APP_STORE_CONNECT_ISSUER_ID=$APP_STORE_CONNECT_ISSUER_ID"
-            echo "APPLE_TEAM_ID=$APPLE_TEAM_ID"
+            echo "APPLE_API_KEY=$APP_STORE_CONNECT_API_KEY_ID"
+            echo "APPLE_API_ISSUER=$APP_STORE_CONNECT_ISSUER_ID"
+            echo "APPLE_API_KEY_PATH=$api_key"
+            echo "APPLE_DEVELOPMENT_TEAM=$APPLE_TEAM_ID"
           } >> "$GITHUB_ENV"
 
       - name: Build signed iOS package
+        env:
+          # Read by the Tauri CLI, which imports the certificate and installs the profile itself.
+          IOS_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_B64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE_PASSWORD }}
+          IOS_MOBILE_PROVISION: ${{ secrets.IOS_PROVISIONING_PROFILE_B64 }}
         run: bun run tauri ios build --export-method app-store-connect
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

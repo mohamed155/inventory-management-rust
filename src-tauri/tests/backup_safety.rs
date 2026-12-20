@@ -117,10 +117,8 @@ fn a_new_publication_replaces_the_previous_copy() {
 fn deleting_the_copy_removes_every_file_it_left_behind() {
     let (dir, db) = live_database();
     publish(&db, &dir);
-    // Files of the layouts that were replaced, which a deletion must also clear.
+    // The committed layout's metadata file, which a deletion must also clear.
     fs::write(dir.join("safety-copy.json"), b"{}").expect("write legacy metadata");
-    fs::write(dir.join("safety-copy-slot-0.json"), b"x").expect("write slot");
-    fs::write(dir.join("safety-copy-0a1b.db"), b"x").expect("write generation");
 
     safety::delete_safety_copy(&dir).expect("delete copy");
 
@@ -367,619 +365,149 @@ mod interrupted_publication {
     }
 }
 
-/// The layouts that earlier builds wrote, rebuilt here so the compatibility tests can read and migrate them.
-mod prior_layout {
-    use std::fs;
-    use std::path::Path;
+/// The committed layout: the plain data file beside its metadata file.
+fn write_committed_pair(dir: &Path, db: &Db) -> safety::SafetyCopyInfo {
+    let info = publish(db, dir);
+    let path = dir.join("safety-copy.db");
+    make_legacy_copy(&path);
+    fs::write(
+        dir.join("safety-copy.json"),
+        serde_json::to_vec(&info).expect("serialize metadata"),
+    )
+    .expect("write metadata file");
+    info
+}
 
-    use inventory_management::backup::{export, safety::SafetyCopyInfo};
-    use rusqlite::Connection;
-
-    pub const GEN_1: &str = "safety-copy-0000000000000001.db";
-    pub const GEN_2: &str = "safety-copy-0000000000000002.db";
-
-    fn checksum(payload: &[u8]) -> u64 {
-        payload
-            .iter()
-            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
-                (hash ^ u64::from(*byte)).wrapping_mul(0x0000_0100_0000_01b3)
-            })
-    }
-
-    /// Writes the connection's database as a generation file, and returns the metadata its record carries.
-    pub fn write_generation(
-        dir: &Path,
-        name: &str,
-        connection: &Connection,
-        created_at: &str,
-    ) -> SafetyCopyInfo {
+/// Regression for T130: a slot file from an unreleased layout is not read, not served and not removed. The
+/// generation it names is a complete copy with matching counts, so an older reader would serve it.
+#[test]
+fn a_slot_file_from_an_unreleased_layout_is_neither_read_nor_served() {
+    let (dir, db) = live_database();
+    let generation = "safety-copy-0000000000000001.db";
+    let counts = {
+        let connection = db.0.lock().expect("lock live");
         connection
             .execute(
                 "VACUUM INTO ?1",
-                [dir.join(name).to_string_lossy().as_ref()],
+                [dir.join(generation).to_string_lossy().as_ref()],
             )
             .expect("write generation");
-        SafetyCopyInfo {
-            created_at: created_at.to_owned(),
-            app_version: "prior-version".to_owned(),
-            counts: export::counts(connection).expect("count live data"),
-        }
-    }
+        export::counts(&connection).expect("count live data")
+    };
+    let payload = serde_json::json!({
+        "createdAt": "2026-01-01T00:00:00.000Z",
+        "appVersion": "t",
+        "counts": counts,
+        "generation": generation,
+        "sequence": 1,
+    })
+    .to_string();
+    let checksum = payload
+        .bytes()
+        .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+            (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
+        });
+    fs::write(
+        dir.join("safety-copy-slot-0.json"),
+        format!("{checksum:016x}\n{payload}"),
+    )
+    .expect("write slot");
 
-    /// Writes a slot record: a 16-digit checksum, a newline, then the record as JSON.
-    pub fn write_slot(
-        dir: &Path,
-        slot: usize,
-        generation: &str,
-        sequence: u64,
-        info: &SafetyCopyInfo,
-    ) {
-        let mut record = serde_json::to_value(info).expect("serialize info");
-        record["generation"] = generation.into();
-        record["sequence"] = sequence.into();
-        let payload = serde_json::to_vec(&record).expect("serialize record");
-        let mut bytes = format!("{:016x}\n", checksum(&payload)).into_bytes();
-        bytes.extend_from_slice(&payload);
-        fs::write(dir.join(format!("safety-copy-slot-{slot}.json")), bytes).expect("write slot");
-    }
-
-    /// Writes the metadata file of the manifest layout: the metadata with the generation's name.
-    pub fn write_manifest(dir: &Path, generation: &str, info: &SafetyCopyInfo) {
-        let mut record = serde_json::to_value(info).expect("serialize info");
-        record["generation"] = generation.into();
-        fs::write(
-            dir.join("safety-copy.json"),
-            serde_json::to_vec(&record).expect("serialize manifest"),
-        )
-        .expect("write manifest");
-    }
-}
-
-fn add_row(connection: &Connection, id: &str) {
-    connection
-        .execute(
-            "INSERT INTO Inventory (id, name, updatedAt) VALUES (?1, 'Extra', '2026-01-01T00:00:00.000Z')",
-            [id],
-        )
-        .expect("add inventory row");
-}
-
-/// Two generations of the live data, the older in slot 0 and the newer in slot 1. Returns both records.
-fn two_prior_generations(dir: &Path, db: &Db) -> (safety::SafetyCopyInfo, safety::SafetyCopyInfo) {
-    let connection = db.0.lock().expect("lock live");
-    let older = prior_layout::write_generation(
-        dir,
-        prior_layout::GEN_1,
-        &connection,
-        "2026-01-01T00:00:00.000Z",
+    assert!(safety::get_safety_copy(&dir).expect("read").is_none());
+    assert!(safety::safety_copy_database_path(&dir).is_err());
+    assert!(safety::copy_current_database(&dir, &dir.join("copy.db")).is_err());
+    assert_eq!(
+        safety_file_names(&dir),
+        vec![
+            "safety-copy-0000000000000001.db".to_owned(),
+            "safety-copy-slot-0.json".to_owned(),
+        ]
     );
-    prior_layout::write_slot(dir, 0, prior_layout::GEN_1, 1, &older);
-    add_row(&connection, "second");
-    let newer = prior_layout::write_generation(
-        dir,
-        prior_layout::GEN_2,
-        &connection,
-        "2026-01-02T00:00:00.000Z",
-    );
-    prior_layout::write_slot(dir, 1, prior_layout::GEN_2, 2, &newer);
-    (older, newer)
 }
 
+/// A copy file with its metadata table, and an extra row from an earlier build, still reads and copies.
 #[test]
-fn the_newest_valid_generation_is_served_and_migrated() {
+fn a_single_copy_with_an_extra_supersedes_row_still_reads_and_copies() {
     let (dir, db) = live_database();
-    let (_older, newer) = two_prior_generations(&dir, &db);
+    let info = publish(&db, &dir);
+    let path = dir.join("safety-copy.db");
+    Connection::open(&path)
+        .expect("open copy")
+        .execute(
+            "INSERT INTO _safety_copy_info (key, value) VALUES ('supersedes', '[]')",
+            [],
+        )
+        .expect("add the extra row");
 
     assert_eq!(
         safety::get_safety_copy(&dir).expect("read"),
-        Some(newer.clone())
+        Some(info.clone())
     );
-    assert_eq!(safety_file_names(&dir), vec!["safety-copy.db".to_owned()]);
-    let path = dir.join("safety-copy.db");
-    assert!(has_metadata_table(&path));
-    assert_eq!(counts_in_file(&path), newer.counts);
+    let scratch = dir.join("copy-check.db.part");
+    safety::copy_current_database(&dir, &scratch).expect("copy");
+    assert_eq!(counts_in_file(&scratch), info.counts);
 }
 
+/// The committed pair is served until its migration succeeds. Here the part file is blocked, so the pair stays
+/// where it is, and the next access after the block is removed migrates it.
 #[test]
-fn a_torn_newest_slot_falls_back_to_the_previous_generation() {
+fn a_failed_migration_keeps_the_committed_pair_served() {
     let (dir, db) = live_database();
-    let (older, _newer) = two_prior_generations(&dir, &db);
-    let slot = dir.join("safety-copy-slot-1.json");
-    let bytes = fs::read(&slot).expect("read slot");
-    fs::write(&slot, &bytes[..bytes.len() / 2]).expect("tear slot");
-
-    assert_eq!(safety::get_safety_copy(&dir).expect("read"), Some(older));
-}
-
-#[test]
-fn a_newest_generation_with_damaged_data_is_skipped() {
-    let (dir, db) = live_database();
-    let (older, _newer) = two_prior_generations(&dir, &db);
-    fs::write(dir.join(prior_layout::GEN_2), b"not a database").expect("damage generation");
-
-    assert_eq!(safety::get_safety_copy(&dir).expect("read"), Some(older));
-}
-
-#[test]
-fn a_newest_generation_whose_counts_disagree_with_its_record_is_skipped() {
-    let (dir, db) = live_database();
-    let (older, _newer) = two_prior_generations(&dir, &db);
-    fs::copy(dir.join(prior_layout::GEN_1), dir.join(prior_layout::GEN_2))
-        .expect("replace newest data with older data");
-
-    assert_eq!(safety::get_safety_copy(&dir).expect("read"), Some(older));
-}
-
-/// A migration that cannot start (its part file is blocked) must keep the newest generation served, with
-/// its data restorable and its files in place. Once the block is gone, the next read migrates it.
-#[test]
-fn a_failed_migration_keeps_the_newest_generation_served_and_restorable() {
-    let (dir, db) = live_database();
-    let (_older, newer) = two_prior_generations(&dir, &db);
+    let info = write_committed_pair(&dir, &db);
     let blocker = dir.join("safety-copy.db.part");
     fs::create_dir(&blocker).expect("block the migration");
 
     assert_eq!(
-        safety::get_safety_copy(&dir).expect("read during failed migration"),
-        Some(newer.clone())
+        safety::get_safety_copy(&dir).expect("read"),
+        Some(info.clone())
     );
-    assert_eq!(
-        safety::safety_copy_database_path(&dir).expect("served path"),
-        dir.join(prior_layout::GEN_2)
-    );
-    assert!(dir.join(prior_layout::GEN_1).is_file());
-    assert!(dir.join("safety-copy-slot-0.json").is_file());
+    assert!(dir.join("safety-copy.json").is_file());
     let scratch = dir.join("copy-check.db.part");
-    safety::copy_current_database(&dir, &scratch).expect("copy the newest generation");
-    assert_eq!(counts_in_file(&scratch), newer.counts);
+    safety::copy_current_database(&dir, &scratch).expect("copy the pair");
+    assert_eq!(counts_in_file(&scratch), info.counts);
     fs::remove_file(&scratch).expect("remove scratch copy");
 
-    fs::remove_dir(&blocker).expect("unblock the migration");
-    assert_eq!(
-        safety::get_safety_copy(&dir).expect("read after the block is gone"),
-        Some(newer)
-    );
-    assert_eq!(safety_file_names(&dir), vec!["safety-copy.db".to_owned()]);
-}
-
-#[test]
-fn a_legacy_pair_is_migrated_on_first_access() {
-    let (dir, db) = live_database();
-    let info = {
-        let connection = db.0.lock().expect("lock live");
-        prior_layout::write_generation(
-            &dir,
-            "safety-copy.db",
-            &connection,
-            "2026-01-01T00:00:00.000Z",
-        )
-    };
-    fs::write(
-        dir.join("safety-copy.json"),
-        serde_json::to_vec(&info).expect("serialize metadata"),
-    )
-    .expect("write metadata");
-
-    assert_eq!(
-        safety::get_safety_copy(&dir).expect("read"),
-        Some(info.clone())
-    );
-    assert_eq!(safety_file_names(&dir), vec!["safety-copy.db".to_owned()]);
+    fs::remove_dir(&blocker).expect("unblock");
+    assert_eq!(safety::get_safety_copy(&dir).expect("read"), Some(info));
     assert!(has_metadata_table(&dir.join("safety-copy.db")));
-    assert_eq!(counts_in_file(&dir.join("safety-copy.db")), info.counts);
-}
-
-#[test]
-fn a_manifest_naming_its_generation_is_migrated() {
-    let (dir, db) = live_database();
-    let info = {
-        let connection = db.0.lock().expect("lock live");
-        prior_layout::write_generation(
-            &dir,
-            prior_layout::GEN_1,
-            &connection,
-            "2026-01-01T00:00:00.000Z",
-        )
-    };
-    prior_layout::write_manifest(&dir, prior_layout::GEN_1, &info);
-
-    assert_eq!(safety::get_safety_copy(&dir).expect("read"), Some(info));
     assert_eq!(safety_file_names(&dir), vec!["safety-copy.db".to_owned()]);
 }
 
-/// A corrupt metadata file cannot be read, so its order is unknown. It stays, and the intact generation is served
-/// and migrated beside it.
+/// The metadata file describes counts the data does not have, so the pair is served as its metadata says,
+/// and it is not migrated, because the migration would not verify.
 #[test]
-fn a_corrupt_metadata_file_does_not_hide_an_intact_generation() {
+fn a_committed_pair_whose_counts_disagree_is_not_migrated() {
     let (dir, db) = live_database();
-    let (_older, newer) = two_prior_generations(&dir, &db);
-    fs::write(dir.join("safety-copy.json"), b"{ not json").expect("write corrupt metadata");
-
-    assert_eq!(safety::get_safety_copy(&dir).expect("read"), Some(newer));
-    assert_eq!(
-        sorted(safety_file_names(&dir)),
-        sorted(vec![
-            "safety-copy.db".to_owned(),
-            "safety-copy.json".to_owned()
-        ])
-    );
-}
-
-#[test]
-fn a_publication_over_the_prior_layout_leaves_only_the_new_copy() {
-    let (dir, db) = live_database();
-    two_prior_generations(&dir, &db);
-    let info = publish(&db, &dir);
+    let mut info = write_committed_pair(&dir, &db);
+    info.counts.insert("Inventory".to_owned(), 999);
+    fs::write(
+        dir.join("safety-copy.json"),
+        serde_json::to_vec(&info).expect("serialize metadata"),
+    )
+    .expect("rewrite metadata");
 
     assert_eq!(safety::get_safety_copy(&dir).expect("read"), Some(info));
-    assert_eq!(safety_file_names(&dir), vec!["safety-copy.db".to_owned()]);
+    assert!(!has_metadata_table(&dir.join("safety-copy.db")));
+    assert!(dir.join("safety-copy.json").is_file());
 }
 
+/// A metadata file beside a copy file that already has its metadata describes replaced data. It is removed.
 #[test]
-fn deleting_removes_every_prior_layout_file() {
-    let (dir, db) = live_database();
-    two_prior_generations(&dir, &db);
-
-    safety::delete_safety_copy(&dir).expect("delete");
-
-    assert!(
-        safety_file_names(&dir).is_empty(),
-        "{:?}",
-        safety_file_names(&dir)
-    );
-    assert!(safety::get_safety_copy(&dir).expect("read").is_none());
-}
-
-/// Rewrites the `created_at` of the copy in place, so a test can place it before or after the prior records.
-fn age_single_copy(dir: &Path, created_at: &str) -> safety::SafetyCopyInfo {
-    let connection = Connection::open(dir.join("safety-copy.db")).expect("open copy");
-    let raw: String = connection
-        .query_row(
-            "SELECT value FROM _safety_copy_info WHERE key = 'info'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("read metadata");
-    let mut info: safety::SafetyCopyInfo = serde_json::from_str(&raw).expect("parse metadata");
-    info.created_at = created_at.to_owned();
-    connection
-        .execute(
-            "UPDATE _safety_copy_info SET value = ?1 WHERE key = 'info'",
-            [serde_json::to_string(&info).expect("serialize metadata")],
-        )
-        .expect("write metadata");
-    info
-}
-
-/// The copy file lists nothing, so the newer generation is not proven superseded and not proven older. The
-/// later timestamp serves it, and nothing is deleted or overwritten. Both copies stay on disk.
-#[test]
-fn a_newer_generation_is_served_over_an_older_single_file_and_nothing_is_removed() {
-    let (dir, db) = live_database();
-    publish(&db, &dir);
-    age_single_copy(&dir, "2000-01-01T00:00:00.000Z");
-    let (_older, newer) = two_prior_generations(&dir, &db);
-
-    assert_eq!(
-        safety::get_safety_copy(&dir).expect("read"),
-        Some(newer.clone())
-    );
-    let served = safety::safety_copy_database_path(&dir).expect("served path");
-    assert_eq!(served, dir.join(prior_layout::GEN_2));
-    assert_eq!(counts_in_file(&served), newer.counts);
-    assert_eq!(sorted(safety_file_names(&dir)), sorted(all_five_files()));
-
-    let scratch = dir.join("copy-check.db.part");
-    safety::copy_current_database(&dir, &scratch).expect("copy the served copy");
-    assert_eq!(counts_in_file(&scratch), newer.counts);
-}
-
-/// The single file is the newest valid copy here, so it is served. The older valid generation and the newer
-/// damaged one both stay: a copy that lists nothing proves nothing is superseded.
-#[test]
-fn an_older_single_file_is_served_and_every_prior_file_stays() {
-    let (dir, db) = live_database();
-    publish(&db, &dir);
-    let single = age_single_copy(&dir, "2026-01-01T12:00:00.000Z");
-    two_prior_generations(&dir, &db);
-    fs::write(dir.join(prior_layout::GEN_2), b"not a database").expect("damage newer generation");
-
-    assert_eq!(safety::get_safety_copy(&dir).expect("read"), Some(single));
-    assert_eq!(sorted(safety_file_names(&dir)), sorted(all_five_files()));
-}
-
-fn all_five_files() -> Vec<String> {
-    vec![
-        prior_layout::GEN_1.to_owned(),
-        prior_layout::GEN_2.to_owned(),
-        "safety-copy-slot-0.json".to_owned(),
-        "safety-copy-slot-1.json".to_owned(),
-        "safety-copy.db".to_owned(),
-    ]
-}
-
-fn sorted(mut names: Vec<String>) -> Vec<String> {
-    names.sort();
-    names
-}
-
-/// Equal timestamps do not decide anything. The copy file wins the tie and both copies stay on disk.
-#[test]
-fn a_generation_with_the_same_created_at_as_the_copy_file_is_kept_beside_it() {
-    let (dir, db) = live_database();
-    let info = publish(&db, &dir);
-    {
-        let connection = db.0.lock().expect("lock live");
-        let generation = prior_layout::write_generation(
-            &dir,
-            prior_layout::GEN_1,
-            &connection,
-            &info.created_at,
-        );
-        prior_layout::write_slot(&dir, 0, prior_layout::GEN_1, 1, &generation);
-    }
-
-    assert_eq!(
-        safety::get_safety_copy(&dir).expect("read"),
-        Some(info.clone())
-    );
-    assert_eq!(
-        sorted(safety_file_names(&dir)),
-        sorted(vec![
-            prior_layout::GEN_1.to_owned(),
-            "safety-copy-slot-0.json".to_owned(),
-            "safety-copy.db".to_owned(),
-        ])
-    );
-    let scratch = dir.join("copy-check.db.part");
-    safety::copy_current_database(&dir, &scratch).expect("copy the served copy");
-    assert_eq!(counts_in_file(&scratch), info.counts);
-}
-
-/// A migration can stop after its commit and before its cleanup. The copy file lists the generations it replaced,
-/// so the next read finishes the cleanup. Recreated leftovers stand in for the files a crash would leave.
-#[test]
-fn a_migration_crash_before_cleanup_is_finished_by_the_next_read() {
-    let (dir, db) = live_database();
-    let (_older, newer) = two_prior_generations(&dir, &db);
-    assert_eq!(
-        safety::get_safety_copy(&dir).expect("migrate"),
-        Some(newer.clone())
-    );
-    assert_eq!(
-        sorted(safety_file_names(&dir)),
-        vec!["safety-copy.db".to_owned()]
-    );
-
-    recreate_prior_leftovers(&dir, &db);
-    assert_eq!(safety::get_safety_copy(&dir).expect("read"), Some(newer));
-    assert_eq!(
-        sorted(safety_file_names(&dir)),
-        vec!["safety-copy.db".to_owned()]
-    );
-}
-
-/// The same leftovers, beside a copy file that lists nothing, are kept: the copy cannot prove they are older.
-#[test]
-fn leftovers_beside_a_copy_file_without_a_list_are_kept() {
-    let (dir, db) = live_database();
-    let (_older, newer) = two_prior_generations(&dir, &db);
-    safety::get_safety_copy(&dir).expect("migrate");
-    remove_supersedes_row(&dir.join("safety-copy.db"));
-
-    recreate_prior_leftovers(&dir, &db);
-    assert_eq!(safety::get_safety_copy(&dir).expect("read"), Some(newer));
-    assert_eq!(sorted(safety_file_names(&dir)), sorted(all_five_files()));
-}
-
-/// A metadata file from the first layout that sits beside a copy file describes data the copy file replaced.
-/// It is removed, and the copy file's own metadata is what is served.
-#[test]
-fn a_legacy_metadata_file_beside_a_copy_file_is_removed() {
+fn a_stale_metadata_file_beside_a_copy_file_is_removed_on_access() {
     let (dir, db) = live_database();
     let info = publish(&db, &dir);
     fs::write(
         dir.join("safety-copy.json"),
         serde_json::to_vec(&info).expect("serialize metadata"),
     )
-    .expect("write legacy metadata");
+    .expect("write stale metadata");
 
     assert_eq!(safety::get_safety_copy(&dir).expect("read"), Some(info));
-    assert_eq!(
-        sorted(safety_file_names(&dir)),
-        vec!["safety-copy.db".to_owned()]
-    );
+    assert_eq!(safety_file_names(&dir), vec!["safety-copy.db".to_owned()]);
 }
 
-/// Writes the two generations back, as a crash before cleanup would have left them, with timestamps that are
-/// earlier than the copy file's.
-fn recreate_prior_leftovers(dir: &Path, db: &Db) {
-    let connection = db.0.lock().expect("lock live");
-    let first = prior_layout::write_generation(
-        dir,
-        prior_layout::GEN_1,
-        &connection,
-        "2026-01-01T00:00:00.000Z",
-    );
-    prior_layout::write_slot(dir, 0, prior_layout::GEN_1, 1, &first);
-    let second = prior_layout::write_generation(
-        dir,
-        prior_layout::GEN_2,
-        &connection,
-        "2026-01-02T00:00:00.000Z",
-    );
-    prior_layout::write_slot(dir, 1, prior_layout::GEN_2, 2, &second);
-}
-
-fn remove_supersedes_row(copy: &Path) {
-    let connection = Connection::open(copy).expect("open copy");
-    connection
-        .execute("DELETE FROM _safety_copy_info WHERE key = 'supersedes'", [])
-        .expect("remove the list");
-}
-
-/// Regression: the system clock can be rolled back, so a copy file may carry an earlier timestamp than the
-/// generations it replaced. The list the copy file wrote decides: they are removed, and the copy file is served.
-/// Before the list existed, the later timestamps overwrote the copy file with older data.
-#[cfg(feature = "fault-injection")]
-#[test]
-fn a_clock_rolled_back_copy_file_supersedes_generations_stamped_later() {
-    let (dir, db) = live_database();
-    {
-        let connection = db.0.lock().expect("lock live");
-        let first = prior_layout::write_generation(
-            &dir,
-            prior_layout::GEN_1,
-            &connection,
-            "2030-01-01T00:00:00.000Z",
-        );
-        prior_layout::write_slot(&dir, 0, prior_layout::GEN_1, 1, &first);
-        let second = prior_layout::write_generation(
-            &dir,
-            prior_layout::GEN_2,
-            &connection,
-            "2030-01-02T00:00:00.000Z",
-        );
-        prior_layout::write_slot(&dir, 1, prior_layout::GEN_2, 2, &second);
-    }
-    let live = stop_after_commit(&dir, &db);
-
-    let served = safety::get_safety_copy(&dir)
-        .expect("read")
-        .expect("a copy is served");
-    assert_eq!(served.counts, live);
-    assert_eq!(
-        sorted(safety_file_names(&dir)),
-        vec!["safety-copy.db".to_owned()]
-    );
-    assert_eq!(counts_in_file(&dir.join("safety-copy.db")), live);
-}
-
-/// The stop-after-commit-before-cleanup case of publication: the copy file lists the generations it replaced, and
-/// the next read removes them.
-#[cfg(feature = "fault-injection")]
-#[test]
-fn a_publication_stopped_after_its_commit_lists_and_removes_the_generations_it_replaced() {
-    let (dir, db) = live_database();
-    two_prior_generations(&dir, &db);
-    let live = stop_after_commit(&dir, &db);
-
-    let served = safety::get_safety_copy(&dir)
-        .expect("read")
-        .expect("a copy is served");
-    assert_eq!(served.counts, live);
-    assert_eq!(
-        sorted(safety_file_names(&dir)),
-        vec!["safety-copy.db".to_owned()]
-    );
-}
-
-/// The copy file written by a migration lists only the generations at or below the one it copied. The newer
-/// generation is damaged, so it is kept, and nothing newer than the copied generation is removed.
-#[test]
-fn a_migration_lists_only_the_generations_at_or_below_the_one_it_copied() {
-    let (dir, db) = live_database();
-    let (older, _newer) = two_prior_generations(&dir, &db);
-    fs::write(dir.join(prior_layout::GEN_2), b"not a database").expect("damage newer generation");
-
-    assert_eq!(safety::get_safety_copy(&dir).expect("read"), Some(older));
-    let copy = Connection::open(dir.join("safety-copy.db")).expect("open copy");
-    let raw: String = copy
-        .query_row(
-            "SELECT value FROM _safety_copy_info WHERE key = 'supersedes'",
-            [],
-            |row| row.get(0),
-        )
-        .expect("read the list");
-    assert!(raw.contains(prior_layout::GEN_1), "{raw}");
-    assert!(!raw.contains(prior_layout::GEN_2), "{raw}");
-    assert_eq!(
-        sorted(safety_file_names(&dir)),
-        sorted(vec![
-            prior_layout::GEN_2.to_owned(),
-            "safety-copy-slot-1.json".to_owned(),
-            "safety-copy.db".to_owned(),
-        ])
-    );
-}
-
-/// Publishes with a stop after the commit, as a crash before cleanup would. The stop is reported as an error, so
-/// the outcome is read back from the copy. Returns the live counts the copy must hold.
-#[cfg(feature = "fault-injection")]
-fn stop_after_commit(dir: &Path, db: &Db) -> std::collections::BTreeMap<String, i64> {
-    let connection = db.0.lock().expect("lock live");
-    let live = export::counts(&connection).expect("count live data");
-    let stopped = safety::create_safety_copy_stopped_after(&connection, dir, "test-version", 3);
-    assert!(
-        stopped.is_err(),
-        "the stop after step 3 is reported as an error"
-    );
-    assert!(dir.join("safety-copy.db").is_file(), "the commit happened");
-    live
-}
-
-/// Serving must not depend on cleanup having succeeded. The copy file lists both generations, and their files
-/// cannot be removed here, so the listed generations stay on disk. The copy file must still be the one served.
-/// Its counts include a row the generations do not have, so the two copies can be told apart.
-#[cfg(all(unix, feature = "fault-injection"))]
-#[test]
-fn a_listed_generation_is_not_served_even_when_it_cannot_be_removed() {
-    use std::os::unix::fs::PermissionsExt;
-
-    let (dir, db) = live_database();
-    {
-        let connection = db.0.lock().expect("lock live");
-        let first = prior_layout::write_generation(
-            &dir,
-            prior_layout::GEN_1,
-            &connection,
-            "2030-01-01T00:00:00.000Z",
-        );
-        prior_layout::write_slot(&dir, 0, prior_layout::GEN_1, 1, &first);
-        add_row(&connection, "second");
-        let second = prior_layout::write_generation(
-            &dir,
-            prior_layout::GEN_2,
-            &connection,
-            "2030-01-02T00:00:00.000Z",
-        );
-        prior_layout::write_slot(&dir, 1, prior_layout::GEN_2, 2, &second);
-        add_row(&connection, "third");
-    }
-    let live = stop_after_commit(&dir, &db);
-
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).expect("lock directory");
-    let served = safety::get_safety_copy(&dir);
-    fs::set_permissions(&dir, fs::Permissions::from_mode(0o755)).expect("unlock directory");
-
-    let served = served.expect("read").expect("a copy is served");
-    assert_eq!(served.counts, live);
-    assert_eq!(counts_in_file(&dir.join("safety-copy.db")), live);
-}
-
-/// A deletion that stops at any step must not leave a data file behind whose record is gone. A copy that
-/// was published over the generations leaves them listed, so the deletion has to remove them, not only the
-/// copy file.
-#[cfg(feature = "fault-injection")]
-#[test]
-fn a_delete_stopped_at_any_step_leaves_no_orphan_data_file() {
-    for step in 1..=3u8 {
-        let (dir, db) = live_database();
-        two_prior_generations(&dir, &db);
-        stop_after_commit(&dir, &db);
-
-        let stopped = safety::delete_safety_copy_stopped_after(&dir, step);
-        assert!(stopped.is_err(), "step {step}: the stop is reported");
-        let left = sorted(safety_file_names(&dir));
-        match step {
-            1 | 2 => assert_eq!(left, vec!["safety-copy.db".to_owned()], "step {step}"),
-            _ => assert!(left.is_empty(), "step {step}: {left:?}"),
-        }
-    }
-}
-
-/// A removal that fails for a moment (for example while another program holds a file) must not leave the
-/// superseded copies on disk. Here the directory is read-only for about 180 ms, so the first attempts fail.
+/// A removal that fails for a moment (for example while another program holds a file) is retried. The
+/// directory is read-only for about 180 ms, so the first attempts fail.
 #[cfg(all(unix, feature = "fault-injection"))]
 #[test]
 fn a_removal_that_fails_briefly_is_retried_until_it_succeeds() {
@@ -987,8 +515,12 @@ fn a_removal_that_fails_briefly_is_retried_until_it_succeeds() {
     use std::time::Duration;
 
     let (dir, db) = live_database();
-    two_prior_generations(&dir, &db);
-    stop_after_commit(&dir, &db);
+    let info = publish(&db, &dir);
+    fs::write(
+        dir.join("safety-copy.json"),
+        serde_json::to_vec(&info).expect("serialize metadata"),
+    )
+    .expect("write stale metadata");
     fs::set_permissions(&dir, fs::Permissions::from_mode(0o555)).expect("lock directory");
     let unlock = {
         let dir = dir.clone();
@@ -1001,8 +533,33 @@ fn a_removal_that_fails_briefly_is_retried_until_it_succeeds() {
     safety::get_safety_copy(&dir).expect("read");
     unlock.join().expect("unlock thread");
 
-    assert_eq!(
-        sorted(safety_file_names(&dir)),
-        vec!["safety-copy.db".to_owned()]
-    );
+    assert_eq!(safety_file_names(&dir), vec!["safety-copy.db".to_owned()]);
+}
+
+/// Stops the deletion after each step, as a crash would. The copy must never be served afterwards, and no data
+/// file may remain once the deletion has passed the copy file.
+#[cfg(feature = "fault-injection")]
+#[test]
+fn a_delete_stopped_at_any_step_never_leaves_a_servable_copy() {
+    for step in 1..=3u8 {
+        let (dir, db) = live_database();
+        let info = write_committed_pair(&dir, &db);
+        assert!(safety::get_safety_copy(&dir).expect("read").is_some());
+        let _ = info;
+
+        let stopped = safety::delete_safety_copy_stopped_after(&dir, step);
+        assert!(stopped.is_err(), "step {step}: the stop is reported");
+        let left = safety_file_names(&dir);
+        assert!(
+            !left.contains(&"safety-copy.db".to_owned()),
+            "step {step}: the data file must go first: {left:?}"
+        );
+        assert!(
+            safety::get_safety_copy(&dir).expect("read").is_none(),
+            "step {step}"
+        );
+        if step == 3 {
+            assert!(left.is_empty(), "{left:?}");
+        }
+    }
 }

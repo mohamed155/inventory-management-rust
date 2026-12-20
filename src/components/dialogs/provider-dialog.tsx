@@ -98,7 +98,7 @@ function ProviderDialog({
   return (
     <Dialog open={open} onOpenChange={openChange}>
       <form onSubmit={form.handleSubmit(onSubmit)}>
-        <DialogContent>
+        <DialogContent data-form-dialog>
           <DialogHeader>
             <DialogTitle>
               {provider ? t('Edit Provider') : t('Add Provider')}

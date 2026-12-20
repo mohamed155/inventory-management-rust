@@ -24,7 +24,6 @@ export function ConfirmProvider({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
   const [options, setOptions] = useState<ConfirmOptions>({
     message: '',
-    title: 'Confirm',
     variant: 'default',
   });
   const [resolver, setResolver] = useState<(v: boolean) => void>(() => {});

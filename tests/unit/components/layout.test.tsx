@@ -39,6 +39,34 @@ describe('mobile layout', () => {
     for (const label of ['Dashboard', 'Inventory', 'Purchases', 'Sales', 'Customers', 'Providers', 'Reports', 'Settings', 'Logout', 'Select Inventory']) {
       expect(label === 'Select Inventory' ? screen.getAllByText(label).length : screen.getByText(label)).toBeTruthy();
     }
+    // Close is an outlined icon button that keeps its accessible name.
+    const close = screen.getByRole('button', { name: i18n.t('menu.close') });
+    expect(close.textContent).toBe('');
+    expect(close.querySelector('svg')).toBeTruthy();
+    expect(close.className.split(/\s+/)).toContain('border');
+    // The dropdown sits at the start of the drawer and the manage button at the end.
+    const switcher = document.querySelector('.mobile-nav-inventory')?.firstElementChild;
+    expect(switcher?.className.split(/\s+/)).toContain('justify-between');
+    client.clear();
+  });
+
+  it('lays the phone header out as menu at the start, dropdown in the middle, manage button at the end', () => {
+    matchMedia(true);
+    const client = createAppQueryClient();
+    render(<ConfirmProvider><MemoryRouter><QueryClientProvider client={client}><Layout /></QueryClientProvider></MemoryRouter></ConfirmProvider>);
+
+    const header = document.querySelector('header') as HTMLElement;
+    const tokens = (el: Element) => el.className.split(/\s+/);
+    expect(tokens(header)).toContain('grid-cols-[1fr_auto_1fr]');
+    expect(tokens(header)).toContain('px-4');
+    const [menu, switcher] = Array.from(header.children);
+    // The switcher wrapper is `display: contents`, so its two children are cells of the header grid.
+    expect(tokens(switcher)).toContain('contents');
+    const [dropdown, manage] = Array.from(switcher.children);
+    expect(tokens(menu)).toContain('justify-self-start');
+    expect(tokens(dropdown)).toContain('justify-self-center');
+    expect(tokens(manage)).toContain('justify-self-end');
+    expect(manage.getAttribute('title')).toBe(i18n.t('Manage Inventories'));
     client.clear();
   });
 

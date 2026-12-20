@@ -45,10 +45,17 @@ function MobileStartupGate({ children }: { children: React.ReactNode }) {
   if (status === 'ready') return <>{children}</>;
   return (
     <div
-      className="flex h-dvh w-full items-center justify-center p-8 text-center"
+      className="flex h-dvh w-full flex-col items-center justify-center gap-6 bg-[#f0f2f5] p-8 text-center"
       role="status"
     >
-      <p>
+      {/* Same colours as the desktop splash (public/splash.html) and the native launch screens. */}
+      {typeof status !== 'object' && (
+        <div
+          aria-hidden="true"
+          className="size-16 animate-spin rounded-full border-[6px] border-[#c3c8de] border-t-primary"
+        />
+      )}
+      <p className="text-[#414856]">
         {typeof status === 'object'
           ? t(`startup.failed.${status.failed}`, {
               defaultValue: t('startup.failed.DB_OPEN_FAILED'),

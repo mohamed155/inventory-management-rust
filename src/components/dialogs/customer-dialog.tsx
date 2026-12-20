@@ -101,7 +101,7 @@ function CustomerDialog({
   return (
     <Dialog open={open} onOpenChange={openChange}>
       <form onSubmit={form.handleSubmit(onSubmit)}>
-        <DialogContent>
+        <DialogContent data-form-dialog>
           <DialogHeader>
             <DialogTitle>
               {customer ? t('Edit Customer') : t('Add Customer')}

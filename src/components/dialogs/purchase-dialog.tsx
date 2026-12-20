@@ -278,7 +278,7 @@ function PurchaseDialog({
   return (
     <Dialog open={open} onOpenChange={openChange}>
       <form onSubmit={form.handleSubmit(onSubmit)}>
-        <DialogContent className="grid max-h-[90vh] grid-rows-[auto_1fr_auto]">
+        <DialogContent data-form-dialog className="grid max-h-[90vh] grid-rows-[auto_1fr_auto]">
           <DialogHeader>
             <DialogTitle>
               {initialData ? t('Edit Purchase') : t('Add Purchase')}

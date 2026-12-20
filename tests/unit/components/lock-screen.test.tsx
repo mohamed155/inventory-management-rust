@@ -2,6 +2,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, waitFor } from '@testing-library/react';
 import i18n from 'i18next';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const auth = vi.hoisted(() => ({ signIn: vi.fn() }));
@@ -17,12 +18,16 @@ import '@/i18n/i18n.ts';
 const lockedUser = { id: 'user-a', username: 'sara', firstname: 'Sara', lastname: 'Ali', role: 'admin' } as CurrentUser;
 const otherUser = { ...lockedUser, id: 'user-b', username: 'omar', firstname: 'Omar' } as CurrentUser;
 
-function renderLock() {
+function renderLock(openDialog: ReactNode = (
+  <div role="dialog" data-form-dialog>
+    <input aria-label="unfinished value" defaultValue="secret sale total" />
+  </div>
+)) {
   const client = new QueryClient();
   const clear = vi.spyOn(client, 'clear');
   const view = render(
     <QueryClientProvider client={client}>
-      <div role="dialog"><input aria-label="unfinished value" defaultValue="secret sale total" /></div>
+      {openDialog}
       <LockScreen />
     </QueryClientProvider>,
   );
@@ -54,6 +59,32 @@ describe('LockScreen', () => {
     fireEvent.keyDown(lockDialog, { key: 'Escape' });
     fireEvent.pointerDown(document.body);
     expect(useLockStore.getState().locked).toBe(true);
+    view.unmount();
+  });
+
+  it('reports an unfinished form only while a marked form dialog is open (T132)', async () => {
+    const view = renderLock(
+      <div role="dialog" aria-label="sale">
+        <input aria-label="sale value" defaultValue="unsaved" />
+      </div>,
+    );
+    await waitFor(() => expect(document.querySelector('#lock-screen-dialog')).toBeTruthy());
+    expect(document.querySelector('#lock-screen-dialog')?.textContent).not.toContain('A form is unfinished.');
+    view.unmount();
+
+    renderLock();
+    await waitFor(() => expect(document.querySelector('#lock-screen-dialog')?.textContent).toContain('A form is unfinished.'));
+  });
+
+  it('does not report an unfinished form for an invoice, details or filter dialog (T132)', async () => {
+    const view = renderLock(
+      <div role="dialog" aria-label="invoice">
+        <input aria-label="invoice value" defaultValue="secret sale total" />
+      </div>,
+    );
+    await waitFor(() => expect(document.querySelector('#lock-screen-dialog')).toBeTruthy());
+    const lockDialog = document.querySelector('#lock-screen-dialog') as HTMLElement;
+    expect(lockDialog.textContent).not.toContain('A form is unfinished.');
     view.unmount();
   });
 

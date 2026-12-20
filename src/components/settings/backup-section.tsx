@@ -127,7 +127,7 @@ function BackupSection() {
   };
 
   const labelClass = 'flex min-w-0 flex-col gap-1 text-sm';
-  const inputClass = 'w-full min-w-0 rounded-md border px-3 py-2';
+  const inputClass = 'w-full min-w-0 rounded-md border px-3 py-2 pointer-coarse:min-h-11';
 
   return (
     <section className="flex min-w-0 flex-col gap-4 rounded-lg border bg-white p-4" aria-labelledby="backup-section-title">

@@ -1,3 +1,4 @@
+import { XIcon } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button.tsx';
 import {
@@ -21,13 +22,13 @@ export function MobileNav({ open, onOpenChange }: MobileNavProps) {
         showCloseButton={false}
         className="max-md:fixed max-md:inset-y-0 max-md:start-0 max-md:end-auto max-md:h-dvh max-md:w-[min(20rem,85vw)] max-md:max-w-none max-md:translate-x-0 max-md:translate-y-0 max-md:rounded-none max-md:p-4 mobile-nav-drawer"
       >
-        <DialogHeader className="flex-row items-center justify-between">
+        <DialogHeader className="flex-row items-center justify-between max-md:px-0 max-md:py-0">
           <DialogTitle>{t('Inventory Manager')}</DialogTitle>
-          <Button variant="ghost" aria-label={t('menu.close')} onClick={close}>
-            {t('menu.close')}
+          <Button variant="outline" size="icon" aria-label={t('menu.close')} onClick={close}>
+            <XIcon />
           </Button>
         </DialogHeader>
-        <div className="mobile-nav-inventory"><InventorySwitcher /></div>
+        <div className="mobile-nav-inventory"><InventorySwitcher variant="drawer" /></div>
         <nav aria-label={t('menu.open')} className="flex-1 overflow-y-auto">
           <SidenavMenuItems onItemClick={close} />
         </nav>

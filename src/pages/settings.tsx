@@ -1,5 +1,5 @@
 import { Settings as SettingsIcon } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { ColorSwatch } from '@/components/color-swatch.tsx';
 import UserManagement from '@/components/settings/user-management/user-management.tsx';
@@ -7,6 +7,7 @@ import BackupSection from '@/components/settings/backup-section.tsx';
 import { ArithmeticInput } from '@/components/ui/arithmetic-input.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Field, FieldLabel } from '@/components/ui/field';
+import { Input } from '@/components/ui/input.tsx';
 import { isMobilePlatform } from '@/lib/backend.ts';
 import {
   Select,
@@ -31,6 +32,36 @@ const DATE_FORMATS: { value: DateFormatPattern; label: string }[] = [
   { value: 'MM/dd/yyyy', label: 'MM/DD/YYYY' },
   { value: 'yyyy-MM-dd', label: 'YYYY-MM-DD' },
 ];
+
+// Plain whole-number field for phones: numeric keypad, no arithmetic operator bar.
+// Reports NaN for an empty or invalid entry so the caller shows its error.
+function WholeNumberInput({
+  value,
+  onChange,
+}: {
+  value: number;
+  onChange: (value: number) => void;
+}) {
+  const [text, setText] = useState(String(value));
+
+  useEffect(() => {
+    setText((current) => (Number(current) === value ? current : String(value)));
+  }, [value]);
+
+  return (
+    <Input
+      type="number"
+      inputMode="numeric"
+      min={1}
+      step={1}
+      value={text}
+      onChange={(event) => {
+        setText(event.target.value);
+        onChange(event.target.value === '' ? Number.NaN : Number(event.target.value));
+      }}
+    />
+  );
+}
 
 function Settings() {
   const { t } = useTranslation();
@@ -66,6 +97,9 @@ function Settings() {
   const [expiryError, setExpiryError] = useState('');
   const [stockError, setStockError] = useState('');
   const mobile = isMobilePlatform();
+  // On phones every control spans the card; desktop keeps the fixed 12.5rem width.
+  const fieldWidth = mobile ? 'w-full' : 'w-50';
+  const triggerWidth = mobile ? 'w-full' : undefined;
 
   function handleExpiryChange(n: number) {
     if (!Number.isFinite(n)) setExpiryError(t('number.invalid'));
@@ -106,10 +140,10 @@ function Settings() {
       <div className="flex flex-col gap-4 bg-white rounded-lg p-4 border border-solid">
         <h5>{t('General Settings')}</h5>
         <div className="flex flex-wrap gap-4">
-          <Field className="w-50">
+          <Field className={fieldWidth}>
             <FieldLabel>{t('Language')}</FieldLabel>
             <Select value={currentLang} onValueChange={setCurrentLang}>
-              <SelectTrigger>
+              <SelectTrigger className={triggerWidth}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -118,10 +152,10 @@ function Settings() {
               </SelectContent>
             </Select>
           </Field>
-          <Field className="w-50">
+          <Field className={fieldWidth}>
             <FieldLabel>{t('Currency')}</FieldLabel>
             <Select value={currency} onValueChange={setCurrency}>
-              <SelectTrigger>
+              <SelectTrigger className={triggerWidth}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -133,10 +167,10 @@ function Settings() {
               </SelectContent>
             </Select>
           </Field>
-          <Field className="w-50">
+          <Field className={fieldWidth}>
             <FieldLabel>{t('Date Format')}</FieldLabel>
             <Select value={dateFormat} onValueChange={setDateFormat}>
-              <SelectTrigger>
+              <SelectTrigger className={triggerWidth}>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -149,7 +183,7 @@ function Settings() {
             </Select>
           </Field>
           {currentUser?.role === 'admin' && (
-            <Field className="w-50">
+            <Field className={fieldWidth}>
               <FieldLabel>{t('Edit Mode')}</FieldLabel>
               <Select
                 value={purchaseSaleEditMode}
@@ -157,7 +191,7 @@ function Settings() {
                   setPurchaseSaleEditMode(value as PurchaseSaleEditMode)
                 }
               >
-                <SelectTrigger>
+                <SelectTrigger className={triggerWidth}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -170,13 +204,13 @@ function Settings() {
             </Field>
           )}
           {mobile && (
-            <Field className="w-50">
+            <Field className={fieldWidth}>
               <FieldLabel>{t('settings.lockTime')}</FieldLabel>
               <Select
                 value={String(lockMinutes)}
                 onValueChange={(value) => setLockMinutes(Number(value) as LockMinutes)}
               >
-                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectTrigger className={triggerWidth}><SelectValue /></SelectTrigger>
                 <SelectContent>
                   {([1, 5, 15, 30, 60] as const).map((minutes) => (
                     <SelectItem key={minutes} value={String(minutes)}>
@@ -203,22 +237,36 @@ function Settings() {
       <div className="flex flex-col gap-4 bg-white rounded-lg p-4 border border-solid">
         <h5>{t('Dashboard Alerts')}</h5>
         <div className="flex flex-wrap gap-4">
-          <Field className="w-50">
+          <Field className={fieldWidth}>
             <FieldLabel>{t('Expiry Warning (days)')}</FieldLabel>
-            <ArithmeticInput
-              value={expiryWarningDays}
-              onChange={handleExpiryChange}
-            />
+            {mobile ? (
+              <WholeNumberInput
+                value={expiryWarningDays}
+                onChange={handleExpiryChange}
+              />
+            ) : (
+              <ArithmeticInput
+                value={expiryWarningDays}
+                onChange={handleExpiryChange}
+              />
+            )}
             {expiryError && (
               <p className="text-xs text-destructive mt-1">{expiryError}</p>
             )}
           </Field>
-          <Field className="w-50">
+          <Field className={fieldWidth}>
             <FieldLabel>{t('Low Stock Threshold (units)')}</FieldLabel>
-            <ArithmeticInput
-              value={lowStockThreshold}
-              onChange={handleStockChange}
-            />
+            {mobile ? (
+              <WholeNumberInput
+                value={lowStockThreshold}
+                onChange={handleStockChange}
+              />
+            ) : (
+              <ArithmeticInput
+                value={lowStockThreshold}
+                onChange={handleStockChange}
+              />
+            )}
             {stockError && (
               <p className="text-xs text-destructive mt-1">{stockError}</p>
             )}

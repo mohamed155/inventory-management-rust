@@ -57,6 +57,8 @@ describe('StartupGate', () => {
     await flush(0);
     expect(screen.queryByText('app')).toBeNull();
     expect(screen.getByText('startup.starting')).toBeTruthy();
+    // The loader matches the desktop splash and is hidden from screen readers.
+    expect(document.querySelector('[role="status"] [aria-hidden="true"].animate-spin')).not.toBeNull();
     await flush(500);
     expect(screen.getByText('app')).toBeTruthy();
   });

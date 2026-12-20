@@ -20,7 +20,23 @@ import '@/i18n/i18n.ts';
 
 afterEach(() => {
   cleanup();
+  mobilePlatform.mockReturnValue(false);
   vi.unstubAllEnvs();
+});
+
+describe('WindowFrame transparent native window', () => {
+  it('makes the page background transparent on desktop only, and clears it on unmount', () => {
+    mobilePlatform.mockReturnValue(false);
+    const { unmount } = render(<WindowFrame><span>x</span></WindowFrame>);
+    expect(document.documentElement.classList.contains('desktop-frame')).toBe(true);
+    expect(document.querySelector('.window-top-bar')?.parentElement?.className).toContain('overflow-hidden');
+    unmount();
+    expect(document.documentElement.classList.contains('desktop-frame')).toBe(false);
+
+    mobilePlatform.mockReturnValue(true);
+    render(<WindowFrame><span>y</span></WindowFrame>);
+    expect(document.documentElement.classList.contains('desktop-frame')).toBe(false);
+  });
 });
 
 describe('WindowFrame drag region', () => {

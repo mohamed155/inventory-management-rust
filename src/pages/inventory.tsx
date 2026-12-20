@@ -15,6 +15,7 @@ import InventoryDialog from '@/components/dialogs/inventory-dialog.tsx';
 import { Badge } from '@/components/ui/badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { useConfirm } from '@/context/confirm-context.tsx';
+import { useLocalDay } from '@/hooks/use-app-resume.ts';
 import { formatDate } from '@/lib/format-date.ts';
 import {
   createProductBatch,
@@ -38,6 +39,9 @@ function Inventory() {
   const lowStockThreshold = useCurrentSettings((s) => s.lowStockThreshold);
   const { confirm } = useConfirm();
   const [dialogOpen, setDialogOpen] = useState(false);
+  // Expiry labels are computed from the clock when a row renders. The table is keyed by the local day, so it
+  // renders the labels again when the phone resumes on a new day (FR-023), without refetching the products.
+  const today = useLocalDay();
   const [currentProduct, setCurrentProduct] = useState<
     Product & ProductBatch
   >();
@@ -294,7 +298,7 @@ function Inventory() {
         <div className="flex items-center gap-2">
           <Button
             variant={showFilters ? 'outline' : 'default'}
-            className="border-primary border-2"
+            className="border-primary border-2 max-md:hidden"
             onClick={() => setShowFilters(!showFilters)}
           >
             {showFilters ? <FunnelX /> : <Funnel />}
@@ -309,6 +313,7 @@ function Inventory() {
         </div>
       </div>
       <DataTable
+        key={today}
         data={data?.data}
         total={data?.total || 0}
         columns={columns}
