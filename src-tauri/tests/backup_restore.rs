@@ -347,10 +347,14 @@ fn replacing_and_restoring_safety_copy_swaps_the_saved_database() {
         Some(&admin()),
     )
     .expect("second restore");
-    let safety_db =
-        Connection::open(safety::safety_copy_database_path(data_dir).expect("safety copy path"))
-            .expect("open safety db");
-    assert_eq!(inventory_name(&safety_db), "INTERMEDIATE");
+    // Close the safety copy before restoring it: Windows cannot rename over a file that is still open.
+    {
+        let safety_db = Connection::open(
+            safety::safety_copy_database_path(data_dir).expect("safety copy path"),
+        )
+        .expect("open safety db");
+        assert_eq!(inventory_name(&safety_db), "INTERMEDIATE");
+    }
     safety::restore_safety_copy(&target_db, data_dir, &admin()).expect("restore safety copy");
     assert_eq!(
         inventory_name(&target_db.0.lock().expect("lock swapped db")),
