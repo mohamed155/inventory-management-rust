@@ -1,9 +1,14 @@
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Settings as SettingsIcon } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
+import { toast } from 'sonner';
 import { ColorSwatch } from '@/components/color-swatch.tsx';
 import UserManagement from '@/components/settings/user-management/user-management.tsx';
 import BackupSection from '@/components/settings/backup-section.tsx';
+import NeedsAttention from '@/components/settings/needs-attention.tsx';
+import { acknowledgeDataIssue, listDataIssues } from '@/services/ledger.ts';
 import { ArithmeticInput } from '@/components/ui/arithmetic-input.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { Field, FieldLabel } from '@/components/ui/field';
@@ -65,7 +70,31 @@ function WholeNumberInput({
 
 function Settings() {
   const { t } = useTranslation();
+  const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const currentUser = useCurrentUserStore((s) => s.currentUser);
+  const isAdmin = currentUser?.role === 'admin';
+
+  // "Needs attention" is for admins only (FR-044); the query does not run for workers.
+  const { data: issues } = useQuery({
+    queryKey: ['data-issues'],
+    queryFn: listDataIssues,
+    enabled: isAdmin,
+  });
+  const acknowledge = useMutation({
+    mutationFn: acknowledgeDataIssue,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['data-issues'] });
+      // Closing an issue clears the warning badges on the list pages too.
+      void queryClient.invalidateQueries({ queryKey: ['products'] });
+      void queryClient.invalidateQueries({ queryKey: ['productBatches'] });
+      void queryClient.invalidateQueries({ queryKey: ['sales'] });
+      void queryClient.invalidateQueries({ queryKey: ['purchases'] });
+    },
+    onError: (error: unknown) => {
+      toast.error(error instanceof Error ? error.message : t('Update failed'));
+    },
+  });
 
   const currentLang = useCurrentLang((s) => s.lang);
   const setCurrentLang = useCurrentLang((s) => s.setLang);
@@ -274,8 +303,18 @@ function Settings() {
         </div>
       </div>
 
-      {currentUser?.role === 'admin' && (
+      {isAdmin && (
         <>
+          <NeedsAttention
+            issues={issues ?? []}
+            isAdmin={isAdmin}
+            onAcknowledge={(id) => acknowledge.mutate(id)}
+            onOpenRecord={(link) =>
+              navigate(
+                link.kind === 'batch' ? '/inventory' : link.kind === 'sale' ? '/sales' : '/purchases',
+              )
+            }
+          />
           <BackupSection />
           <UserManagement />
         </>

@@ -90,6 +90,21 @@ fn insert_page_fixture(connection: &Connection) {
     }
 }
 
+/// The products fixture copy, migrated to the current schema (the committed file stays unchanged).
+/// The stock-movement tables only exist after migration; the fixture's own rows are unchanged.
+fn products_fixture() -> (std::path::PathBuf, inventory_management::db::Db) {
+    let path = common::copy_fixture("electron-products.db").unwrap();
+    let connection = rusqlite::Connection::open(&path).unwrap();
+    inventory_management::startup::migrate::ensure_bookkeeping(&connection).unwrap();
+    inventory_management::startup::migrate::apply_pending(&connection).unwrap();
+    drop(connection);
+    let db = inventory_management::db::Db::open_existing(&path).unwrap();
+    (path, db)
+}
+
+/// The admin of the products fixture, who makes every change in these tests.
+const ACTOR: &str = "products-fixture-user";
+
 #[allow(clippy::too_many_arguments)]
 fn input(
     product_id: Option<&str>,
@@ -112,6 +127,8 @@ fn input(
         quantity,
         production_date: production_date.map(str::to_owned),
         expiration_date: expiration_date.map(str::to_owned),
+        user_id: ACTOR.to_owned(),
+        note: None,
     }
 }
 
@@ -127,7 +144,7 @@ fn product_flag(connection: &Connection, product_id: &str) -> (bool, String) {
 
 #[test]
 fn paginated_batch_list_returns_ten_rows_and_the_total_across_pages() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     insert_page_fixture(&connection);
 
@@ -144,7 +161,7 @@ fn paginated_batch_list_returns_ten_rows_and_the_total_across_pages() {
 
 #[test]
 fn paginated_batch_list_matches_every_golden_case_in_order_and_total_quantity() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let golden = common::products_golden().unwrap();
 
@@ -183,7 +200,7 @@ fn paginated_batch_list_matches_every_golden_case_in_order_and_total_quantity() 
 
 #[test]
 fn total_quantity_is_independent_of_filters_and_page_size() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let params = ProductBatchListParams {
         page: 2,
@@ -203,7 +220,7 @@ fn total_quantity_is_independent_of_filters_and_page_size() {
 
 #[test]
 fn list_is_scoped_to_inventory_and_returns_iso_bridge_dates() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let page = repo::list_paginated(&connection, "default", &default_params(1)).unwrap();
     assert!(page.data.iter().all(|row| row.inventory_id == "default"));
@@ -222,7 +239,7 @@ fn list_is_scoped_to_inventory_and_returns_iso_bridge_dates() {
 
 #[test]
 fn page_past_end_is_empty_with_the_correct_total_and_page_zero_is_internal() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let mut past_end = default_params(100);
     past_end.filter.name = Some("Tea".to_owned());
@@ -244,7 +261,7 @@ fn product_batch_list_params_reject_unknown_fields() {
 
 #[test]
 fn pickers_match_golden_order_and_include_products_without_batches() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let golden = common::products_golden().unwrap();
 
@@ -286,7 +303,7 @@ fn pickers_match_golden_order_and_include_products_without_batches() {
 
 #[test]
 fn batch_picker_returns_full_product_and_iso_dates() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let batches = repo::list_batches(&connection, "default").unwrap();
     let batch = batches
@@ -321,7 +338,7 @@ fn explain_details(connection: &Connection, query: &str) -> Vec<String> {
 
 #[test]
 fn picker_query_plans_use_the_inventory_and_product_batch_indexes() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let product_plan = explain_details(
         &connection,
@@ -346,7 +363,7 @@ fn picker_query_plans_use_the_inventory_and_product_batch_indexes() {
 
 #[test]
 fn get_all_products_returns_is_expirable() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     connection
         .execute(
@@ -364,7 +381,7 @@ fn get_all_products_returns_is_expirable() {
 
 #[test]
 fn delete_returns_removed_batch_and_keeps_product_after_its_last_batch() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let created = repo::create(
         &connection,
@@ -382,7 +399,7 @@ fn delete_returns_removed_batch_and_keeps_product_after_its_last_batch() {
         ),
     )
     .unwrap();
-    let deleted = repo::delete(&connection, &created.id).unwrap();
+    let deleted = repo::delete(&connection, &created.id, ACTOR).unwrap();
     assert_eq!(deleted, created);
     let product_exists: bool = connection
         .query_row(
@@ -408,15 +425,15 @@ fn delete_returns_removed_batch_and_keeps_product_after_its_last_batch() {
 
 #[test]
 fn delete_missing_batch_returns_not_found() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
-    let error = repo::delete(&connection, "missing-batch").unwrap_err();
+    let error = repo::delete(&connection, "missing-batch", ACTOR).unwrap_err();
     assert_eq!(error.code, ErrorCode::NotFound);
 }
 
 #[test]
 fn delete_refuses_batches_with_purchase_or_sale_items_without_changing_data() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     for (batch_id, table, ref_col, item_id) in [
         (
@@ -449,7 +466,7 @@ fn delete_refuses_batches_with_purchase_or_sale_items_without_changing_data() {
             .collect::<rusqlite::Result<Vec<_>>>()
             .unwrap();
         assert!(item_before.iter().any(|item| item.0 == item_id));
-        let error = repo::delete(&connection, batch_id).unwrap_err();
+        let error = repo::delete(&connection, batch_id, ACTOR).unwrap_err();
         assert_eq!(error.code, ErrorCode::BatchInUse);
         let batch_after: (String, Option<String>, Option<String>, i32, String) = connection
             .query_row(
@@ -474,7 +491,7 @@ fn delete_refuses_batches_with_purchase_or_sale_items_without_changing_data() {
 
 #[test]
 fn inventory_delete_still_cascades_to_products_and_batches() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     connection
         .execute(
@@ -524,7 +541,7 @@ fn inventory_delete_still_cascades_to_products_and_batches() {
 
 #[test]
 fn create_new_product_saves_product_and_first_batch_and_ignores_supplied_batch_id() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let created = repo::create(
         &connection,
@@ -584,7 +601,7 @@ fn create_new_product_saves_product_and_first_batch_and_ignores_supplied_batch_i
 
 #[test]
 fn create_defaults_price_and_expirable_flag_and_requires_a_name() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let created = repo::create(
         &connection,
@@ -621,7 +638,7 @@ fn create_defaults_price_and_expirable_flag_and_requires_a_name() {
 
 #[test]
 fn create_existing_product_uses_supplied_id_and_updates_only_sent_expirable_flag() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let before = product_flag(&connection, "products-a-001");
     let created = repo::create(
@@ -677,7 +694,7 @@ fn create_existing_product_uses_supplied_id_and_updates_only_sent_expirable_flag
 
 #[test]
 fn create_rejects_products_outside_inventory_and_missing_inventory() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let other_inventory = repo::create(
         &connection,
@@ -734,7 +751,7 @@ fn create_rejects_products_outside_inventory_and_missing_inventory() {
 
 #[test]
 fn create_batch_failure_rolls_back_new_product_and_existing_product_flag_update() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     common::install_products_failure_trigger(
         &connection,
@@ -791,7 +808,7 @@ fn create_batch_failure_rolls_back_new_product_and_existing_product_flag_update(
 
 #[test]
 fn create_preserves_decimal_price_and_long_names_and_descriptions() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let long_name = "N".repeat(10_000);
     let long_description = "D".repeat(10_000);
@@ -825,7 +842,7 @@ fn create_preserves_decimal_price_and_long_names_and_descriptions() {
 
 #[test]
 fn update_changes_product_and_batch_fields_and_returns_the_batch() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let updated = repo::update(
         &connection,
@@ -879,7 +896,7 @@ fn update_changes_product_and_batch_fields_and_returns_the_batch() {
 
 #[test]
 fn update_defaults_price_to_zero_preserves_unsent_flag_and_clears_missing_dates() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let updated = repo::update(
         &connection,
@@ -913,7 +930,7 @@ fn update_defaults_price_to_zero_preserves_unsent_flag_and_clears_missing_dates(
 
 #[test]
 fn update_missing_batch_or_product_returns_not_found_without_partial_changes() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let original_name: String = connection
         .query_row(
@@ -984,7 +1001,7 @@ fn update_missing_batch_or_product_returns_not_found_without_partial_changes() {
 
 #[test]
 fn update_requires_product_id() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let error = repo::update(
         &connection,
@@ -1007,7 +1024,7 @@ fn update_requires_product_id() {
 
 #[test]
 fn batch_update_trigger_failure_rolls_back_product_changes() {
-    let (_path, db) = common::products_fixture().unwrap();
+    let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
     let before = product_flag(&connection, "products-a-001");
     let name_before: String = connection
@@ -1057,4 +1074,295 @@ fn batch_update_trigger_failure_rolls_back_product_changes() {
         )
         .unwrap();
     assert_eq!(quantity, 10);
+}
+
+// Story 1, T021: flagged (negative) batches. The state is written here, in a test file, because the
+// single-writer rule (tests/single_writer.rs) only allows the ledger to write movements and issues.
+
+const LEDGER_NOW: &str = "2026-01-02T03:04:05.000+00:00";
+
+/// A migrated database with one inventory `inv`, an admin, a clerk and product `p`.
+fn negative_database() -> (std::path::PathBuf, inventory_management::db::Db) {
+    let (path, db) = common::dashboard_fresh_db().unwrap();
+    {
+        let connection = db.0.lock().unwrap();
+        common::seed_dashboard_inventory(&connection, "inv", "Main").unwrap();
+        common::seed_dashboard_user(&connection, "admin").unwrap();
+        connection
+            .execute(
+                "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES ('clerk', 'Carl', 'Clerk', 'clerk', 'fixture-only', 'user', ?1, ?1)",
+                [LEDGER_NOW],
+            )
+            .unwrap();
+        common::seed_dashboard_product(&connection, "p", "Rice", "inv", 2.0).unwrap();
+    }
+    (path, db)
+}
+
+fn batch_input(user: &str, quantity: i32, note: Option<&str>) -> ProductBatchInput {
+    ProductBatchInput {
+        id: Some("b".to_owned()),
+        product_id: Some("p".to_owned()),
+        name: None,
+        description: None,
+        unit_price: None,
+        is_expirable: None,
+        quantity,
+        production_date: None,
+        expiration_date: None,
+        user_id: user.to_owned(),
+        note: note.map(str::to_owned),
+    }
+}
+
+/// Puts batch `b` at -2 with an open `negative_stock` issue, as the upgrade leaves a batch that was
+/// negative before it (FR-044). The "not negative" update trigger is removed only while this state
+/// is written, then restored from its own SQL.
+fn flagged_batch(connection: &rusqlite::Connection) {
+    let trigger_sql: String = connection
+        .query_row(
+            "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'product_batch_not_negative_update'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    connection
+        .execute_batch("DROP TRIGGER product_batch_not_negative_update")
+        .unwrap();
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO ProductBatch (id, productId, quantity, createdAt) VALUES ('b', 'p', 0, '{LEDGER_NOW}');
+             INSERT INTO StockMovement (id, batchId, change, type, createdAt, beforeUpgrade) VALUES ('m1', 'b', 2, 'opening_balance', '{LEDGER_NOW}', 1);
+             INSERT INTO StockMovement (id, batchId, change, type, createdAt, beforeUpgrade) VALUES ('m2', 'b', -4, 'sale', '{LEDGER_NOW}', 0);
+             INSERT INTO DataIssue (id, inventoryId, kind, batchId, detectedAt) VALUES ('issue', 'inv', 'negative_stock', 'b', '{LEDGER_NOW}');"
+        ))
+        .unwrap();
+    connection.execute_batch(&trigger_sql).unwrap();
+    assert_eq!(quantity(connection), -2);
+}
+
+fn quantity(connection: &rusqlite::Connection) -> i64 {
+    connection
+        .query_row(
+            "SELECT quantity FROM ProductBatch WHERE id = 'b'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn issue_resolution(connection: &rusqlite::Connection) -> (Option<String>, Option<String>) {
+    connection
+        .query_row(
+            "SELECT resolvedAt, resolvedBy FROM DataIssue WHERE id = 'issue'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap()
+}
+
+fn movement_count(connection: &rusqlite::Connection) -> i64 {
+    connection
+        .query_row("SELECT COUNT(*) FROM StockMovement", [], |row| row.get(0))
+        .unwrap()
+}
+
+#[test]
+fn admin_correction_of_a_flagged_batch_closes_its_issue_when_the_result_is_not_negative() {
+    let (_path, db) = negative_database();
+    let connection = db.0.lock().unwrap();
+    flagged_batch(&connection);
+
+    let batch = repo::update(
+        &connection,
+        "b",
+        &batch_input("admin", 0, Some("recounted")),
+    )
+    .unwrap();
+
+    assert_eq!(batch.quantity, 0);
+    assert_eq!(quantity(&connection), 0);
+    let (resolved_at, resolved_by) = issue_resolution(&connection);
+    assert!(
+        resolved_at.is_some(),
+        "the issue is closed in the same transaction"
+    );
+    assert_eq!(resolved_by.as_deref(), Some("admin"));
+}
+
+#[test]
+fn a_clerk_cannot_edit_a_flagged_batch_and_nothing_changes() {
+    let (_path, db) = negative_database();
+    let connection = db.0.lock().unwrap();
+    flagged_batch(&connection);
+    let movements_before = movement_count(&connection);
+
+    let error = repo::update(
+        &connection,
+        "b",
+        &batch_input("clerk", 5, Some("sold stock")),
+    )
+    .unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::NotAdmin);
+    assert_eq!(quantity(&connection), -2);
+    assert_eq!(movement_count(&connection), movements_before);
+    assert_eq!(issue_resolution(&connection), (None, None));
+}
+
+#[test]
+fn a_clerk_cannot_edit_the_dates_of_a_flagged_batch_either() {
+    let (_path, db) = negative_database();
+    let connection = db.0.lock().unwrap();
+    flagged_batch(&connection);
+    let mut dates_only = batch_input("clerk", -2, None);
+    dates_only.expiration_date = Some("2027-01-31T00:00:00.000Z".to_owned());
+
+    let error = repo::update(&connection, "b", &dates_only).unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::NotAdmin);
+    let expiration: Option<String> = connection
+        .query_row(
+            "SELECT expirationDate FROM ProductBatch WHERE id = 'b'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(expiration, None);
+}
+
+#[test]
+fn an_admin_may_raise_a_flagged_batch_and_the_issue_stays_open_while_it_is_negative() {
+    let (_path, db) = negative_database();
+    let connection = db.0.lock().unwrap();
+    flagged_batch(&connection);
+
+    repo::update(
+        &connection,
+        "b",
+        &batch_input("admin", -1, Some("partly recounted")),
+    )
+    .unwrap();
+
+    assert_eq!(quantity(&connection), -1);
+    assert_eq!(issue_resolution(&connection), (None, None));
+}
+
+#[test]
+fn an_admin_cannot_lower_a_flagged_batch_further() {
+    let (_path, db) = negative_database();
+    let connection = db.0.lock().unwrap();
+    flagged_batch(&connection);
+
+    let error = repo::update(&connection, "b", &batch_input("admin", -3, None)).unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::InsufficientStock);
+    assert_eq!(quantity(&connection), -2);
+    assert_eq!(issue_resolution(&connection), (None, None));
+}
+
+#[test]
+fn a_clerk_corrects_an_unflagged_batch_and_the_note_is_saved_with_the_correction() {
+    let (_path, db) = negative_database();
+    let connection = db.0.lock().unwrap();
+    repo::create(&connection, "inv", &batch_input("admin", 4, None)).unwrap();
+
+    let batch = repo::update(
+        &connection,
+        "b",
+        &batch_input("clerk", 6, Some("  found two  ")),
+    )
+    .unwrap();
+
+    assert_eq!(batch.quantity, 6);
+    let note: Option<String> = connection
+        .query_row(
+            "SELECT note FROM StockMovement WHERE type = 'stock_correction'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(note.as_deref(), Some("found two"));
+}
+
+#[test]
+fn creating_a_batch_writes_its_starting_quantity_as_one_movement_by_the_actor() {
+    let (_path, db) = negative_database();
+    let connection = db.0.lock().unwrap();
+
+    let batch = repo::create(&connection, "inv", &batch_input("clerk", 7, None)).unwrap();
+
+    assert_eq!(batch.quantity, 7);
+    let (kind, change, user): (String, i64, Option<String>) = connection
+        .query_row(
+            "SELECT type, change, userName FROM StockMovement WHERE batchId = ?1",
+            [&batch.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (kind.as_str(), change, user.as_deref()),
+        ("starting_quantity", 7, Some("clerk"))
+    );
+}
+
+#[test]
+fn an_unknown_user_is_not_found_for_create_update_and_delete_and_saves_nothing() {
+    let (_path, db) = negative_database();
+    let connection = db.0.lock().unwrap();
+    repo::create(&connection, "inv", &batch_input("admin", 4, None)).unwrap();
+    let movements_before = movement_count(&connection);
+
+    assert_eq!(
+        repo::create(&connection, "inv", &batch_input("ghost", 1, None))
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        repo::update(&connection, "b", &batch_input("ghost", 9, None))
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(
+        repo::delete(&connection, "b", "ghost").unwrap_err().code,
+        ErrorCode::NotFound
+    );
+    assert_eq!(quantity(&connection), 4);
+    assert_eq!(movement_count(&connection), movements_before);
+}
+
+#[test]
+fn a_clerk_cannot_delete_a_flagged_batch_and_nothing_changes() {
+    let (_path, db) = negative_database();
+    let connection = db.0.lock().unwrap();
+    flagged_batch(&connection);
+    let movements_before = movement_count(&connection);
+
+    let error = repo::delete(&connection, "b", "clerk").unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::NotAdmin);
+    assert_eq!(quantity(&connection), -2);
+    assert_eq!(movement_count(&connection), movements_before);
+    assert_eq!(issue_resolution(&connection), (None, None));
+}
+
+#[test]
+fn an_admin_deletes_an_unused_flagged_batch_with_its_issue() {
+    let (_path, db) = negative_database();
+    let connection = db.0.lock().unwrap();
+    flagged_batch(&connection);
+
+    let deleted = repo::delete(&connection, "b", "admin").unwrap();
+
+    assert_eq!(deleted.id, "b");
+    let remaining: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM ProductBatch WHERE id = 'b'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(remaining, 0);
 }

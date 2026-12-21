@@ -33,6 +33,13 @@ const errorKeys = {
   INTERNAL: 'Something went wrong, please try again',
   INVALID_DASHBOARD_SETTING:
     'Expiry warning and low stock threshold must be whole numbers of 0 or more',
+  PRODUCT_IN_USE: 'Cannot delete a product that is used on a sale or purchase',
+  PAID_EXCEEDS_TOTAL: 'The paid amount cannot be more than the total',
+  PAID_BELOW_ZERO: 'The paid amount cannot be less than 0',
+  INVALID_PAYMENT_AMOUNT:
+    'Enter an amount above 0, no more than the amount remaining, with at most 2 decimal places',
+  ISSUE_NOT_ACKNOWLEDGEABLE:
+    'This issue must be fixed by a correction. It cannot be acknowledged',
 } satisfies Record<ErrorCode, string> & Record<string, string>;
 
 export type BackendErrorCode = keyof typeof errorKeys;

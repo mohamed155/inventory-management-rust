@@ -6,12 +6,19 @@ import type {
 } from '@/lib/backend.ts';
 import type { DataParams } from '@/models/params.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
+import { useCurrentUserStore } from '@/store/user.store.ts';
 import type { Product, ProductBatch } from '../../generated/prisma/browser.ts';
 import type { ProductWhereInput } from '../../generated/prisma/models/Product.ts';
 import type { ProductBatchWhereInput } from '../../generated/prisma/models/ProductBatch.ts';
 
 const getInventoryId = () =>
   useInventoryStore.getState().activeInventoryId ?? '';
+
+/** The signed-in user; an empty id is refused by the backend as an unknown user (research R10). */
+const currentUserId = () => useCurrentUserStore.getState().currentUser?.id ?? '';
+
+/** A batch as the Inventory dialog hands it over; `note` is the optional correction note (FR-014). */
+type ProductBatchDraft = Partial<Product & ProductBatch> & { note?: string | null };
 
 export const productKeys = {
   all: (inventoryId: string) => ['products', inventoryId] as const,
@@ -164,9 +171,13 @@ export const getProductBatchById = (id: string) =>
   backend.getProductBatchById(id).then(unwrap);
 
 const toProductBatchInput = (
-  productBatch: Partial<Product & ProductBatch>,
+  productBatch: ProductBatchDraft,
 ): ProductBatchInput => {
-  const input: ProductBatchInput = { quantity: productBatch.quantity ?? 0 };
+  const input: ProductBatchInput = {
+    quantity: productBatch.quantity ?? 0,
+    userId: currentUserId(),
+    note: productBatch.note ?? null,
+  };
   if (productBatch.id) input.id = productBatch.id;
   if (productBatch.productId) input.productId = productBatch.productId;
   if (productBatch.name !== undefined) input.name = productBatch.name;
@@ -186,7 +197,7 @@ const toProductBatchInput = (
   return input;
 };
 
-export const createProductBatch = (productBatch: Product & ProductBatch) =>
+export const createProductBatch = (productBatch: ProductBatchDraft) =>
   backend
     .createProductBatch(getInventoryId(), toProductBatchInput(productBatch))
     .then(unwrap)
@@ -194,7 +205,7 @@ export const createProductBatch = (productBatch: Product & ProductBatch) =>
 
 export const updateProductBatch = (
   id: string,
-  productBatch: Product & ProductBatch,
+  productBatch: ProductBatchDraft,
 ) =>
   backend
     .updateProductBatch(id, toProductBatchInput(productBatch))
@@ -202,4 +213,7 @@ export const updateProductBatch = (
     .then((batch) => hydrateDateFields(batch));
 
 export const deleteProductBatch = (id: string) =>
-  backend.deleteProductBatch(id).then(unwrap).then((batch) => hydrateDateFields(batch));
+  backend
+    .deleteProductBatch(id, currentUserId())
+    .then(unwrap)
+    .then((batch) => hydrateDateFields(batch));

@@ -6,17 +6,21 @@ import type {
   SortingState,
 } from '@tanstack/react-table';
 import { endOfDay, startOfDay } from 'date-fns';
-import { Edit, Funnel, FunnelX, Plus, Trash2 } from 'lucide-react';
+import { Edit, Funnel, FunnelX, History, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
+import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
 import DataTable from '@/components/data-table.tsx';
+import BatchHistoryDialog from '@/components/dialogs/batch-history-dialog.tsx';
 import InventoryDialog from '@/components/dialogs/inventory-dialog.tsx';
 import { Badge } from '@/components/ui/badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { useConfirm } from '@/context/confirm-context.tsx';
 import { useLocalDay } from '@/hooks/use-app-resume.ts';
 import { formatDate } from '@/lib/format-date.ts';
+import { hasOpenIssue } from '@/lib/ledger-labels.ts';
+import { getBatchHistory } from '@/services/ledger.ts';
 import {
   createProductBatch,
   deleteProductBatch,
@@ -38,7 +42,15 @@ function Inventory() {
   const currency = useCurrentSettings((s) => s.currency);
   const lowStockThreshold = useCurrentSettings((s) => s.lowStockThreshold);
   const { confirm } = useConfirm();
+  const navigate = useNavigate();
   const [dialogOpen, setDialogOpen] = useState(false);
+  // The batch whose stock history is open (spec 010, story 5).
+  const [historyBatch, setHistoryBatch] = useState<(Product & ProductBatch) | undefined>(undefined);
+  const { data: batchMovements } = useQuery({
+    queryKey: ['batch-history', historyBatch?.id],
+    queryFn: () => getBatchHistory(historyBatch?.id ?? ''),
+    enabled: !!historyBatch?.id,
+  });
   // Expiry labels are computed from the clock when a row renders. The table is keyed by the local day, so it
   // renders the labels again when the phone resumes on a new day (FR-023), without refetching the products.
   const today = useLocalDay();
@@ -136,7 +148,19 @@ function Inventory() {
 
   const columns = useMemo<ColumnDef<Product & ProductBatch>[]>(
     () => [
-      { accessorKey: 'name', header: () => t('Name'), meta: { mobile: 'primary' } },
+      {
+        accessorKey: 'name',
+        header: () => t('Name'),
+        cell: (info) => (
+          <span className="flex flex-wrap items-center gap-2">
+            {info.getValue() as string}
+            {hasOpenIssue(info.row.original) && (
+              <Badge variant="destructive">{t('Needs attention')}</Badge>
+            )}
+          </span>
+        ),
+        meta: { mobile: 'primary' },
+      },
       { accessorKey: 'description', header: () => t('Description') },
       {
         id: 'unitPrice',
@@ -250,6 +274,13 @@ function Inventory() {
             >
               <Trash2 className="text-red-600" />
             </Button>
+            <Button
+              variant="outline"
+              onClick={() => setHistoryBatch(info.row.original as Product & ProductBatch)}
+            >
+              <History className="text-primary" />
+              {t('History')}
+            </Button>
           </div>
         ),
       },
@@ -292,6 +323,13 @@ function Inventory() {
         open={dialogOpen}
         product={currentProduct}
         onClose={handleDialogClose}
+      />
+      <BatchHistoryDialog
+        open={!!historyBatch}
+        batchName={historyBatch?.name ?? ''}
+        movements={batchMovements ?? []}
+        onClose={() => setHistoryBatch(undefined)}
+        onOpenRecord={(link) => navigate(link.kind === 'sale' ? '/sales' : '/purchases')}
       />
       <div className="flex justify-between items-center mb-4">
         <h2 className="text-xl font-semibold pb-2">{t('Inventory')}</h2>

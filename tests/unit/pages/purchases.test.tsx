@@ -18,6 +18,8 @@ const purchaseApi = vi.hoisted(() => ({
 vi.mock('@/services/purchases.ts', () => purchaseApi);
 vi.mock('@/components/dialogs/purchase-dialog.tsx', () => ({ default: () => null }));
 vi.mock('@/components/dialogs/invoice-dialog.tsx', () => ({ default: () => null }));
+const ledger = vi.hoisted(() => ({ getPurchasePayments: vi.fn() }));
+vi.mock('@/services/ledger.ts', () => ledger);
 vi.mock('@/components/dialogs/update-payment-dialog.tsx', () => ({
   default: ({ open, onClose }: { open: boolean; onClose: (data?: unknown) => void }) =>
     open ? <div role="dialog" aria-label="payment"><button onClick={() => onClose({
@@ -139,6 +141,54 @@ describe('Purchases delete handling', () => {
 
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Record not found'));
     await waitFor(() => expect(purchaseApi.getAllPurchasesPaginated).toHaveBeenCalledTimes(2));
+    queryClient.clear();
+  });
+});
+
+describe('Purchases needs-attention badge', () => {
+  it.each([
+    ['en', 'Needs attention'],
+    ['ar', 'يحتاج إلى انتباه'],
+  ])('shows the badge in %s only on the purchase with an open issue', async (lang, badge) => {
+    await i18n.changeLanguage(lang);
+    purchaseApi.getAllPurchasesPaginated.mockResolvedValue({
+      data: [
+        { ...purchase, hasIssue: true },
+        { ...purchase, id: 'purchase-2', providerName: 'Other Supplier', hasIssue: false },
+      ],
+      total: 2,
+    });
+    const queryClient = renderPurchases();
+
+    const flagged = await screen.findByText('Supplier').then((name) => name.closest('tr'));
+    if (!flagged) throw new Error('Expected purchase row');
+    expect(within(flagged).getByText(badge)).toBeTruthy();
+    const clean = await screen.findByText('Other Supplier').then((name) => name.closest('tr'));
+    if (!clean) throw new Error('Expected purchase row');
+    expect(within(clean).queryByText(badge)).toBeNull();
+    queryClient.clear();
+  });
+});
+
+describe('Purchases payment history action', () => {
+  it.each([
+    ['en', 'Payments', 'Payment History', 'Payment'],
+    ['ar', 'الدفعات', 'سجل الدفعات', 'دفعة'],
+  ])('opens the payment history in %s from the row action', async (lang, label, title, kind) => {
+    await i18n.changeLanguage(lang);
+    ledger.getPurchasePayments.mockResolvedValue([{
+      id: 'p1', createdAt: new Date('2026-03-02T10:00:00.000Z'), amount: 20, kind: 'payment', userName: 'Grace',
+    }]);
+    const queryClient = renderPurchases();
+
+    const row = await screen.findByText('Supplier').then((name) => name.closest('tr'));
+    if (!row) throw new Error('Expected purchase row');
+    fireEvent.click(within(row).getByRole('button', { name: label }));
+    const dialog = await screen.findByRole('dialog', { name: title });
+    expect(ledger.getPurchasePayments).toHaveBeenCalledWith('purchase-1');
+    expect(await within(dialog).findByText('20')).toBeTruthy();
+    expect(within(dialog).getByText(kind)).toBeTruthy();
+    expect(within(dialog).getByText('Grace')).toBeTruthy();
     queryClient.clear();
   });
 });

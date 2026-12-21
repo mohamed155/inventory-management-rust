@@ -36,6 +36,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table.tsx';
+import BatchHistoryDialog from '@/components/dialogs/batch-history-dialog.tsx';
+import PaymentHistoryDialog from '@/components/dialogs/payment-history-dialog.tsx';
 import '@/i18n/i18n.ts';
 import { useCurrentLang } from '@/store/lang.store.ts';
 
@@ -200,3 +202,44 @@ describe('logical utilities replace physical left and right (T125)', () => {
     expect(end.className).toContain('data-[range-end=true]:rounded-e-md');
   });
 });
+
+/** Physical side utilities, with any variant prefix (hover:, sm:, ...) removed before matching. */
+const PHYSICAL_CLASS =
+  /^-?(ml|mr|pl|pr|left|right|text-left|text-right|rounded-l|rounded-r|rounded-tl|rounded-tr|rounded-bl|rounded-br|border-l|border-r)(-|$)/;
+
+function physicalClasses(root: Element): string[] {
+  return [root, ...root.querySelectorAll('*')]
+    .flatMap((element) => [...element.classList])
+    .filter((token) => PHYSICAL_CLASS.test(token.split(':').pop() ?? ''));
+}
+
+describe('new history dialogs use logical sides only (T057)', () => {
+  const movements = [
+    {
+      id: 'm1', createdAt: new Date('2026-03-01T09:00:00.000Z'), type: 'sale' as const, change: -4,
+      resultingQuantity: 6, userName: 'Ada', note: 'count', saleId: 'sale-1', purchaseId: null,
+      reference: null, beforeUpgrade: false,
+    },
+  ];
+  const payments = [
+    { id: 'p1', createdAt: new Date('2026-03-01T09:00:00.000Z'), amount: 40, kind: 'correction' as const, userName: 'Ada' },
+  ];
+
+  it.each(['en', 'ar'] as const)('the batch history list has no physical side classes in %s', async (lang) => {
+    await i18n.changeLanguage(lang);
+    render(<BatchHistoryDialog open batchName="Tea" movements={movements} onClose={vi.fn()} onOpenRecord={vi.fn()} />);
+    const list = document.querySelector('ul') as HTMLElement;
+    expect(list).toBeTruthy();
+    expect(physicalClasses(list)).toEqual([]);
+    expect(list.className).toContain('divide-y');
+  });
+
+  it.each(['en', 'ar'] as const)('the payment history list has no physical side classes in %s', async (lang) => {
+    await i18n.changeLanguage(lang);
+    render(<PaymentHistoryDialog open payments={payments} onClose={() => {}} />);
+    const list = document.querySelector('ul') as HTMLElement;
+    expect(list).toBeTruthy();
+    expect(physicalClasses(list)).toEqual([]);
+  });
+});
+

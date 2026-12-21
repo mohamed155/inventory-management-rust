@@ -1223,7 +1223,7 @@ fn update_removes_purchase_items_and_subtracts_batch_stock_when_line_is_removed(
         &connection,
         INVENTORY_A,
         &purchase.id,
-        &edit_input(&purchase, Some(PROVIDER_A), 50.0, Some(0.0), vec![]),
+        &edit_input(&purchase, Some(PROVIDER_A), 0.0, Some(0.0), vec![]),
     )
     .unwrap();
     let item_count: i64 = connection
@@ -1264,7 +1264,7 @@ fn update_replaces_items_and_updates_header_fields() {
         &edit_input(
             &purchase,
             Some(second_provider),
-            777.0,
+            40.0,
             Some(55.0),
             vec![line(
                 Some(PRODUCT_MAIN),
@@ -1308,7 +1308,7 @@ fn update_replaces_items_and_updates_header_fields() {
         )
         .unwrap();
     assert_eq!(updated.provider_id, second_provider);
-    assert_eq!(stored.0, 777.0);
+    assert_eq!(stored.0, 40.0);
     assert_eq!(stored.1, 55.0);
     assert_eq!(stored.2, "2026-02-02T00:00:00.000+00:00");
     assert_eq!(stored.3, "2027-03-31T00:00:00.000+00:00");
@@ -1550,6 +1550,10 @@ fn update_legacy_batch_key_creates_a_zero_quantity_text_match_batch_for_negative
     assert_ne!(item_batch, "purchases-batch-legacy");
 }
 
+// Spec 010 changed this test. It used to delete a batch that a purchase line still used (with
+// foreign keys off) and check that the edit skipped the missing batch. A used batch can no longer be
+// deleted (spec story 3, FR-011; the `product_batch_in_use` trigger), so the test now checks that
+// refusal, and the edit that removes the line runs against the batch that still exists.
 #[test]
 fn update_skips_a_removed_line_when_its_old_batch_no_longer_exists() {
     let (_path, db) = common::purchases_fixture().unwrap();
@@ -1568,17 +1572,26 @@ fn update_skips_a_removed_line_when_its_old_batch_no_longer_exists() {
             |row| row.get(0),
         )
         .unwrap();
-    connection
-        .pragma_update(None, "foreign_keys", "OFF")
-        .unwrap();
-    connection
+    let refused = connection
         .execute("DELETE FROM ProductBatch WHERE id=?1", [&batch_id])
+        .unwrap_err();
+    assert!(
+        refused.to_string().contains("BATCH_IN_USE"),
+        "the database refuses to delete a used batch: {refused}"
+    );
+    let batch_still_there: i64 = connection
+        .query_row(
+            "SELECT count(*) FROM ProductBatch WHERE id=?1",
+            [&batch_id],
+            |row| row.get(0),
+        )
         .unwrap();
+    assert_eq!(batch_still_there, 1);
     purchases::write::update_with_items(
         &connection,
         INVENTORY_A,
         &purchase.id,
-        &edit_input(&purchase, Some(PROVIDER_A), 50.0, None, vec![]),
+        &edit_input(&purchase, Some(PROVIDER_A), 0.0, None, vec![]),
     )
     .unwrap();
     let item_count: i64 = connection
@@ -1767,6 +1780,7 @@ fn update_payment_adds_amount_to_paid_amount_and_sets_due_date() {
         &connection,
         &purchase.id,
         &PurchasePaymentInput {
+            user_id: USER_A.to_owned(),
             amount: 50.0,
             pay_due_date: "2027-01-15T00:00:00.000Z".to_owned(),
         },
@@ -1838,6 +1852,7 @@ fn update_payment_adds_twenty_to_fifty_paid() {
         &connection,
         &purchase.id,
         &PurchasePaymentInput {
+            user_id: USER_A.to_owned(),
             amount: 20.0,
             pay_due_date: "2027-02-01T00:00:00.000Z".to_owned(),
         },
@@ -1854,6 +1869,7 @@ fn update_payment_missing_purchase_returns_not_found() {
         &connection,
         "missing-purchase",
         &PurchasePaymentInput {
+            user_id: USER_A.to_owned(),
             amount: 10.0,
             pay_due_date: "2027-02-01T00:00:00.000Z".to_owned(),
         },
@@ -1882,7 +1898,7 @@ fn delete_removes_purchase_and_cascades_its_items() {
         Some(TEST_EXPIRATION_DATE),
     );
 
-    let deleted = purchases::write::delete(&connection, &purchase.id).unwrap();
+    let deleted = purchases::write::delete(&connection, &purchase.id, USER_A).unwrap();
 
     assert_eq!(deleted.id, purchase.id);
     let purchase_count: i64 = connection
@@ -1915,7 +1931,7 @@ fn delete_reverses_purchased_stock() {
         Some(TEST_EXPIRATION_DATE),
     );
 
-    purchases::write::delete(&connection, &purchase.id).unwrap();
+    purchases::write::delete(&connection, &purchase.id, USER_A).unwrap();
 
     assert_eq!(
         batch_quantity(
@@ -1980,7 +1996,7 @@ fn delete_rejects_when_shared_batch_stock_is_less_than_purchase_lines() {
         .unwrap();
     let before = common::purchases_snapshot(&connection).unwrap();
 
-    let error = purchases::write::delete(&connection, &purchase.id).unwrap_err();
+    let error = purchases::write::delete(&connection, &purchase.id, USER_A).unwrap_err();
 
     assert_eq!(error.code, ErrorCode::PurchaseStockSold);
     assert_eq!(common::purchases_snapshot(&connection).unwrap(), before);
@@ -1990,7 +2006,7 @@ fn delete_rejects_when_shared_batch_stock_is_less_than_purchase_lines() {
 fn delete_missing_purchase_returns_not_found() {
     let (_path, db) = common::purchases_fixture().unwrap();
     let connection = db.0.lock().unwrap();
-    let error = purchases::write::delete(&connection, "missing-purchase").unwrap_err();
+    let error = purchases::write::delete(&connection, "missing-purchase", USER_A).unwrap_err();
     assert_eq!(error.code, ErrorCode::NotFound);
 }
 
@@ -2014,7 +2030,7 @@ fn delete_rolls_back_when_a_write_step_fails() {
         let before = common::purchases_snapshot(&connection).unwrap();
         common::install_purchases_failure_trigger(&connection, table, operation).unwrap();
 
-        let error = purchases::write::delete(&connection, &purchase.id).unwrap_err();
+        let error = purchases::write::delete(&connection, &purchase.id, USER_A).unwrap_err();
 
         assert_eq!(error.code, ErrorCode::Database, "failed {step}");
         assert_eq!(
@@ -2047,7 +2063,7 @@ fn delete_replays_golden_operation_delete_steps() {
             }
             common::PurchaseGoldenAction::Delete => {
                 let id = purchase_ids.get(&case.operation.purchase_ref).unwrap();
-                purchases::write::delete(&connection, id).unwrap();
+                purchases::write::delete(&connection, id, USER_A).unwrap();
             }
         }
         if !matches!(case.operation.action, common::PurchaseGoldenAction::Delete) {

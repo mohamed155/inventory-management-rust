@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BackendError } from '../../../src/lib/backend-errors.ts';
+import { useCurrentUserStore } from '../../../src/store/user.store.ts';
 import { useInventoryStore } from '../../../src/store/inventory.store.ts';
 import { stubBackend } from '../../setup/backend.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
-    useInventoryStore.setState({ activeInventoryId: null });
+  useInventoryStore.setState({ activeInventoryId: null });
+  useCurrentUserStore.setState({ currentUser: null });
 });
 
 describe('products service', () => {
@@ -96,16 +98,18 @@ describe('products service', () => {
       expirationDate: undefined, inventoryId: 'ignore', totalQuantity: 8,
     } as any;
 
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as any });
+
     const created = await createProductBatch(payload);
-    await updateProductBatch('batch-1', { ...payload, id: 'batch-1', productId: 'prod-1' });
+    await updateProductBatch('batch-1', { ...payload, id: 'batch-1', productId: 'prod-1', note: 'recount' });
 
     const expectedInput = {
       name: 'Batch', description: 'tea', unitPrice: 3, isExpirable: true, quantity: 5,
-      productionDate: '2026-02-01T00:00:00.000Z',
+      productionDate: '2026-02-01T00:00:00.000Z', userId: 'user-1',
     };
-    expect(mock.createProductBatch).toHaveBeenCalledWith('', expectedInput);
+    expect(mock.createProductBatch).toHaveBeenCalledWith('', { ...expectedInput, note: null });
     expect(mock.updateProductBatch).toHaveBeenCalledWith('batch-1', {
-      ...expectedInput, id: 'batch-1', productId: 'prod-1',
+      ...expectedInput, id: 'batch-1', productId: 'prod-1', note: 'recount',
     });
     expect(created.productionDate).toBeInstanceOf(Date);
     expect(created.createdAt).toBeInstanceOf(Date);
@@ -133,5 +137,31 @@ describe('products service', () => {
     expect(batches[0].expirationDate).toBeNull();
     expect(batches[0].product.createdAt).toBeInstanceOf(Date);
     expect(batches[0].product.updatedAt).toBeInstanceOf(Date);
+  });
+});
+
+describe('product batch writes carry the acting user (story 1)', () => {
+  it('sends an empty user id when nobody is signed in', async () => {
+    const mock = stubBackend({
+      createProductBatch: vi.fn().mockResolvedValue({ success: true, data: { id: 'b', productId: 'p', quantity: 1, createdAt: '2026-02-02T00:00:00.000Z' } }),
+    });
+    const { createProductBatch } = await import('../../../src/services/products.ts');
+
+    await createProductBatch({ productId: 'p', quantity: 1 } as any);
+
+    expect(mock.createProductBatch).toHaveBeenCalledWith('', expect.objectContaining({ userId: '' }));
+  });
+
+  it('deleteProductBatch sends the current user id with the batch id', async () => {
+    useCurrentUserStore.setState({ currentUser: { id: 'user-2' } as any });
+    const mock = stubBackend({
+      deleteProductBatch: vi.fn().mockResolvedValue({ success: true, data: { id: 'batch-9', productId: 'p', quantity: 0, createdAt: '2026-02-02T00:00:00.000Z' } }),
+    });
+    const { deleteProductBatch } = await import('../../../src/services/products.ts');
+
+    const deleted = await deleteProductBatch('batch-9');
+
+    expect(mock.deleteProductBatch).toHaveBeenCalledWith('batch-9', 'user-2');
+    expect(deleted.createdAt).toBeInstanceOf(Date);
   });
 });

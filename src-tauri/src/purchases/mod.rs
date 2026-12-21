@@ -54,6 +54,8 @@ pub struct PurchaseRow {
     pub net_total: f64,
     pub remaining_cost: f64,
     pub status: PurchaseStatus,
+    /// Whether the purchase has an open data issue (spec 010, T043).
+    pub has_issue: bool,
 }
 
 /// Allowed purchase list sort columns.
@@ -124,10 +126,11 @@ pub struct PurchaseInput {
     pub products: Vec<PurchaseLineInput>,
 }
 
-/// Payment amount and new due date.
+/// Payment amount and new due date, with the user who records the payment (spec 010, research R10).
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, Type)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct PurchasePaymentInput {
+    pub user_id: String,
     pub amount: f64,
     pub pay_due_date: String,
 }

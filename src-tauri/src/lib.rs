@@ -10,6 +10,7 @@ pub mod db;
 pub mod error;
 pub mod handover;
 pub mod inventories;
+pub mod ledger;
 pub mod products;
 pub mod providers;
 pub mod purchases;
@@ -78,6 +79,11 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             sales::commands::delete_sale,
             sales::commands::get_sale_items,
             sales::commands::get_customer_sales,
+            ledger::commands::get_batch_history,
+            ledger::commands::get_sale_payments,
+            ledger::commands::get_purchase_payments,
+            ledger::commands::list_data_issues,
+            ledger::commands::acknowledge_data_issue,
             dashboard::commands::get_total_sales_amount,
             dashboard::commands::get_total_purchases_amount,
             dashboard::commands::get_total_profit,

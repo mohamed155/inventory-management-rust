@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -10,12 +10,14 @@ use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Utc};
 use rusqlite::types::Value as SqlValue;
 use rusqlite::{params, Connection};
 use serde::Deserialize;
-use serde_json::Value;
+use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-use inventory_management::dashboard::LocalClock;
+use inventory_management::dashboard::{figures, LocalClock};
 use inventory_management::db::Db;
-use inventory_management::{startup::migrate, time};
+use inventory_management::purchases::{self, PurchaseFilter, PurchaseListParams};
+use inventory_management::sales::{self, SaleFilter, SaleListParams};
+use inventory_management::{products, startup::migrate, time};
 
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -209,8 +211,18 @@ pub enum PurchaseFixtureWrite {
     Delete,
 }
 
+/// Applies the pending migrations (the upgrade of spec 010 included) to a copy of an Electron fixture,
+/// as the app does at startup. Already-applied migrations are skipped.
+fn migrate_copy(path: &Path) -> Result<(), String> {
+    let connection = Connection::open(path).map_err(|error| error.to_string())?;
+    migrate::ensure_bookkeeping(&connection).map_err(|error| error.to_string())?;
+    migrate::apply_pending(&connection).map_err(|error| format!("{error:?}"))?;
+    Ok(())
+}
+
 pub fn purchases_fixture() -> Result<(PathBuf, Db), String> {
     let path = copy_fixture("electron-purchases.db").map_err(|error| error.to_string())?;
+    migrate_copy(&path)?;
     let db = Db::open_existing(&path).map_err(|error| format!("{error:?}"))?;
     Ok((path, db))
 }
@@ -292,6 +304,7 @@ pub enum SaleFixtureTable {
 
 pub fn sales_fixture() -> Result<(PathBuf, Db), String> {
     let path = copy_fixture("electron-sales.db").map_err(|error| error.to_string())?;
+    migrate_copy(&path)?;
     let db = Db::open_existing(&path).map_err(|error| format!("{error:?}"))?;
     Ok((path, db))
 }
@@ -340,6 +353,7 @@ pub fn dashboard_fresh_db() -> Result<(PathBuf, Db), String> {
 
 pub fn dashboard_fixture() -> Result<(PathBuf, Db), String> {
     let path = copy_fixture("electron-dashboard.db").map_err(|error| error.to_string())?;
+    migrate_copy(&path)?;
     let db = Db::open_existing(&path).map_err(|error| format!("{error:?}"))?;
     Ok((path, db))
 }
@@ -565,6 +579,7 @@ pub enum ProductFixtureWrite {
 
 pub fn products_fixture() -> Result<(PathBuf, Db), String> {
     let path = copy_fixture("electron-products.db").map_err(|error| error.to_string())?;
+    migrate_copy(&path)?;
     let db = Db::open_existing(&path).map_err(|error| format!("{error:?}"))?;
     Ok((path, db))
 }
@@ -604,6 +619,7 @@ pub fn install_products_failure_trigger(
 
 pub fn contacts_fixture() -> Result<(PathBuf, Db), String> {
     let path = copy_fixture("electron-contacts.db").map_err(|error| error.to_string())?;
+    migrate_copy(&path)?;
     let db = Db::open_existing(&path).map_err(|error| format!("{error:?}"))?;
     Ok((path, db))
 }
@@ -722,4 +738,462 @@ pub fn credentials() -> io::Result<Vec<Credential>> {
         .join("credentials.json");
     let contents = fs::read(path)?;
     serde_json::from_slice(&contents).map_err(io::Error::other)
+}
+
+/// One row of an append-only ledger (`StockMovement` or `Payment`), with the parent it belongs to.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LedgerRecord {
+    /// `ProductBatch` for a movement; `Sale` or `Purchase` for a payment.
+    pub parent_table: &'static str,
+    pub parent_id: String,
+    /// Every column in table order, so any edit to the row shows up as a difference.
+    pub values: Vec<SqlValue>,
+}
+
+/// Every stock movement and payment row by id, as it was when the snapshot was taken.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LedgerSnapshot {
+    pub movements: BTreeMap<String, LedgerRecord>,
+    pub payments: BTreeMap<String, LedgerRecord>,
+}
+
+type LedgerParentOf = fn(&rusqlite::Row<'_>) -> rusqlite::Result<(&'static str, String)>;
+
+fn ledger_rows(
+    connection: &Connection,
+    table: &str,
+    parent_of: LedgerParentOf,
+) -> rusqlite::Result<BTreeMap<String, LedgerRecord>> {
+    let mut statement = connection.prepare(&format!("SELECT * FROM \"{table}\" ORDER BY rowid"))?;
+    let column_count = statement.column_count();
+    let rows = statement.query_map([], |row| {
+        let id: String = row.get("id")?;
+        let (parent_table, parent_id) = parent_of(row)?;
+        let values = (0..column_count)
+            .map(|index| row.get::<_, SqlValue>(index))
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok((
+            id,
+            LedgerRecord {
+                parent_table,
+                parent_id,
+                values,
+            },
+        ))
+    })?;
+    rows.collect::<rusqlite::Result<BTreeMap<_, _>>>()
+}
+
+/// Snapshots every `StockMovement` and `Payment` row, for a later [`assert_ledger_append_only`].
+pub fn ledger_snapshot(connection: &Connection) -> rusqlite::Result<LedgerSnapshot> {
+    Ok(LedgerSnapshot {
+        movements: ledger_rows(connection, "StockMovement", |row| {
+            Ok(("ProductBatch", row.get::<_, String>("batchId")?))
+        })?,
+        payments: ledger_rows(connection, "Payment", |row| {
+            let sale_id: Option<String> = row.get("saleId")?;
+            match sale_id {
+                Some(id) => Ok(("Sale", id)),
+                None => Ok(("Purchase", row.get::<_, String>("purchaseId")?)),
+            }
+        })?,
+    })
+}
+
+fn parent_exists(connection: &Connection, table: &str, id: &str) -> rusqlite::Result<bool> {
+    connection.query_row(
+        &format!("SELECT EXISTS (SELECT 1 FROM \"{table}\" WHERE id = ?1)"),
+        [id],
+        |row| row.get(0),
+    )
+}
+
+fn assert_rows_kept(
+    connection: &Connection,
+    label: &str,
+    before: &BTreeMap<String, LedgerRecord>,
+    after: &BTreeMap<String, LedgerRecord>,
+) -> rusqlite::Result<()> {
+    for (id, record) in before {
+        match after.get(id) {
+            Some(current) => assert_eq!(current, record, "{label} {id} was changed"),
+            None => assert!(
+                !parent_exists(connection, record.parent_table, &record.parent_id)?,
+                "{label} {id} was deleted while its {} still exists",
+                record.parent_table
+            ),
+        }
+    }
+    Ok(())
+}
+
+/// Invariant 4 (data-model.md): every movement and payment that was in `before` is still there
+/// and unchanged, unless its batch, sale or purchase was deleted (which cascades to it). New rows
+/// may be added.
+pub fn assert_ledger_append_only(
+    connection: &Connection,
+    before: &LedgerSnapshot,
+) -> rusqlite::Result<()> {
+    let after = ledger_snapshot(connection)?;
+    assert_rows_kept(
+        connection,
+        "StockMovement",
+        &before.movements,
+        &after.movements,
+    )?;
+    assert_rows_kept(connection, "Payment", &before.payments, &after.payments)
+}
+
+/// Checks the invariants of data-model.md ("Invariants") against the current database:
+/// 1. each batch's quantity equals the sum of its stock movements;
+/// 2. each sale's and purchase's `round(paidAmount * 100)` equals the sum of its payment cents;
+/// 3. no batch is below 0 unless it has an open `negative_stock` issue, and such a batch never went
+///    lower than its value after the upgrade (the balance of its `beforeUpgrade` movements).
+///
+/// Invariant 4 (append-only) needs an earlier snapshot; see [`assert_ledger_append_only`].
+/// Database read errors are returned; a broken invariant panics with the record that broke it.
+pub fn assert_ledger_consistent(connection: &Connection) -> rusqlite::Result<()> {
+    let batches = connection
+        .prepare(
+            "SELECT b.id, b.quantity,
+                    COALESCE((SELECT SUM(m.change) FROM StockMovement m WHERE m.batchId = b.id), 0)
+             FROM ProductBatch b ORDER BY b.id",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, i64>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (id, quantity, ledger_sum) in &batches {
+        assert_eq!(
+            quantity, ledger_sum,
+            "batch {id}: quantity must equal the sum of its stock movements"
+        );
+    }
+
+    for (table, column) in [("Sale", "saleId"), ("Purchase", "purchaseId")] {
+        let sql = format!(
+            "SELECT t.id, CAST(ROUND(t.paidAmount * 100) AS INTEGER),
+                    COALESCE((SELECT SUM(p.amountCents) FROM Payment p WHERE p.{column} = t.id), 0)
+             FROM \"{table}\" t ORDER BY t.id"
+        );
+        let rows = connection
+            .prepare(&sql)?
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, String>(0)?,
+                    row.get::<_, i64>(1)?,
+                    row.get::<_, i64>(2)?,
+                ))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (id, paid_cents, payment_sum) in &rows {
+            assert_eq!(
+                paid_cents, payment_sum,
+                "{table} {id}: round(paidAmount * 100) must equal the sum of its payments"
+            );
+        }
+    }
+
+    let uncovered = connection
+        .prepare(
+            "SELECT b.id, b.quantity FROM ProductBatch b
+             WHERE b.quantity < 0 AND NOT EXISTS (
+                 SELECT 1 FROM DataIssue d
+                 WHERE d.kind = 'negative_stock' AND d.batchId = b.id AND d.resolvedAt IS NULL)",
+        )?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    assert!(
+        uncovered.is_empty(),
+        "batches below 0 without an open negative_stock issue: {uncovered:?}"
+    );
+
+    let mut movements_by_batch: BTreeMap<String, Vec<(i64, bool)>> = BTreeMap::new();
+    let rows = connection
+        .prepare(
+            "SELECT batchId, change, beforeUpgrade FROM StockMovement
+             WHERE batchId IN (
+                 SELECT batchId FROM DataIssue WHERE kind = 'negative_stock' AND resolvedAt IS NULL)
+             ORDER BY batchId, rowid",
+        )?
+        .query_map([], |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (batch_id, change, before_upgrade) in rows {
+        movements_by_batch
+            .entry(batch_id)
+            .or_default()
+            .push((change, before_upgrade));
+    }
+    for (batch_id, movements) in &movements_by_batch {
+        let value_after_upgrade: i64 = movements
+            .iter()
+            .filter(|(_, before_upgrade)| *before_upgrade)
+            .map(|(change, _)| change)
+            .sum();
+        let mut balance = 0;
+        for (change, before_upgrade) in movements {
+            balance += change;
+            if !before_upgrade {
+                assert!(
+                    balance >= value_after_upgrade,
+                    "batch {batch_id} went to {balance}, below its value after the upgrade ({value_after_upgrade})"
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+// Spec 010 story 4: the upgrade must leave every stored figure unchanged. These helpers bring a copy
+// to the state an existing database is in before the upgrade, snapshot what must not change, and
+// compare the snapshots after the upgrade.
+
+/// The spec 010 migration, the last embedded one (research R8).
+pub const STOCK_PAYMENT_MIGRATION: &str = "20261221000000_stock_payment_history";
+
+/// Tables the upgrade must not change at all: its backfill only adds rows to the new tables.
+const UPGRADE_TABLES: [&str; 10] = [
+    "Inventory",
+    "User",
+    "Customer",
+    "Provider",
+    "Product",
+    "ProductBatch",
+    "Sale",
+    "SaleItem",
+    "Purchase",
+    "PurchaseItem",
+];
+
+fn app_error<E: std::fmt::Debug>(error: E) -> String {
+    format!("{error:?}")
+}
+
+/// Applies every embedded migration except spec 010's, after the recovery rule startup applies, so
+/// the copy is in the state an existing user's database is in before the upgrade.
+pub fn migrate_to_before_upgrade(connection: &Connection) -> Result<(), String> {
+    migrate::ensure_bookkeeping(connection).map_err(app_error)?;
+    migrate::apply_recovery_rule(connection).map_err(app_error)?;
+    for (name, sql) in migrate::MIGRATIONS {
+        if *name == STOCK_PAYMENT_MIGRATION {
+            continue;
+        }
+        if migrate::pending(connection)
+            .map_err(app_error)?
+            .contains(name)
+        {
+            migrate::apply_migration(connection, name, sql).map_err(app_error)?;
+        }
+    }
+    Ok(())
+}
+
+/// Applies the spec 010 migration to a copy prepared by [`migrate_to_before_upgrade`], as startup
+/// does, and checks that it was the only pending migration.
+pub fn apply_stock_payment_upgrade(connection: &Connection) -> Result<(), String> {
+    let pending = migrate::pending(connection).map_err(app_error)?;
+    if pending != [STOCK_PAYMENT_MIGRATION] {
+        return Err(format!(
+            "expected only the upgrade pending, found {pending:?}"
+        ));
+    }
+    migrate::apply_pending(connection).map_err(app_error)
+}
+
+/// What an upgrade must not change: the raw rows of every existing table, and the figures computed
+/// from them (dashboard, overdue and low-stock lists, every page of the sales and purchases lists,
+/// and the batch list). Compared as JSON so a difference prints readably.
+#[derive(Debug, PartialEq)]
+pub struct UpgradeFigures {
+    pub tables: BTreeMap<&'static str, Vec<Vec<SqlValue>>>,
+    pub figures: Value,
+}
+
+/// Fixed "today" for the overdue and upcoming figures, so both snapshots use the same clock.
+const UPGRADE_CHECK_DATE: (i32, u32, u32) = (2026, 12, 21);
+
+/// Reads the figures of an upgrade check, before or after the upgrade.
+///
+/// Before the upgrade there is no `DataIssue` table, but the list queries read it for their
+/// `hasIssue` flag. A temporary view of the same name with no rows answers those reads with "no
+/// issue" for the duration of this call, and the flag is removed from every row anyway, so the
+/// figures are read exactly as they are on the old schema.
+pub fn upgrade_figures(connection: &Connection) -> Result<UpgradeFigures, String> {
+    let has_table: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'DataIssue'",
+            [],
+            |row| row.get(0),
+        )
+        .map_err(app_error)?;
+    if has_table == 1 {
+        return upgrade_figures_inner(connection);
+    }
+    connection
+        .execute_batch(
+            "CREATE TEMP VIEW DataIssue AS SELECT NULL AS kind, NULL AS batchId, NULL AS saleId, \
+             NULL AS purchaseId, NULL AS resolvedAt WHERE 0",
+        )
+        .map_err(app_error)?;
+    let figures = upgrade_figures_inner(connection);
+    connection
+        .execute_batch("DROP VIEW temp.DataIssue")
+        .map_err(app_error)?;
+    figures
+}
+
+fn upgrade_figures_inner(connection: &Connection) -> Result<UpgradeFigures, String> {
+    let mut tables = BTreeMap::new();
+    for table in UPGRADE_TABLES {
+        tables.insert(table, snapshot_table(connection, table).map_err(app_error)?);
+    }
+    let (year, month, day) = UPGRADE_CHECK_DATE;
+    let today = NaiveDate::from_ymd_opt(year, month, day).expect("fixed check date is valid");
+    let clock = dashboard_clock_with_offset(today, 0);
+
+    let inventory_ids = connection
+        .prepare("SELECT id FROM Inventory ORDER BY id")
+        .map_err(app_error)?
+        .query_map([], |row| row.get::<_, String>(0))
+        .map_err(app_error)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(app_error)?;
+
+    let mut inventories = Vec::new();
+    for id in &inventory_ids {
+        inventories.push(json!({
+            "inventory": id,
+            "totalSales": figures::total_sales_amount(connection, id).map_err(app_error)?,
+            "totalPurchases": figures::total_purchases_amount(connection, id).map_err(app_error)?,
+            "totalProfit": figures::total_profit(connection, id).map_err(app_error)?,
+            "dueFromCustomers": figures::due_from_customers(connection, id).map_err(app_error)?,
+            "dueToProviders": figures::due_to_providers(connection, id).map_err(app_error)?,
+            "lowStock": figures::low_stock_products(connection, id, 5.0).map_err(app_error)?,
+            "overdue": figures::all_overdue_payments(connection, id, &clock).map_err(app_error)?,
+            "upcomingCustomers": figures::top_upcoming_paying_customers(connection, id, &clock).map_err(app_error)?,
+            "upcomingProviders": figures::top_upcoming_paying_providers(connection, id, &clock).map_err(app_error)?,
+            "sales": all_sale_pages(connection, id)?,
+            "purchases": all_purchase_pages(connection, id)?,
+            "batches": products::repo::list_batches(connection, id)
+                .map_err(app_error)?
+                .into_iter()
+                .map(list_row_figures)
+                .collect::<Result<Vec<Value>, String>>()?,
+        }));
+    }
+    Ok(UpgradeFigures {
+        tables,
+        figures: json!({ "inventories": inventories }),
+    })
+}
+
+fn all_sale_pages(connection: &Connection, inventory_id: &str) -> Result<Vec<Value>, String> {
+    let mut rows = Vec::new();
+    let mut page = 1;
+    loop {
+        let params = SaleListParams {
+            page,
+            sort: None,
+            direction: None,
+            filter: SaleFilter::default(),
+        };
+        let result =
+            sales::list::list_paginated(connection, inventory_id, &params).map_err(app_error)?;
+        let fetched = result.data.len();
+        for row in result.data {
+            rows.push(list_row_figures(row)?);
+        }
+        if fetched == 0 || rows.len() >= usize::try_from(result.total).unwrap_or(0) {
+            return Ok(rows);
+        }
+        page += 1;
+    }
+}
+
+/// A list row as JSON, without `hasIssue` (spec 010 story 4, T043): a flag about data issues, not a
+/// stored or displayed figure, so the upgrade comparison ignores it.
+fn list_row_figures(row: impl serde::Serialize) -> Result<Value, String> {
+    let mut value = serde_json::to_value(row).map_err(app_error)?;
+    if let Value::Object(fields) = &mut value {
+        fields.remove("hasIssue");
+    }
+    Ok(value)
+}
+
+fn all_purchase_pages(connection: &Connection, inventory_id: &str) -> Result<Vec<Value>, String> {
+    let mut rows = Vec::new();
+    let mut page = 1;
+    loop {
+        let params = PurchaseListParams {
+            page,
+            sort: None,
+            direction: None,
+            filter: PurchaseFilter::default(),
+        };
+        let result = purchases::list::list_paginated(connection, inventory_id, &params)
+            .map_err(app_error)?;
+        let fetched = result.data.len();
+        for row in result.data {
+            rows.push(list_row_figures(row)?);
+        }
+        if fetched == 0 || rows.len() >= usize::try_from(result.total).unwrap_or(0) {
+            return Ok(rows);
+        }
+        page += 1;
+    }
+}
+
+/// Differences between two upgrade snapshots, one readable line each; empty when nothing changed.
+pub fn upgrade_differences(before: &UpgradeFigures, after: &UpgradeFigures) -> Vec<String> {
+    let mut differences = Vec::new();
+    for (table, rows) in &before.tables {
+        let after_rows = after.tables.get(table);
+        let count = rows.len().max(after_rows.map_or(0, Vec::len));
+        for index in 0..count {
+            let before_row = rows.get(index);
+            let after_row = after_rows.and_then(|list| list.get(index));
+            if before_row != after_row {
+                differences.push(format!(
+                    "{table} row {index}: {before_row:?} became {after_row:?}"
+                ));
+            }
+        }
+    }
+    diff_json("figures", &before.figures, &after.figures, &mut differences);
+    differences
+}
+
+fn diff_json(path: &str, before: &Value, after: &Value, out: &mut Vec<String>) {
+    match (before, after) {
+        (Value::Object(left), Value::Object(right)) => {
+            let keys = left.keys().chain(right.keys()).collect::<BTreeSet<_>>();
+            for key in keys {
+                diff_json(
+                    &format!("{path}.{key}"),
+                    left.get(key).unwrap_or(&Value::Null),
+                    right.get(key).unwrap_or(&Value::Null),
+                    out,
+                );
+            }
+        }
+        (Value::Array(left), Value::Array(right)) if left.len() == right.len() => {
+            for (index, (left, right)) in left.iter().zip(right).enumerate() {
+                diff_json(&format!("{path}[{index}]"), left, right, out);
+            }
+        }
+        _ if before != after => out.push(format!("{path}: {before} became {after}")),
+        _ => {}
+    }
 }

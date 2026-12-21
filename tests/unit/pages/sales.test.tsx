@@ -13,6 +13,8 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('@/services/sales.ts', () => api);
 vi.mock('@/components/dialogs/invoice-dialog.tsx', () => ({ default: () => null }));
+const ledger = vi.hoisted(() => ({ getSalePayments: vi.fn() }));
+vi.mock('@/services/ledger.ts', () => ledger);
 vi.mock('@/components/dialogs/sale-dialog.tsx', () => ({
   default: ({ open, onClose, stockError, phoneError }: {
     open: boolean;
@@ -145,6 +147,50 @@ describe('Sales page payment and delete handling', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Record not found'));
     await waitFor(() => expect(api.getAllSalesPaginated).toHaveBeenCalledTimes(2));
+    client.clear();
+  });
+});
+
+describe('Sales needs-attention badge', () => {
+  it.each([
+    ['en', 'Needs attention'],
+    ['ar', 'يحتاج إلى انتباه'],
+  ])('shows the badge in %s only on the sale with an open issue', async (lang, badge) => {
+    await i18n.changeLanguage(lang);
+    api.getAllSalesPaginated.mockResolvedValue({
+      data: [
+        { ...sale, hasIssue: true },
+        { ...sale, id: 'sale-2', customerName: 'Alan Turing', hasIssue: false },
+      ],
+      total: 2,
+    });
+    const client = renderSales();
+
+    expect(within(await getSaleRow()).getByText(badge)).toBeTruthy();
+    const clean = await screen.findByText('Alan Turing').then((name) => name.closest('tr'));
+    if (!clean) throw new Error('Expected sale row');
+    expect(within(clean).queryByText(badge)).toBeNull();
+    client.clear();
+  });
+});
+
+describe('Sales payment history action', () => {
+  it.each([
+    ['en', 'Payments', 'Payment History', 'Payment'],
+    ['ar', 'الدفعات', 'سجل الدفعات', 'دفعة'],
+  ])('opens the payment history in %s from the row action', async (lang, label, title, kind) => {
+    await i18n.changeLanguage(lang);
+    ledger.getSalePayments.mockResolvedValue([{
+      id: 'p1', createdAt: new Date('2026-03-02T10:00:00.000Z'), amount: 600, kind: 'payment', userName: 'Grace',
+    }]);
+    const client = renderSales();
+
+    fireEvent.click(within(await getSaleRow()).getByRole('button', { name: label }));
+    const dialog = await screen.findByRole('dialog', { name: title });
+    expect(ledger.getSalePayments).toHaveBeenCalledWith('sale-1');
+    expect(await within(dialog).findByText('600')).toBeTruthy();
+    expect(within(dialog).getByText(kind)).toBeTruthy();
+    expect(within(dialog).getByText('Grace')).toBeTruthy();
     client.clear();
   });
 });

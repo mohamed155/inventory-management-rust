@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use std::fs;
 
 use inventory_management::db::Db;
+use inventory_management::startup::migrate;
 use rusqlite::Connection;
 
 #[test]
@@ -19,6 +20,10 @@ fn sales_fixture_opens_and_matches_its_golden_manifest() {
     fs::copy(&fixture, &path).expect("copy sales fixture");
     let db = Db::open_existing(&path).expect("fixture opens as a migrated database");
     let connection = Connection::open(&path).expect("fixture copy opens through SQLite");
+    migrate::ensure_bookkeeping(&connection).expect("fixture bookkeeping table");
+    migrate::apply_pending(&connection).expect("pending migrations apply to the fixture copy");
+    common::assert_ledger_consistent(&connection)
+        .expect("ledger invariants hold on the upgraded sales fixture");
     let golden_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
         .join("fixtures")

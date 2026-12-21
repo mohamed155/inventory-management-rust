@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { MemoryRouter } from 'react-router';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { ConfirmProvider } from '@/context/confirm-context.tsx';
@@ -13,6 +14,8 @@ const products = vi.hoisted(() => ({
   deleteProductBatch: vi.fn(),
 }));
 vi.mock('@/services/products.ts', () => products);
+const ledger = vi.hoisted(() => ({ getBatchHistory: vi.fn() }));
+vi.mock('@/services/ledger.ts', () => ledger);
 vi.mock('@/components/dialogs/inventory-dialog.tsx', () => ({
   default: ({ open, onClose }: { open: boolean; onClose: (value?: unknown) => void }) => open ? <div>
     <button onClick={() => onClose({ name: 'New batch', quantity: 3, isExpirable: false })}>Submit create</button>
@@ -45,7 +48,7 @@ function renderInventory(overrides: Record<string, unknown> = {}) {
   });
   Object.assign(products, overrides);
   const queryClient = createAppQueryClient();
-  render(<QueryClientProvider client={queryClient}><ConfirmProvider><Inventory /></ConfirmProvider></QueryClientProvider>);
+  render(<MemoryRouter><QueryClientProvider client={queryClient}><ConfirmProvider><Inventory /></ConfirmProvider></QueryClientProvider></MemoryRouter>);
   return { queryClient };
 }
 
@@ -101,7 +104,7 @@ describe('Inventory expiry labels on resume', () => {
       data: [{ id: 'batch-1', productId: 'product-1', name: 'Milk', description: null, unitPrice: 2, isExpirable: true, inventoryId: 'inventory-1', updatedAt: new Date(), quantity: 2, productionDate: null, expirationDate: new Date(2026, 0, 13), createdAt: new Date(), totalQuantity: 2 }],
     });
     const queryClient = createAppQueryClient();
-    render(<QueryClientProvider client={queryClient}><ConfirmProvider><Inventory /></ConfirmProvider></QueryClientProvider>);
+    render(<MemoryRouter><QueryClientProvider client={queryClient}><ConfirmProvider><Inventory /></ConfirmProvider></QueryClientProvider></MemoryRouter>);
     expect(await screen.findByText(/\(2 days\)/)).toBeTruthy();
 
     vi.setSystemTime(new Date(2026, 0, 11, 12));
@@ -111,6 +114,67 @@ describe('Inventory expiry labels on resume', () => {
     expect(await screen.findByText(/\(1 days\)/)).toBeTruthy();
     expect(screen.queryByText(/\(2 days\)/)).toBeNull();
     expect(products.getAllProductBatchesPaginated).toHaveBeenCalledTimes(1);
+    queryClient.clear();
+  });
+});
+
+const batchRow = (overrides: Record<string, unknown>) => ({
+  id: 'batch-1', productId: 'product-1', name: 'Tea', description: null, unitPrice: 2, isExpirable: false,
+  inventoryId: 'inventory-1', updatedAt: new Date(), quantity: 2, productionDate: null, expirationDate: null,
+  createdAt: new Date(), totalQuantity: 2, ...overrides,
+});
+
+function renderInventoryRows(rows: ReturnType<typeof batchRow>[]) {
+  products.getAllProductBatchesPaginated.mockResolvedValue({ total: rows.length, data: rows });
+  const queryClient = createAppQueryClient();
+  render(<MemoryRouter><QueryClientProvider client={queryClient}><ConfirmProvider><Inventory /></ConfirmProvider></QueryClientProvider></MemoryRouter>);
+  return queryClient;
+}
+
+async function rowContaining(text: string) {
+  await waitFor(() => expect(screen.getAllByRole('row').some((row) => row.textContent?.includes(text))).toBe(true));
+  return screen.getAllByRole('row').find((row) => row.textContent?.includes(text)) as HTMLElement;
+}
+
+describe('Inventory needs-attention badge', () => {
+  it.each([
+    ['en', 'Needs attention'],
+    ['ar', 'يحتاج إلى انتباه'],
+  ])('shows the badge in %s only on the batch row with an open issue', async (lang, badge) => {
+    await i18n.changeLanguage(lang);
+    const queryClient = renderInventoryRows([
+      batchRow({ id: 'batch-1', name: 'Tea', hasIssue: true }),
+      batchRow({ id: 'batch-2', name: 'Milk', hasIssue: false }),
+    ]);
+
+    expect(within(await rowContaining('Tea')).getByText(badge)).toBeTruthy();
+    expect(within(await rowContaining('Milk')).queryByText(badge)).toBeNull();
+    queryClient.clear();
+  });
+});
+
+describe('Inventory batch history action', () => {
+  beforeEach(() => {
+    ledger.getBatchHistory.mockReset();
+  });
+
+  it.each([
+    ['en', 'History', 'Batch History', 'Resulting quantity: 6', 'Stock correction'],
+    ['ar', 'السجل', 'سجل الدفعة', 'الكمية بعد الحركة: 6', 'تصحيح المخزون'],
+  ])('opens the batch history in %s from the row action', async (lang, historyLabel, title, resulting, movementType) => {
+    await i18n.changeLanguage(lang);
+    ledger.getBatchHistory.mockResolvedValue([{
+      id: 'm1', createdAt: new Date('2026-03-01T09:00:00.000Z'), type: 'stock_correction', change: -4,
+      resultingQuantity: 6, userName: 'Ada', note: null, saleId: null, purchaseId: null, reference: null,
+      beforeUpgrade: false,
+    }]);
+    const queryClient = renderInventoryRows([batchRow({ id: 'batch-1', name: 'Tea' })]);
+
+    fireEvent.click(within(await rowContaining('Tea')).getByRole('button', { name: historyLabel }));
+    const dialog = await screen.findByRole('dialog', { name: title });
+    expect(ledger.getBatchHistory).toHaveBeenCalledWith('batch-1');
+    expect(await within(dialog).findByText(resulting)).toBeTruthy();
+    expect(within(dialog).getByText(movementType)).toBeTruthy();
     queryClient.clear();
   });
 });

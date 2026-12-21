@@ -53,6 +53,8 @@ pub struct SaleRow {
     pub total_cost: f64,
     pub remaining_cost: f64,
     pub status: SaleStatus,
+    /// Whether the sale has an open data issue (spec 010, T043).
+    pub has_issue: bool,
 }
 
 /// Allowed sale list sort columns.
@@ -120,10 +122,11 @@ pub struct SaleInput {
     pub products: Vec<SaleLineInput>,
 }
 
-/// Payment amount and new due date.
+/// Payment amount, the user recording it (spec 010 R10), and new due date.
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize, Type)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub struct SalePaymentInput {
+    pub user_id: String,
     pub amount: f64,
     pub pay_due_date: String,
 }

@@ -47,7 +47,9 @@ function InventoryDialog({
 }: {
   product?: Partial<Product & ProductBatch>;
   open: boolean;
-  onClose?: (product?: Partial<Product & ProductBatch>) => void;
+  onClose?: (
+    product?: Partial<Product & ProductBatch> & { note?: string | null },
+  ) => void;
 }) {
   const { t } = useTranslation();
   const { confirm } = useConfirm();
@@ -76,6 +78,10 @@ function InventoryDialog({
           isExpirable: z.boolean(),
           productionDate: z.date().optional(),
           expirationDate: z.date().optional(),
+          note: z
+            .string()
+            .max(500, t('Note must be 500 characters or fewer'))
+            .optional(),
         })
         .refine((data) => !data.isExpirable || !!data.productionDate, {
           message: t('Production Date is required'),
@@ -110,6 +116,7 @@ function InventoryDialog({
       isExpirable: true,
       productionDate: undefined,
       expirationDate: undefined,
+      note: '',
     },
   });
 
@@ -136,10 +143,14 @@ function InventoryDialog({
       isExpirable: product ? (product.isExpirable ?? true) : true,
       productionDate: product ? product.productionDate ?? undefined : undefined,
       expirationDate: product ? product.expirationDate ?? undefined : undefined,
+      note: '',
     });
   }, [status, form, product]);
 
   const isExpirable = form.watch('isExpirable');
+  // The note is asked for only when an existing batch's quantity is changed (story 1, AC6).
+  const quantity = form.watch('quantity');
+  const quantityChanged = !!product && quantity !== product.quantity;
 
   const onSubmit = async () => {
     if (onClose) {
@@ -296,6 +307,26 @@ function InventoryDialog({
                 </Field>
               )}
             />
+            {quantityChanged && (
+              <Controller
+                name="note"
+                control={form.control}
+                render={({ field, fieldState }) => (
+                  <Field data-invalid={fieldState.invalid}>
+                    <FieldLabel>{t('Correction note (optional)')}</FieldLabel>
+                    <Input
+                      {...field}
+                      value={field.value ?? ''}
+                      aria-invalid={fieldState.invalid}
+                      autoComplete="off"
+                    />
+                    <Activity mode={fieldState.invalid ? 'visible' : 'hidden'}>
+                      <FieldError errors={[fieldState.error]} />
+                    </Activity>
+                  </Field>
+                )}
+              />
+            )}
             <Controller
               name="isExpirable"
               control={form.control}

@@ -119,6 +119,7 @@ pub fn run(db_path: &Path) -> Result<SmokeReport, SmokeError> {
         "create_customer",
     )?;
     steps.push("create_customer".to_owned());
+    let customer_id = customer.id.clone();
 
     let purchase = step(
         purchases::write::create(
@@ -174,12 +175,12 @@ pub fn run(db_path: &Path) -> Result<SmokeReport, SmokeError> {
             &connection,
             &inventory.id,
             &SaleInput {
-                user_id: user.id,
+                user_id: user.id.clone(),
                 paid_amount: 0.0,
                 discount: Some(0.0),
                 date: timestamp.clone(),
                 pay_due_date: timestamp.clone(),
-                customer_id: Some(customer.id),
+                customer_id: Some(customer_id.clone()),
                 customer_firstname: None,
                 customer_lastname: None,
                 customer_phone: None,
@@ -199,6 +200,7 @@ pub fn run(db_path: &Path) -> Result<SmokeReport, SmokeError> {
             &connection,
             &sale.id,
             &SalePaymentInput {
+                user_id: user.id.clone(),
                 amount: 2.0,
                 pay_due_date: timestamp.clone(),
             },
@@ -225,7 +227,53 @@ pub fn run(db_path: &Path) -> Result<SmokeReport, SmokeError> {
     if sale_total != 10.0 || sale_paid != 2.0 {
         return Err(fail("verify_totals"));
     }
-    step(sales::write::delete(&connection, &sale.id), "delete_sale")?;
+    // An edit that changes the paid amount records one correction payment; the earlier payment stays.
+    step(
+        sales::write::update_with_items(
+            &connection,
+            &inventory.id,
+            &sale.id,
+            &SaleInput {
+                user_id: user.id.clone(),
+                paid_amount: 4.0,
+                discount: Some(0.0),
+                date: timestamp.clone(),
+                pay_due_date: timestamp.clone(),
+                customer_id: Some(customer_id.clone()),
+                customer_firstname: None,
+                customer_lastname: None,
+                customer_phone: None,
+                customer_address: None,
+                products: vec![SaleLineInput {
+                    id: product_id.clone(),
+                    quantity: 2,
+                    unit_price: 5.0,
+                }],
+            },
+        ),
+        "record_correction",
+    )?;
+    steps.push("record_correction".to_owned());
+    let (paid, ledger_cents, corrections): (f64, i64, i64) = step(
+        connection.query_row(
+            "SELECT s.paidAmount, \
+                COALESCE((SELECT SUM(p.amountCents) FROM Payment p WHERE p.saleId = s.id), 0), \
+                COALESCE((SELECT COUNT(*) FROM Payment p WHERE p.saleId = s.id AND p.kind = 'correction'), 0) \
+             FROM Sale s WHERE s.id = ?1",
+            [&sale.id],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        ),
+        "verify_payments",
+    )?;
+    // The paid amount is the sum of the payment records: 2.00 payment plus 2.00 correction.
+    if paid != 4.0 || ledger_cents != 400 || corrections != 1 {
+        return Err(fail("verify_payments"));
+    }
+    steps.push("verify_payments".to_owned());
+    step(
+        sales::write::delete(&connection, &sale.id, &user.id),
+        "delete_sale",
+    )?;
     steps.push("delete_sale".to_owned());
 
     let stock: i64 = step(

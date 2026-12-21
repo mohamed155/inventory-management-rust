@@ -155,7 +155,12 @@ fn only_database_internal_and_busy_errors_are_reported() {
             | ErrorCode::BackupDamaged
             | ErrorCode::BackupTooNew
             | ErrorCode::BackupWriteFailed
-            | ErrorCode::RestoreFailed => false,
+            | ErrorCode::RestoreFailed
+            | ErrorCode::ProductInUse
+            | ErrorCode::PaidExceedsTotal
+            | ErrorCode::PaidBelowZero
+            | ErrorCode::InvalidPaymentAmount
+            | ErrorCode::IssueNotAcknowledgeable => false,
         }
     }
 
@@ -189,6 +194,11 @@ fn only_database_internal_and_busy_errors_are_reported() {
         ErrorCode::BackupTooNew,
         ErrorCode::BackupWriteFailed,
         ErrorCode::RestoreFailed,
+        ErrorCode::ProductInUse,
+        ErrorCode::PaidExceedsTotal,
+        ErrorCode::PaidBelowZero,
+        ErrorCode::InvalidPaymentAmount,
+        ErrorCode::IssueNotAcknowledgeable,
         ErrorCode::Internal,
     ] {
         assert_eq!(code.is_reported(), expected_reported(code), "{code:?}");

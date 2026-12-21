@@ -14,11 +14,14 @@ import { toast } from 'sonner';
 import DataTable from '@/components/data-table.tsx';
 import InvoiceDialog from '@/components/dialogs/invoice-dialog.tsx';
 import PurchaseDialog from '@/components/dialogs/purchase-dialog.tsx';
+import PaymentHistoryDialog from '@/components/dialogs/payment-history-dialog.tsx';
 import UpdatePaymentDialog from '@/components/dialogs/update-payment-dialog.tsx';
 import { Badge } from '@/components/ui/badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { useConfirm } from '@/context/confirm-context.tsx';
 import { formatDate } from '@/lib/format-date.ts';
+import { hasOpenIssue } from '@/lib/ledger-labels.ts';
+import { getPurchasePayments } from '@/services/ledger.ts';
 import type {
   PurchaseEditData,
   PurchaseFormData,
@@ -46,6 +49,13 @@ function Purchases() {
   const { confirm } = useConfirm();
   const location = useLocation();
   const queryClient = useQueryClient();
+  // The record whose payment history is open (spec 010, story 5).
+  const [paymentHistoryId, setPaymentHistoryId] = useState<string | undefined>(undefined);
+  const { data: paymentRecords } = useQuery({
+    queryKey: ['purchase-payments', paymentHistoryId],
+    queryFn: () => getPurchasePayments(paymentHistoryId ?? ''),
+    enabled: !!paymentHistoryId,
+  });
   const [purchaseDialogOpen, setPurchaseDialogOpen] = useState<boolean>(false);
   const [editPurchase, setEditPurchase] = useState<PurchaseEditData>();
   const [purchaseStockError, setPurchaseStockError] = useState<{
@@ -232,9 +242,14 @@ function Purchases() {
         cell: (info) => {
           const isPaid = info.row.original.status === 'paid';
           return (
-            <Badge variant={isPaid ? 'default' : 'secondary'}>
-              {isPaid ? t('Paid') : t('Partial')}
-            </Badge>
+            <span className="flex flex-wrap items-center gap-2">
+              <Badge variant={isPaid ? 'default' : 'secondary'}>
+                {isPaid ? t('Paid') : t('Partial')}
+              </Badge>
+              {hasOpenIssue(info.row.original) && (
+                <Badge variant="destructive">{t('Needs attention')}</Badge>
+              )}
+            </span>
           );
         },
         meta: {
@@ -269,6 +284,12 @@ function Purchases() {
               onClick={() => performDeletePurchase(info.getValue() as string)}
             >
               <Trash2 className="text-red-600" />
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => setPaymentHistoryId(info.row.original.id)}
+            >
+              {t('Payments')}
             </Button>
           </div>
         ),
@@ -379,6 +400,11 @@ function Purchases() {
           onClose={handleUpdatePayment}
         />
       </Activity>
+      <PaymentHistoryDialog
+        open={!!paymentHistoryId}
+        payments={paymentRecords ?? []}
+        onClose={() => setPaymentHistoryId(undefined)}
+      />
       <div className="flex justify-between items-center mb-4">
         <h2 className="text-xl font-semibold pb-2">{t('Purchases')}</h2>
         <div className="flex items-center gap-2">

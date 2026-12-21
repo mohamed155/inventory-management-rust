@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BackendError } from '../../../src/lib/backend-errors.ts';
+import { useCurrentUserStore } from '../../../src/store/user.store.ts';
 import { useInventoryStore } from '../../../src/store/inventory.store.ts';
 import { stubBackend } from '../../setup/backend.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
   useInventoryStore.setState({ activeInventoryId: null });
+  useCurrentUserStore.setState({ currentUser: null });
 });
 
 describe('purchases service', () => {
@@ -110,7 +112,7 @@ describe('purchases service', () => {
     expect(result.updatedAt).toBeInstanceOf(Date);
   });
 
-  it('sends only the payment amount and an ISO due date, then hydrates the purchase', async () => {
+  it('sends the payment amount, the acting user and an ISO due date, then hydrates the purchase', async () => {
     const purchase = {
       id: 'pur-1', userId: 'u1', providerId: 'p1', inventoryId: 'inv1',
       paidAmount: 20, discount: 0, date: '2026-01-01T00:00:00.000Z',
@@ -120,6 +122,7 @@ describe('purchases service', () => {
     const mock = stubBackend({
       updatePurchase: vi.fn().mockResolvedValue({ success: true, data: purchase }),
     });
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as any });
     const { updatePurchase } = await import('../../../src/services/purchases.ts');
 
     const result = await updatePurchase('pur-1', {
@@ -129,6 +132,7 @@ describe('purchases service', () => {
     } as any);
 
     expect(mock.updatePurchase).toHaveBeenCalledWith('pur-1', {
+      userId: 'user-1',
       amount: 5,
       payDueDate: '2026-02-01T00:00:00.000Z',
     });
@@ -193,11 +197,12 @@ describe('purchases service', () => {
 
   it('deletePurchase delegates with the id', async () => {
     const mock = stubBackend();
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as any });
     const { deletePurchase } = await import(
       '../../../src/services/purchases.ts'
     );
     await deletePurchase('pur-del');
-    expect(mock.deletePurchase).toHaveBeenCalledWith('pur-del');
+    expect(mock.deletePurchase).toHaveBeenCalledWith('pur-del', 'user-1');
   });
 
   it('getAllPurchaseItems delegates with purchaseId', async () => {
@@ -244,7 +249,7 @@ describe('purchases service', () => {
     }) });
     const { deletePurchase } = await import('../../../src/services/purchases.ts');
     const result = await deletePurchase('pur-1');
-    expect(mock.deletePurchase).toHaveBeenCalledWith('pur-1');
+    expect(mock.deletePurchase).toHaveBeenCalledWith('pur-1', '');
     expect(result.date).toBeInstanceOf(Date);
     expect(result.payDueDate).toBeInstanceOf(Date);
   });

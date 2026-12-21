@@ -48,6 +48,8 @@ pub struct StockRow {
     pub production_date: Option<String>,
     pub expiration_date: Option<String>,
     pub created_at: String,
+    /// Whether the batch has an open data issue (spec 010, T043).
+    pub has_issue: bool,
     pub total_quantity: i32,
 }
 
@@ -127,4 +129,8 @@ pub struct ProductBatchInput {
     pub quantity: i32,
     pub production_date: Option<String>,
     pub expiration_date: Option<String>,
+    /// The user who makes the change (research R10); an unknown user is `NOT_FOUND`.
+    pub user_id: String,
+    /// Optional note for a quantity change, saved with the stock correction (FR-014).
+    pub note: Option<String>,
 }

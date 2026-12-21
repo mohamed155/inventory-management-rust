@@ -76,9 +76,13 @@ pub async fn update_product_batch(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_product_batch(db: State<'_, Db>, id: String) -> Result<ProductBatch, AppError> {
+pub async fn delete_product_batch(
+    db: State<'_, Db>,
+    id: String,
+    user_id: String,
+) -> Result<ProductBatch, AppError> {
     db.run("delete_product_batch", move |connection| {
-        repo::delete(connection, &id)
+        repo::delete(connection, &id, &user_id)
     })
     .await
 }

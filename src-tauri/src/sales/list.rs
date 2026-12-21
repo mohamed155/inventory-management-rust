@@ -51,6 +51,7 @@ struct SaleRecord {
     total_cost: f64,
     remaining_cost: f64,
     status: SaleStatus,
+    has_issue: bool,
 }
 
 struct PageQuery {
@@ -228,13 +229,15 @@ fn read_sale(row: &Row<'_>) -> rusqlite::Result<SaleRecord> {
         total_cost: row.get(12)?,
         remaining_cost: row.get(13)?,
         status,
+        has_issue: row.get(15)?,
     })
 }
 
 fn sale_select(derived: DerivedValueSql) -> String {
     format!(
-        "SELECT s.id, s.userId, s.customerId, s.inventoryId, s.paidAmount, s.discount, s.date, s.payDueDate, s.createdAt, s.updatedAt, {} AS itemsCount, {} AS gross, {} AS totalCost, {} AS remainingCost, {} AS status ",
-        derived.items_count, derived.gross, derived.total_cost, derived.remaining_cost, derived.status
+        "SELECT s.id, s.userId, s.customerId, s.inventoryId, s.paidAmount, s.discount, s.date, s.payDueDate, s.createdAt, s.updatedAt, {} AS itemsCount, {} AS gross, {} AS totalCost, {} AS remainingCost, {} AS status, {} AS hasIssue ",
+        derived.items_count, derived.gross, derived.total_cost, derived.remaining_cost, derived.status,
+        crate::ledger::issues::has_open_issue_sql("s.id")
     )
 }
 
@@ -387,6 +390,7 @@ pub fn list_paginated(
                 total_cost: record.total_cost,
                 remaining_cost: record.remaining_cost,
                 status: record.status,
+                has_issue: record.has_issue,
             })
         })
         .collect::<Result<Vec<_>, AppError>>()?;

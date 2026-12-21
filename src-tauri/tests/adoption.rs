@@ -24,6 +24,59 @@ fn prefixed_files(directory: &Path, prefix: &str) -> Vec<PathBuf> {
         .collect()
 }
 
+/// Rows of the given tables, one sorted line per row, so that adoption can be checked without
+/// depending on the newest schema: tables added by later migrations are simply not listed.
+fn rows_of_tables(path: &Path, tables: &[String]) -> Vec<String> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .expect("open database read-only");
+    let mut rows = Vec::new();
+    for table in tables {
+        let mut statement = connection
+            .prepare(&format!("SELECT * FROM \"{table}\""))
+            .expect("prepare table read");
+        let column_count = statement.column_count();
+        let table_rows = statement
+            .query_map([], |row| {
+                let values = (0..column_count)
+                    .map(|index| row.get::<_, rusqlite::types::Value>(index))
+                    .collect::<rusqlite::Result<Vec<_>>>()?;
+                Ok(format!("{table}: {values:?}"))
+            })
+            .expect("read table rows")
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .expect("collect table rows");
+        rows.extend(table_rows);
+    }
+    rows.sort();
+    rows
+}
+
+fn table_names(path: &Path) -> Vec<String> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .expect("open database read-only");
+    let mut statement = connection
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> '_applied_migrations' ORDER BY name")
+        .expect("prepare table list");
+    let names = statement
+        .query_map([], |row| row.get::<_, String>(0))
+        .expect("list tables")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("collect tables");
+    names
+}
+
+/// One applied migration per folder in `src-tauri/migrations`, so the count moves with new migrations.
+fn migration_folder_count() -> i64 {
+    let migrations = Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    fs::read_dir(migrations)
+        .expect("read migrations folder")
+        .filter_map(Result::ok)
+        .filter(|entry| entry.path().is_dir())
+        .count()
+        .try_into()
+        .expect("migration count fits in i64")
+}
+
 fn copy_fixture_to(source_name: &str, destination: &Path) {
     let source = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests")
@@ -38,6 +91,8 @@ fn adoption_backup_precedes_writes_and_is_not_repeated() {
     let database = directory.join("app.db");
     copy_fixture_to("electron-latest.db", &database);
     let original_dump = common::dump(&database).expect("source dump");
+    let original_tables = table_names(&database);
+    let original_rows = rows_of_tables(&database, &original_tables);
 
     drop(run_with_paths(&database, None).expect("adopt latest fixture"));
     let adoption_backups = prefixed_files(&directory, "app.db.backup-adoption-");
@@ -54,9 +109,12 @@ fn adoption_backup_precedes_writes_and_is_not_repeated() {
         "ok"
     );
     assert!(directory.join("app.db.adopted").exists());
+    // Adoption migrates the database, so its full dump gains the newer tables and triggers. The rows
+    // of every table that the fixture already had must be exactly the same.
     assert_eq!(
-        common::dump(&database).expect("adopted dump"),
-        original_dump
+        rows_of_tables(&database, &original_tables),
+        original_rows,
+        "adoption must not change existing rows"
     );
 
     drop(run_with_paths(&database, None).expect("repeat startup"));
@@ -88,7 +146,7 @@ fn adoption_backup_of_pre_multi_database_precedes_bookkeeping_and_migrations() {
             row.get(0)
         })
         .expect("migration count");
-    assert_eq!(migration_count, 14);
+    assert_eq!(migration_count, migration_folder_count());
     let purchase_has_inventory_id: i64 = connection
         .query_row(
             "SELECT count(*) FROM pragma_table_info('Purchase') WHERE name = 'inventoryId'",
@@ -312,7 +370,7 @@ fn failure_to_prune_old_premigration_backup_does_not_stop_startup() {
             row.get(0)
         })
         .expect("migration count");
-    assert_eq!(migration_count, 14);
+    assert_eq!(migration_count, migration_folder_count());
     assert!(undeletable.is_dir());
     let warning_log = fs::read_to_string(directory.join("inventory-management.log"))
         .expect("read prune warning log");

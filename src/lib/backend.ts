@@ -47,6 +47,9 @@ import type {
   StockRow_Serialize as StockRowDto,
   UserUpdate,
   UpcomingPayment_Serialize as UpcomingPaymentDto,
+  BatchMovement_Serialize as BatchMovementDto,
+  DataIssue_Serialize as DataIssueDto,
+  PaymentRecord_Serialize as PaymentRecordDto,
 } from './bindings.ts';
 export type {
   AdminCredentials,
@@ -97,6 +100,9 @@ export type {
   StockRow_Serialize as StockRowDto,
   UserUpdate,
   UpcomingPayment_Serialize as UpcomingPaymentDto,
+  BatchMovement_Serialize as BatchMovementDto,
+  DataIssue_Serialize as DataIssueDto,
+  PaymentRecord_Serialize as PaymentRecordDto,
 } from './bindings.ts';
 export type { SaleSort } from './bindings.ts';
 export type Inventory = Omit<InventoryBinding, 'createdAt' | 'updatedAt'> & {
@@ -268,7 +274,23 @@ export interface BackendApi {
   ) => Promise<IpcResponse<ProductBatchDto>>;
   deleteProductBatch: (
     id: string,
+    userId: string,
   ) => Promise<IpcResponse<ProductBatchDto>>;
+
+  // stock and payment history, needs attention (spec 010)
+  getBatchHistory: (batchId: string) => Promise<IpcResponse<BatchMovementDto[]>>;
+  getSalePayments: (saleId: string) => Promise<IpcResponse<PaymentRecordDto[]>>;
+  getPurchasePayments: (
+    purchaseId: string,
+  ) => Promise<IpcResponse<PaymentRecordDto[]>>;
+  listDataIssues: (
+    inventoryId: string,
+    userId: string,
+  ) => Promise<IpcResponse<DataIssueDto[]>>;
+  acknowledgeDataIssue: (
+    id: string,
+    userId: string,
+  ) => Promise<IpcResponse<DataIssueDto>>;
 
   // customer actions
   getAllCustomersPaginated: (
@@ -326,7 +348,7 @@ export interface BackendApi {
     id: string,
     purchase: PurchaseInput,
   ) => Promise<IpcResponse<PurchaseDto>>;
-  deletePurchase: (id: string) => Promise<IpcResponse<PurchaseDto>>;
+  deletePurchase: (id: string, userId: string) => Promise<IpcResponse<PurchaseDto>>;
   getAllPurchaseItems: (
     purchaseId: string,
   ) => Promise<IpcResponse<PurchaseItemRowDto[]>>;
@@ -357,7 +379,7 @@ export interface BackendApi {
     id: string,
     sale: SaleInput,
   ) => Promise<IpcResponse<SaleDto>>;
-  deleteSale: (id: string) => Promise<IpcResponse<SaleDto>>;
+  deleteSale: (id: string, userId: string) => Promise<IpcResponse<SaleDto>>;
   getAllSaleItems: (saleId: string) => Promise<IpcResponse<SaleItemRowDto[]>>;
   getSalesByCustomerId: (
     inventoryId: string,
@@ -596,8 +618,16 @@ export const backend: BackendApi = {
     wrapCommandResult(commands.createProductBatch(inventoryId, input)),
   updateProductBatch: (id, input) =>
     wrapCommandResult(commands.updateProductBatch(id, input)),
-  deleteProductBatch: (id) =>
-    wrapCommandResult(commands.deleteProductBatch(id)),
+  deleteProductBatch: (id, userId) =>
+    wrapCommandResult(commands.deleteProductBatch(id, userId)),
+  getBatchHistory: (batchId) => wrapCommandResult(commands.getBatchHistory(batchId)),
+  getSalePayments: (saleId) => wrapCommandResult(commands.getSalePayments(saleId)),
+  getPurchasePayments: (purchaseId) =>
+    wrapCommandResult(commands.getPurchasePayments(purchaseId)),
+  listDataIssues: (inventoryId, userId) =>
+    wrapCommandResult(commands.listDataIssues(inventoryId, userId)),
+  acknowledgeDataIssue: (id, userId) =>
+    wrapCommandResult(commands.acknowledgeDataIssue(id, userId)),
   getAllCustomersPaginated: (inventoryId, params) =>
     wrapCommandResult(commands.getCustomersPaginated(inventoryId, params)),
   getAllCustomers: (inventoryId) =>
@@ -629,7 +659,8 @@ export const backend: BackendApi = {
     wrapCommandResult(commands.updatePurchase(id, payment)),
   updatePurchaseWithItems: (inventoryId, id, purchase) =>
     wrapCommandResult(commands.updatePurchaseWithItems(inventoryId, id, purchase)),
-  deletePurchase: (id) => wrapCommandResult(commands.deletePurchase(id)),
+  deletePurchase: (id, userId) =>
+    wrapCommandResult(commands.deletePurchase(id, userId)),
   getAllPurchaseItems: (purchaseId) =>
     wrapCommandResult(commands.getPurchaseItems(purchaseId)),
   getPurchasesByProviderId: (inventoryId, providerId) =>
@@ -644,7 +675,7 @@ export const backend: BackendApi = {
     wrapCommandResult(commands.updateSale(id, payment)),
   updateSaleWithItems: (inventoryId, id, sale) =>
     wrapCommandResult(commands.updateSaleWithItems(inventoryId, id, sale)),
-  deleteSale: (id) => wrapCommandResult(commands.deleteSale(id)),
+  deleteSale: (id, userId) => wrapCommandResult(commands.deleteSale(id, userId)),
   getAllSaleItems: (saleId) =>
     wrapCommandResult(commands.getSaleItems(saleId)),
   getSalesByCustomerId: (inventoryId, customerId) =>

@@ -35,6 +35,11 @@ pub enum ErrorCode {
     DbBusy,
     Database,
     InvalidDashboardSetting,
+    ProductInUse,
+    PaidExceedsTotal,
+    PaidBelowZero,
+    InvalidPaymentAmount,
+    IssueNotAcknowledgeable,
     Internal,
 }
 
@@ -72,7 +77,12 @@ impl ErrorCode {
             | Self::BackupTooNew
             | Self::BackupWriteFailed
             | Self::RestoreFailed
-            | Self::InvalidDashboardSetting => false,
+            | Self::InvalidDashboardSetting
+            | Self::ProductInUse
+            | Self::PaidExceedsTotal
+            | Self::PaidBelowZero
+            | Self::InvalidPaymentAmount
+            | Self::IssueNotAcknowledgeable => false,
         }
     }
 }
@@ -124,9 +134,26 @@ impl AppError {
     }
 }
 
+/// Maps a SQLite trigger abort (`RAISE(ABORT, '<CODE>')`) to the error code it stands for.
+fn trigger_code(error: &SqliteError) -> Option<ErrorCode> {
+    let SqliteError::SqliteFailure(failure, Some(message)) = error else {
+        return None;
+    };
+    if failure.extended_code != rusqlite::ffi::SQLITE_CONSTRAINT_TRIGGER {
+        return None;
+    }
+    match message.as_str() {
+        "NEGATIVE_STOCK" => Some(ErrorCode::InsufficientStock),
+        "BATCH_IN_USE" => Some(ErrorCode::BatchInUse),
+        "PRODUCT_IN_USE" => Some(ErrorCode::ProductInUse),
+        "IMMUTABLE" => Some(ErrorCode::Internal),
+        _ => None,
+    }
+}
+
 impl From<SqliteError> for AppError {
     fn from(error: SqliteError) -> Self {
-        let code = match &error {
+        let fallback = match &error {
             SqliteError::SqliteFailure(failure, _)
                 if matches!(
                     failure.code,
@@ -137,6 +164,7 @@ impl From<SqliteError> for AppError {
             }
             _ => ErrorCode::Database,
         };
+        let code = trigger_code(&error).unwrap_or(fallback);
 
         let full_detail = error.to_string();
         let detail = match code {
@@ -163,6 +191,72 @@ impl From<SqliteErrorCode> for ErrorCode {
         match code {
             SqliteErrorCode::DatabaseBusy | SqliteErrorCode::DatabaseLocked => Self::DbBusy,
             _ => Self::Database,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rusqlite::Connection;
+
+    /// Runs an insert that a `RAISE(ABORT, '<message>')` trigger rejects, and returns the SQLite error.
+    fn trigger_error(message: &str) -> SqliteError {
+        let connection = Connection::open_in_memory().expect("open in-memory database");
+        connection
+            .execute_batch(&format!(
+                "CREATE TABLE t (x INTEGER);
+                 CREATE TRIGGER t_abort BEFORE INSERT ON t
+                 BEGIN SELECT RAISE(ABORT, '{message}'); END;"
+            ))
+            .expect("create trigger");
+        connection
+            .execute("INSERT INTO t (x) VALUES (1)", [])
+            .expect_err("trigger must abort the insert")
+    }
+
+    #[test]
+    fn trigger_aborts_map_to_their_error_codes() {
+        let cases = [
+            ("NEGATIVE_STOCK", ErrorCode::InsufficientStock),
+            ("BATCH_IN_USE", ErrorCode::BatchInUse),
+            ("PRODUCT_IN_USE", ErrorCode::ProductInUse),
+            ("IMMUTABLE", ErrorCode::Internal),
+        ];
+        for (message, expected) in cases {
+            let app_error = AppError::from(trigger_error(message));
+            assert_eq!(app_error.code, expected, "trigger message {message}");
+            assert_eq!(
+                app_error.internal_detail(),
+                Some(message),
+                "trigger message {message} keeps its private cause"
+            );
+        }
+    }
+
+    #[test]
+    fn unknown_trigger_message_stays_a_database_error() {
+        let app_error = AppError::from(trigger_error("SOMETHING_ELSE"));
+        assert_eq!(app_error.code, ErrorCode::Database);
+    }
+
+    #[test]
+    fn immutable_trigger_abort_is_reported_as_internal() {
+        let app_error = AppError::from(trigger_error("IMMUTABLE"));
+        assert!(app_error.code.is_reported());
+        assert_eq!(app_error.detail, None);
+    }
+
+    #[test]
+    fn new_payment_and_product_codes_are_not_reported() {
+        for code in [
+            ErrorCode::ProductInUse,
+            ErrorCode::PaidExceedsTotal,
+            ErrorCode::PaidBelowZero,
+            ErrorCode::InvalidPaymentAmount,
+            ErrorCode::IssueNotAcknowledgeable,
+        ] {
+            assert!(!code.is_reported(), "{code:?} is an expected outcome");
         }
     }
 }
