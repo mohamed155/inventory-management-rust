@@ -521,6 +521,7 @@ pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Sale, 
         .query_row("SELECT 1 FROM Sale WHERE id=?1", [id], |_| Ok(()))
         .optional()?
         .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    require_admin_when_flagged(&transaction, &actor, id)?;
     let batch_totals = transaction.prepare(
         "SELECT batchId, SUM(quantity) FROM SaleItem WHERE saleId=?1 GROUP BY batchId ORDER BY MIN(rowid)",
     )?.query_map([id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?

@@ -846,6 +846,7 @@ fn delete_in_transaction(
         return Err(AppError::new(ErrorCode::NotFound));
     }
     let actor = ledger::acting_user(transaction, user_id)?;
+    require_admin_when_flagged(transaction, &actor, purchase_id)?;
 
     let batches = transaction
         .prepare(

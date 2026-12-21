@@ -847,3 +847,51 @@ fn story_5_before_upgrade_payments_keep_their_kind_and_the_history_reads_the_sal
         "the payment history must read through the sale index: {plan}"
     );
 }
+
+#[test]
+fn story_2_a_flagged_sale_or_purchase_can_only_be_deleted_by_an_admin() {
+    let (_guard, connection) = database();
+    let sale = sale_write::create(
+        &connection,
+        INVENTORY,
+        &sale_input(OWNER, 600.0, 10, 100.0, None),
+    )
+    .expect("sale");
+    let purchase = purchase_write::create(
+        &connection,
+        INVENTORY,
+        &purchase_input(OWNER, 600.0, 10, 100.0),
+    )
+    .expect("purchase");
+    connection
+        .execute(
+            "INSERT INTO DataIssue (id, inventoryId, kind, saleId, detail, detectedAt) VALUES ('issue-sale', ?1, 'rounded', ?2, '600.004', ?3)",
+            params![INVENTORY, sale.id, NOW],
+        )
+        .expect("sale issue");
+    connection
+        .execute(
+            "INSERT INTO DataIssue (id, inventoryId, kind, purchaseId, detail, detectedAt) VALUES ('issue-purchase', ?1, 'rounded', ?2, '600.004', ?3)",
+            params![INVENTORY, purchase.id, NOW],
+        )
+        .expect("purchase issue");
+    let before = snapshot(&connection);
+
+    assert_eq!(
+        code(sale_write::delete(&connection, &sale.id, CLERK)),
+        ErrorCode::NotAdmin
+    );
+    assert_eq!(
+        code(purchase_write::delete(&connection, &purchase.id, CLERK)),
+        ErrorCode::NotAdmin
+    );
+    assert!(
+        snapshot(&connection) == before,
+        "refused deletes changed nothing"
+    );
+
+    sale_write::delete(&connection, &sale.id, OWNER).expect("an admin deletes the flagged sale");
+    purchase_write::delete(&connection, &purchase.id, OWNER)
+        .expect("an admin deletes the flagged purchase");
+    consistent(&connection);
+}
