@@ -1,6 +1,7 @@
 //! Startup consistency check (spec 010, research R9). It runs after the window is shown and changes
 //! no data except adding open `mismatch` issues. The partial unique index on `DataIssue` makes a
-//! second run add nothing for a record that is still open.
+//! second run add nothing for a record that is still open, and an acknowledged mismatch is not
+//! raised again while its stored and expected values stay the same.
 
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
@@ -108,15 +109,24 @@ fn insert_mismatch(
         Target::Sale(id) => (None, Some(id), None),
         Target::Purchase(id) => (None, None, Some(id)),
     };
+    let detail = format!("stored {stored}, records add up to {expected}");
+    // An admin's acknowledgement of these exact values is kept: the same disagreement is not raised
+    // again at the next start. Different values are a new disagreement and open a new issue.
     transaction.execute(
-        "INSERT OR IGNORE INTO DataIssue (id, inventoryId, kind, batchId, saleId, purchaseId, detail, detectedAt) VALUES (?1, ?2, 'mismatch', ?3, ?4, ?5, ?6, ?7)",
+        "INSERT OR IGNORE INTO DataIssue (id, inventoryId, kind, batchId, saleId, purchaseId, detail, detectedAt)
+         SELECT ?1, ?2, 'mismatch', ?3, ?4, ?5, ?6, ?7
+         WHERE NOT EXISTS (
+             SELECT 1 FROM DataIssue d
+             WHERE d.kind = 'mismatch' AND d.resolvedAt IS NOT NULL AND d.detail = ?6
+               AND COALESCE(d.batchId, d.saleId, d.purchaseId) = COALESCE(?3, ?4, ?5)
+         )",
         params![
             uuid::Uuid::new_v4().to_string(),
             inventory_id,
             batch_id,
             sale_id,
             purchase_id,
-            format!("stored {stored}, records add up to {expected}"),
+            detail,
             time::current_db_time(),
         ],
     )?;

@@ -895,3 +895,102 @@ fn story_2_a_flagged_sale_or_purchase_can_only_be_deleted_by_an_admin() {
         .expect("an admin deletes the flagged purchase");
     consistent(&connection);
 }
+
+#[test]
+fn story_2_an_admin_edit_that_brings_the_paid_amount_in_range_closes_its_issue() {
+    let (_guard, connection) = database();
+    let sale = sale_write::create(
+        &connection,
+        INVENTORY,
+        &sale_input(OWNER, 600.0, 10, 100.0, None),
+    )
+    .expect("sale");
+    let purchase = purchase_write::create(
+        &connection,
+        INVENTORY,
+        &purchase_input(OWNER, 600.0, 10, 100.0),
+    )
+    .expect("purchase");
+    for (id, column, record) in [
+        ("issue-sale", "saleId", &sale.id),
+        ("issue-purchase", "purchaseId", &purchase.id),
+    ] {
+        connection
+            .execute(
+                &format!("INSERT INTO DataIssue (id, inventoryId, kind, {column}, detail, detectedAt) VALUES (?1, ?2, 'paid_out_of_range', ?3, '1200', ?4)"),
+                params![id, INVENTORY, record, NOW],
+            )
+            .expect("open issue");
+    }
+
+    sale_write::update_with_items(
+        &connection,
+        INVENTORY,
+        &sale.id,
+        &sale_input(OWNER, 650.0, 10, 100.0, None),
+    )
+    .expect("an admin edits the sale");
+    purchase_write::update_with_items(
+        &connection,
+        INVENTORY,
+        &purchase.id,
+        &purchase_input(OWNER, 650.0, 10, 100.0),
+    )
+    .expect("an admin edits the purchase");
+
+    let open: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM DataIssue WHERE kind = 'paid_out_of_range' AND resolvedAt IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .expect("count");
+    assert_eq!(open, 0, "both issues are closed by the edit");
+    let closed_by: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM DataIssue WHERE kind = 'paid_out_of_range' AND resolvedBy = ?1",
+            [OWNER],
+            |row| row.get(0),
+        )
+        .expect("count");
+    assert_eq!(closed_by, 2, "the admin who fixed them is recorded");
+
+    // The records are no longer flagged, so a clerk may change them again.
+    sale_write::update_payment(&connection, &sale.id, &sale_payment(CLERK, 10.0))
+        .expect("clerk pays on the fixed sale");
+    purchase_write::update_payment(&connection, &purchase.id, &purchase_payment(CLERK, 10.0))
+        .expect("clerk pays on the fixed purchase");
+    consistent(&connection);
+}
+
+#[test]
+fn story_2_a_purchase_cannot_be_created_with_more_paid_than_its_total() {
+    let (_guard, connection) = database();
+    let before = snapshot(&connection);
+
+    assert_eq!(
+        code(purchase_write::create(
+            &connection,
+            INVENTORY,
+            &purchase_input(OWNER, 1500.0, 10, 100.0)
+        )),
+        ErrorCode::PaidExceedsTotal
+    );
+    assert_eq!(
+        code(purchase_write::create(
+            &connection,
+            INVENTORY,
+            &purchase_input(OWNER, -1.0, 10, 100.0)
+        )),
+        ErrorCode::PaidBelowZero
+    );
+    assert!(snapshot(&connection) == before, "nothing was saved");
+
+    purchase_write::create(
+        &connection,
+        INVENTORY,
+        &purchase_input(OWNER, 1000.0, 10, 100.0),
+    )
+    .expect("paid exactly the total");
+    consistent(&connection);
+}

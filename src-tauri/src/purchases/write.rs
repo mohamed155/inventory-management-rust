@@ -3,6 +3,7 @@ use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, Transact
 use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode};
+use crate::ledger::issues::close_paid_out_of_range_issue;
 use crate::ledger::movements::{record_movement, MovementLink};
 use crate::ledger::payments::{record_payment, to_cents, PaymentTarget};
 use crate::ledger::{self, Actor, MovementType, PaymentKind};
@@ -218,6 +219,18 @@ fn create_in_transaction(
     input: &PurchaseInput,
 ) -> Result<Purchase, AppError> {
     let actor = ledger::acting_user(transaction, &input.user_id)?;
+    // A new purchase cannot start with a paid amount above its total, as for a new sale (FR-023).
+    let gross: f64 = input
+        .products
+        .iter()
+        .map(|line| line.unit_price * f64::from(line.quantity))
+        .sum();
+    if input.paid_amount < 0.0 {
+        return Err(AppError::new(ErrorCode::PaidBelowZero));
+    }
+    if input.paid_amount - (gross - input.discount.unwrap_or(0.0)) > 0.005 {
+        return Err(AppError::new(ErrorCode::PaidExceedsTotal));
+    }
     let provider_id = match input
         .provider_id
         .as_deref()
@@ -759,6 +772,8 @@ fn update_with_items_in_transaction(
         return Err(AppError::new(ErrorCode::PaidExceedsTotal));
     }
     record_paid_change(transaction, &actor, purchase_id, input.paid_amount)?;
+    // The paid amount was checked against the new total above, so a flagged paid amount is fixed.
+    close_paid_out_of_range_issue(transaction, &actor, PaymentTarget::Purchase(purchase_id))?;
     purchase_by_id(transaction, purchase_id)
 }
 

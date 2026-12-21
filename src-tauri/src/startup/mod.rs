@@ -523,6 +523,11 @@ pub fn launch_startup(app: tauri::AppHandle) {
 /// Runs the consistency check (spec 010, research R9) on its own thread, after the window is shown, so the
 /// login screen is not delayed. It logs how long it took and how many records disagree.
 fn spawn_consistency_check(app: &tauri::AppHandle) {
+    // The window's page-load hook fires again on every reload; the check runs once per launch.
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
     let Some(state) = app.try_state::<crate::db::Db>() else {
         return;
     };

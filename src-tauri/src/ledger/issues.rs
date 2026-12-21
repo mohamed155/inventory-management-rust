@@ -4,6 +4,7 @@
 use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
 
 use crate::error::{AppError, ErrorCode};
+use crate::ledger::payments::PaymentTarget;
 use crate::ledger::{
     acting_user, parse_stored, reference_text, require_admin, short_date, Actor, DataIssue,
     IssueKind,
@@ -33,6 +34,25 @@ pub fn close_negative_stock_issue(
     transaction.execute(
         "UPDATE DataIssue SET resolvedAt = ?1, resolvedBy = ?2 WHERE kind = 'negative_stock' AND batchId = ?3 AND resolvedAt IS NULL",
         params![time::current_db_time(), actor.id, batch_id],
+    )?;
+    Ok(())
+}
+
+/// Closes the open `paid_out_of_range` issue of a sale or purchase, recording the admin who fixed
+/// it (data-model.md, "How each kind closes"). The caller runs this only after an edit that
+/// checked `0 <= paid <= total`, in the same transaction as that edit.
+pub fn close_paid_out_of_range_issue(
+    transaction: &Transaction<'_>,
+    actor: &Actor,
+    target: PaymentTarget<'_>,
+) -> Result<(), AppError> {
+    let (column, id) = match target {
+        PaymentTarget::Sale(id) => ("saleId", id),
+        PaymentTarget::Purchase(id) => ("purchaseId", id),
+    };
+    transaction.execute(
+        &format!("UPDATE DataIssue SET resolvedAt = ?1, resolvedBy = ?2 WHERE kind = 'paid_out_of_range' AND {column} = ?3 AND resolvedAt IS NULL"),
+        params![time::current_db_time(), actor.id, id],
     )?;
     Ok(())
 }

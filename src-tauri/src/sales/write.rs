@@ -5,6 +5,7 @@ use uuid::Uuid;
 use crate::contacts::{classify_constraint, ConstraintKind};
 use crate::customers::{self, CustomerInput};
 use crate::error::{AppError, ErrorCode};
+use crate::ledger::issues::close_paid_out_of_range_issue;
 use crate::ledger::movements::{record_movement, MovementLink};
 use crate::ledger::payments::{record_payment, to_cents, PaymentTarget};
 use crate::ledger::{acting_user, require_admin, Actor, MovementType, PaymentKind};
@@ -465,6 +466,8 @@ pub fn update_with_items(
         )?;
     }
     record_batch_changes(&transaction, &actor, id, MovementType::SaleEdited)?;
+    // The paid amount was checked against the new total above, so a flagged paid amount is fixed.
+    close_paid_out_of_range_issue(&transaction, &actor, PaymentTarget::Sale(id))?;
     let updated = sale_by_id(&transaction, id)?;
     transaction.commit()?;
     Ok(updated)

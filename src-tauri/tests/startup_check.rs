@@ -9,6 +9,7 @@ use std::fs;
 use std::path::PathBuf;
 
 use inventory_management::ledger::check;
+use inventory_management::ledger::issues::acknowledge_data_issue;
 use inventory_management::products::{repo as products, ProductBatchInput};
 use inventory_management::purchases::{write as purchase_write, PurchaseInput, PurchaseLineInput};
 use inventory_management::sales::{write as sale_write, SaleInput, SaleLineInput};
@@ -225,4 +226,45 @@ fn count_rows(connection: &Connection, table: &str) -> i64 {
             row.get(0)
         })
         .expect("count")
+}
+
+#[test]
+fn an_acknowledged_mismatch_is_not_raised_again_until_the_values_change() {
+    let (_guard, connection) = database();
+    connection
+        .execute(
+            "UPDATE ProductBatch SET quantity = 13 WHERE id = 'batch-a'",
+            [],
+        )
+        .expect("corrupt the stored copy");
+    check::run(&connection).expect("first run");
+    let issue_id: String = connection
+        .query_row(
+            "SELECT id FROM DataIssue WHERE kind = 'mismatch' AND resolvedAt IS NULL",
+            [],
+            |row| row.get(0),
+        )
+        .expect("open mismatch");
+
+    acknowledge_data_issue(&connection, &issue_id, OWNER).expect("acknowledged");
+    assert_eq!(open_mismatches(&connection), 0);
+
+    // The same disagreement at the next start stays acknowledged, and no resolved row piles up.
+    assert_eq!(check::run(&connection).expect("next start"), 1);
+    assert_eq!(open_mismatches(&connection), 0);
+    assert_eq!(
+        count_rows(&connection, "DataIssue"),
+        1,
+        "no new row for the same values"
+    );
+
+    // Different values are a new disagreement and open a new issue.
+    connection
+        .execute(
+            "UPDATE ProductBatch SET quantity = 14 WHERE id = 'batch-a'",
+            [],
+        )
+        .expect("change the stored copy again");
+    check::run(&connection).expect("changed values");
+    assert_eq!(open_mismatches(&connection), 1);
 }
