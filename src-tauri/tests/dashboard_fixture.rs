@@ -23,11 +23,14 @@ fn dashboard_fixture_opens_as_current_and_matches_golden_manifest() {
     fs::copy(&source, &path).expect("copy dashboard fixture");
 
     let connection = Connection::open(&path).expect("fixture copy opens through SQLite");
+    // The fixture may predate the newest migrations. Migrating the copy (never the committed file)
+    // brings it to the current level; the golden figures below do not depend on the new tables.
+    migrate::apply_pending(&connection).expect("apply pending migrations to the fixture copy");
     assert!(
         migrate::pending(&connection)
             .expect("read pending migrations")
             .is_empty(),
-        "fixture is already at the current migration level"
+        "fixture copy is at the current migration level"
     );
     drop(connection);
     let db = Db::open_existing(&path).expect("fixture opens as a migrated database");

@@ -11,7 +11,11 @@ use inventory_management::startup::migrate::{
 use rusqlite::{Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 
-const EXPECTED_NAMES: [&str; 14] = [
+/// Migrations written for this app (spec 010 and later), not copied from the Electron app. Only
+/// these may create triggers (research R8); the copied Electron migrations keep both rules.
+const TAURI_ONLY_MIGRATIONS: [&str; 1] = ["20261221000000_stock_payment_history"];
+
+const EXPECTED_NAMES: [&str; 15] = [
     "20251113111102_init",
     "20251121175922_structure",
     "20251129221238_product_batch",
@@ -26,6 +30,7 @@ const EXPECTED_NAMES: [&str; 14] = [
     "20260629000001_purchase_discount",
     "20260731000000_add_product_is_expirable",
     "20260812000000_optional_unique_phone",
+    "20261221000000_stock_payment_history",
 ];
 
 #[test]
@@ -61,28 +66,84 @@ fn embedded_migrations_match_the_pinned_sha256_checksums() {
     }
 }
 
+/// Splits a migration into the text outside `CREATE TRIGGER … END;` blocks and the trigger blocks.
+/// A trigger block ends at its first line that ends with `END;`, so the statements inside its body
+/// are checked by `trigger_body_statements`, never as top-level statements.
+fn split_trigger_blocks(sql: &str) -> (String, Vec<String>) {
+    let mut outside = String::new();
+    let mut triggers = Vec::new();
+    let mut open: Option<String> = None;
+    for line in sql
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("--"))
+    {
+        let upper = line.trim().to_ascii_uppercase();
+        match open.as_mut() {
+            Some(trigger) => {
+                trigger.push_str(line);
+                trigger.push('\n');
+                if upper.ends_with("END;") {
+                    triggers.extend(open.take());
+                }
+            }
+            None if upper.starts_with("CREATE TRIGGER") => {
+                open = Some(format!("{line}\n"));
+            }
+            None => {
+                outside.push_str(line);
+                outside.push('\n');
+            }
+        }
+    }
+    assert!(open.is_none(), "unterminated trigger block");
+    (outside, triggers)
+}
+
+/// The statements inside a trigger body, from its `BEGIN` up to the closing `END;`.
+fn trigger_body_statements(trigger: &str) -> Vec<String> {
+    let upper = trigger.to_ascii_uppercase();
+    let begin = upper.find("BEGIN").expect("trigger has BEGIN") + "BEGIN".len();
+    let body = upper[begin..]
+        .trim()
+        .strip_suffix("END;")
+        .expect("trigger ends with END;");
+    body.split(';')
+        .map(str::trim)
+        .filter(|statement| !statement.is_empty())
+        .map(str::to_owned)
+        .collect()
+}
+
+fn assert_no_transaction_control(name: &str, statement: &str) {
+    let statement = statement.trim().to_ascii_uppercase();
+    assert!(
+        !["BEGIN", "COMMIT", "END", "ROLLBACK"]
+            .iter()
+            .any(|keyword| statement == *keyword || statement.starts_with(&format!("{keyword} "))),
+        "transaction control in {name}: {statement}"
+    );
+}
+
 #[test]
 fn migrations_have_no_transaction_control_or_trigger_statements() {
+    for name in TAURI_ONLY_MIGRATIONS {
+        assert!(
+            MIGRATIONS.iter().any(|(migration, _)| *migration == name),
+            "listed Tauri-only migration {name} is embedded"
+        );
+    }
     for (name, sql) in MIGRATIONS {
-        for statement in sql
-            .lines()
-            .filter(|line| !line.trim_start().starts_with("--"))
-            .collect::<String>()
-            .split(';')
-            .map(str::trim)
-        {
-            let statement = statement.to_ascii_uppercase();
-            assert!(
-                !["BEGIN", "COMMIT", "END", "ROLLBACK"]
-                    .iter()
-                    .any(|keyword| statement == *keyword
-                        || statement.starts_with(&format!("{keyword} "))),
-                "transaction control in {name}: {statement}"
-            );
-            assert!(
-                !statement.starts_with("CREATE TRIGGER"),
-                "trigger in {name}: {statement}"
-            );
+        let (outside, triggers) = split_trigger_blocks(sql);
+        if !TAURI_ONLY_MIGRATIONS.contains(name) {
+            assert!(triggers.is_empty(), "trigger in {name}");
+        }
+        for statement in outside.split(';') {
+            assert_no_transaction_control(name, statement);
+        }
+        for trigger in &triggers {
+            for statement in trigger_body_statements(trigger) {
+                assert_no_transaction_control(name, &statement);
+            }
         }
     }
 }
@@ -107,7 +168,7 @@ fn fresh_database_migrates_once_and_preserves_unknown_records() {
             row.get(0)
         })
         .expect("migration count");
-    assert_eq!(count, 15);
+    assert_eq!(count, 16);
     let before = common::dump(&path).expect("dump after first run");
     assert!(pending(&connection).expect("pending migrations").is_empty());
     apply_pending(&connection).expect("repeat migration run");
@@ -273,6 +334,6 @@ fn startup_migrations_succeed_when_fault_injection_feature_is_enabled() {
             row.get(0)
         })
         .expect("read migration count");
-    assert_eq!(count, 14);
+    assert_eq!(count, 15);
     let _ = fs::remove_dir_all(directory);
 }

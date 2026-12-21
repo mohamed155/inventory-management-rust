@@ -16,6 +16,7 @@ fn mobile_smoke_exercises_migrations_and_business_operations_on_a_scratch_databa
     assert!(report.steps.contains(&"create_purchase".to_owned()));
     assert!(report.steps.contains(&"create_sale".to_owned()));
     assert!(report.steps.contains(&"record_payment".to_owned()));
+    assert!(report.steps.contains(&"verify_payments".to_owned()));
     assert!(report.steps.contains(&"delete_sale".to_owned()));
     assert!(report.steps.contains(&"verify_totals".to_owned()));
     assert!(report.backend_local_utc_offset.starts_with(['+', '-']));

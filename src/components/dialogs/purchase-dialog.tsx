@@ -86,12 +86,15 @@ function PurchaseDialog({
   initialData,
   stockError,
   phoneError,
+  paidError,
 }: {
   open: boolean;
   onClose?: (purchase?: PurchaseFormData) => void;
   initialData?: PurchaseEditData;
   stockError?: { productId: string; available: number } | null;
   phoneError?: object | null;
+  /** Set when the backend refuses an edit whose paid amount is above the new total (FR-023). */
+  paidError?: object | null;
 }) {
   const { t } = useTranslation();
   const currentUser = useCurrentUserStore((state) => state.currentUser);
@@ -224,6 +227,14 @@ function PurchaseDialog({
     });
     form.setFocus(`products.${index}.quantity`);
   }, [stockError, form, t]);
+
+  useEffect(() => {
+    if (!paidError) return;
+    form.setError('paidAmount', {
+      message: t('Paid amount cannot exceed total'),
+    });
+    form.setFocus('paidAmount');
+  }, [paidError, form, t]);
 
   useEffect(() => {
     if (!phoneError) return;

@@ -466,6 +466,7 @@ pub fn launch_startup(app: tauri::AppHandle) {
                 #[cfg(all(mobile, feature = "mobile-smoke"))]
                 crate::smoke::run_on_startup(&app);
                 set_startup_status(&app, StartupStatus::Ready);
+                spawn_consistency_check(&app);
                 return;
             }
             let Some(window_config) = app
@@ -493,6 +494,7 @@ pub fn launch_startup(app: tauri::AppHandle) {
                                 if let Some(splash) = app_handle.get_webview_window("splash") {
                                     let _ = splash.close();
                                 }
+                                spawn_consistency_check(&app_handle);
                             }
                         })
                         .build()
@@ -516,6 +518,35 @@ pub fn launch_startup(app: tauri::AppHandle) {
         }
         Err(error) => show_startup_failure(&app, error),
     }
+}
+
+/// Runs the consistency check (spec 010, research R9) on its own thread, after the window is shown, so the
+/// login screen is not delayed. It logs how long it took and how many records disagree.
+fn spawn_consistency_check(app: &tauri::AppHandle) {
+    // The window's page-load hook fires again on every reload; the check runs once per launch.
+    static STARTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if STARTED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let Some(state) = app.try_state::<crate::db::Db>() else {
+        return;
+    };
+    let connection = std::sync::Arc::clone(&state.0);
+    std::thread::spawn(move || {
+        let started = std::time::Instant::now();
+        let outcome = connection
+            .lock()
+            .map_err(|_| crate::error::AppError::internal("database connection mutex is poisoned"))
+            .and_then(|guard| crate::ledger::check::run(&guard));
+        let elapsed = started.elapsed().as_millis();
+        match outcome {
+            Ok(found) => report::log_info(
+                "startup_check",
+                &format!("{found} records disagree with their history; checked in {elapsed} ms"),
+            ),
+            Err(error) => report::log_runtime_error("startup_check", &error),
+        }
+    });
 }
 
 fn show_startup_failure(app: &tauri::AppHandle, error: StartupError) {

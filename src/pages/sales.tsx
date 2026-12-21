@@ -14,11 +14,14 @@ import { toast } from 'sonner';
 import DataTable from '@/components/data-table.tsx';
 import InvoiceDialog from '@/components/dialogs/invoice-dialog.tsx';
 import SaleDialog from '@/components/dialogs/sale-dialog.tsx';
+import PaymentHistoryDialog from '@/components/dialogs/payment-history-dialog.tsx';
 import UpdatePaymentDialog from '@/components/dialogs/update-payment-dialog.tsx';
 import { Badge } from '@/components/ui/badge.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import { useConfirm } from '@/context/confirm-context.tsx';
 import { formatDate } from '@/lib/format-date.ts';
+import { hasOpenIssue } from '@/lib/ledger-labels.ts';
+import { getSalePayments } from '@/services/ledger.ts';
 import type { SaleEditData, SaleFormData } from '@/models/sales-form.ts';
 import type { SalesListResult } from '@/models/sales-list-result.ts';
 import {
@@ -31,6 +34,7 @@ import {
 } from '@/services/sales.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 import { isPhoneConflictError } from '@/util/phone.ts';
+import { isPaidAmountError } from '@/util/paid.ts';
 import { toSaleEditData } from '@/util/sale-edit-data.ts';
 import { parseInsufficientStockError } from '@/util/stock-error.ts';
 import type { Sale } from '../../generated/prisma/browser.ts';
@@ -43,12 +47,20 @@ function Sales() {
   const { confirm } = useConfirm();
   const location = useLocation();
   const queryClient = useQueryClient();
+  // The record whose payment history is open (spec 010, story 5).
+  const [paymentHistoryId, setPaymentHistoryId] = useState<string | undefined>(undefined);
+  const { data: paymentRecords } = useQuery({
+    queryKey: ['sale-payments', paymentHistoryId],
+    queryFn: () => getSalePayments(paymentHistoryId ?? ''),
+    enabled: !!paymentHistoryId,
+  });
   const [saleDialogOpen, setSaleDialogOpen] = useState<boolean>(false);
   const [editSale, setEditSale] = useState<SaleEditData>();
   const [saleStockError, setSaleStockError] = useState<{
     productId: string;
     available: number;
   } | null>(null);
+  const [salePaidError, setSalePaidError] = useState<object | null>(null);
   const [salePhoneError, setSalePhoneError] = useState<object | null>(null);
 
   useEffect(() => {
@@ -56,6 +68,7 @@ function Sales() {
       setEditSale(undefined);
       setSaleStockError(null);
       setSalePhoneError(null);
+      setSalePaidError(null);
       setSaleDialogOpen(true);
       window.history.replaceState({}, '');
     }
@@ -161,6 +174,7 @@ function Sales() {
         setEditSale(toSaleEditData(sale, items));
         setSaleStockError(null);
         setSalePhoneError(null);
+        setSalePaidError(null);
         setSaleDialogOpen(true);
       } catch (error) {
         toast.error(
@@ -227,9 +241,14 @@ function Sales() {
         cell: (info) => {
           const isPaid = info.row.original.status === 'paid';
           return (
-            <Badge variant={isPaid ? 'default' : 'secondary'}>
-              {isPaid ? t('Paid') : t('Partial')}
-            </Badge>
+            <span className="flex flex-wrap items-center gap-2">
+              <Badge variant={isPaid ? 'default' : 'secondary'}>
+                {isPaid ? t('Paid') : t('Partial')}
+              </Badge>
+              {hasOpenIssue(info.row.original) && (
+                <Badge variant="destructive">{t('Needs attention')}</Badge>
+              )}
+            </span>
           );
         },
         meta: {
@@ -265,6 +284,12 @@ function Sales() {
             >
               <Trash2 className="text-red-600" />
             </Button>
+            <Button
+              variant="outline"
+              onClick={() => setPaymentHistoryId(info.row.original.id)}
+            >
+              {t('Payments')}
+            </Button>
           </div>
         ),
       },
@@ -286,6 +311,7 @@ function Sales() {
     if (!sale) {
       setSaleStockError(null);
       setSalePhoneError(null);
+      setSalePaidError(null);
       setEditSale(undefined);
       setSaleDialogOpen(false);
       return;
@@ -298,6 +324,7 @@ function Sales() {
       }
       setSaleStockError(null);
       setSalePhoneError(null);
+      setSalePaidError(null);
       setEditSale(undefined);
       setSaleDialogOpen(false);
       setSaleFormKey((key) => key + 1);
@@ -312,6 +339,10 @@ function Sales() {
       }
       if (isPhoneConflictError(error)) {
         setSalePhoneError({});
+        return;
+      }
+      if (isPaidAmountError(error)) {
+        setSalePaidError({});
         return;
       }
       toast.error(
@@ -329,18 +360,13 @@ function Sales() {
     payDueDate: Date;
   }) => {
     if (data && selectedSale) {
-      try {
-        await updateSale(selectedSale.id, {
-          amount: data.amount,
-          payDueDate: data.payDueDate,
-        });
-        setUpdatePaymentOpen(false);
-        void refetchSales();
-      } catch (error) {
-        toast.error(
-          error instanceof Error ? error.message : t('Failed to update sale'),
-        );
-      }
+      // A refused payment rejects here on purpose: the dialog stays open and shows the message.
+      await updateSale(selectedSale.id, {
+        amount: data.amount,
+        payDueDate: data.payDueDate,
+      });
+      setUpdatePaymentOpen(false);
+      void refetchSales();
       return;
     }
     setUpdatePaymentOpen(false);
@@ -354,6 +380,7 @@ function Sales() {
         onClose={handleDialogClose}
         stockError={saleStockError}
         phoneError={salePhoneError}
+        paidError={salePaidError}
         initialData={editSale}
       />
       <Activity mode={selectedSale ? 'visible' : 'hidden'}>
@@ -378,6 +405,11 @@ function Sales() {
           onClose={handleUpdatePayment}
         />
       </Activity>
+      <PaymentHistoryDialog
+        open={!!paymentHistoryId}
+        payments={paymentRecords ?? []}
+        onClose={() => setPaymentHistoryId(undefined)}
+      />
       <div className="flex justify-between items-center mb-4">
         <h2 className="text-xl font-semibold pb-2">{t('Sales')}</h2>
         <div className="flex items-center gap-2">

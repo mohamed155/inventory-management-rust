@@ -1338,7 +1338,7 @@ fn update_payment_adds_amount_and_changes_only_payment_fields() {
     let sale = seed_sale(&connection, TEST_PRODUCT, 2);
     connection
         .execute(
-            "UPDATE Sale SET paidAmount=50, discount=3 WHERE id=?1",
+            "UPDATE Sale SET paidAmount=0, discount=3 WHERE id=?1",
             [&sale.id],
         )
         .unwrap();
@@ -1349,16 +1349,17 @@ fn update_payment_adds_amount_and_changes_only_payment_fields() {
         &connection,
         &sale.id,
         &SalePaymentInput {
-            amount: 50.0,
+            user_id: USER_A.to_owned(),
+            amount: 10.0,
             pay_due_date: "2027-01-01T00:00:00.000Z".to_owned(),
         },
     )
     .unwrap();
-    assert_eq!(updated.paid_amount, 100.0);
+    assert_eq!(updated.paid_amount, 10.0);
     assert_eq!(item_rows(&connection, &sale.id), before_items);
     assert_eq!(stock(&connection, TEST_BATCH_A), before_stock);
     let after = stored_sale(&connection, &sale.id);
-    assert_eq!(after.0, 100.0);
+    assert_eq!(after.0, 10.0);
     assert_eq!(after.1, before.1);
     assert_eq!(after.2, before.2);
     assert_ne!(after.3, before.3);
@@ -1367,16 +1368,18 @@ fn update_payment_adds_amount_and_changes_only_payment_fields() {
         &connection,
         &sale.id,
         &SalePaymentInput {
-            amount: 20.0,
+            user_id: USER_A.to_owned(),
+            amount: 5.0,
             pay_due_date: "2027-01-01T00:00:00.000Z".to_owned(),
         },
     )
     .unwrap();
-    assert_eq!(plus_twenty.paid_amount, 120.0);
+    assert_eq!(plus_twenty.paid_amount, 15.0);
     let half = sales::write::update_payment(
         &connection,
         &sale.id,
         &SalePaymentInput {
+            user_id: USER_A.to_owned(),
             amount: 0.5,
             pay_due_date: "2027-01-01T00:00:00.000Z".to_owned(),
         },
@@ -1386,13 +1389,14 @@ fn update_payment_adds_amount_and_changes_only_payment_fields() {
         &connection,
         &sale.id,
         &SalePaymentInput {
+            user_id: USER_A.to_owned(),
             amount: 0.5,
             pay_due_date: "2027-01-01T00:00:00.000Z".to_owned(),
         },
     )
     .unwrap();
-    assert_eq!(half.paid_amount, 120.5);
-    assert_eq!(paid.paid_amount, 121.0);
+    assert_eq!(half.paid_amount, 15.5);
+    assert_eq!(paid.paid_amount, 16.0);
 }
 
 #[test]
@@ -1403,6 +1407,7 @@ fn update_payment_missing_sale_is_not_found_and_unknown_input_is_rejected() {
         &connection,
         "missing-sale",
         &SalePaymentInput {
+            user_id: USER_A.to_owned(),
             amount: 1.0,
             pay_due_date: DUE_DATE.to_owned(),
         },
@@ -1460,7 +1465,7 @@ fn delete_returns_batch_stock_and_cascades_sale_items() {
             .collect::<Vec<_>>(),
         vec![(TEST_BATCH_A, 3), (TEST_BATCH_A, 2), (TEST_BATCH_B, 4)]
     );
-    sales::write::delete(&connection, &sale.id).unwrap();
+    sales::write::delete(&connection, &sale.id, USER_A).unwrap();
     assert_eq!(stock(&connection, TEST_BATCH_A), 5);
     assert_eq!(stock(&connection, TEST_BATCH_B), 4);
     let count: i64 = connection
@@ -1514,7 +1519,7 @@ fn golden_edit_raise_lower_swap_and_delete_replay_expected_batches_and_items() {
         assert_eq!(item_rows(&connection, &created.id), expected);
     }
     let delete_operation = &operations[4];
-    let deleted = sales::write::delete(&connection, &created.id).unwrap();
+    let deleted = sales::write::delete(&connection, &created.id, USER_A).unwrap();
     assert_eq!(deleted.id, created.id);
     assert_eq!(
         sale_batches_json(&connection),
@@ -1543,7 +1548,7 @@ fn delete_missing_sale_and_write_failures_roll_back() {
     );
     let sale = seed_sale(&connection, TEST_PRODUCT, 2);
     assert_eq!(
-        sales::write::delete(&connection, "missing-sale")
+        sales::write::delete(&connection, "missing-sale", USER_A)
             .unwrap_err()
             .code,
         ErrorCode::NotFound
@@ -1554,7 +1559,7 @@ fn delete_missing_sale_and_write_failures_roll_back() {
         (Table::Sale, Write::Delete),
     ] {
         common::install_sales_failure_trigger(&connection, table, operation).unwrap();
-        assert!(sales::write::delete(&connection, &sale.id).is_err());
+        assert!(sales::write::delete(&connection, &sale.id, USER_A).is_err());
         assert_eq!(common::sales_snapshot(&connection).unwrap(), before);
         connection.execute_batch("DROP TRIGGER IF EXISTS fail_sale_batch_update; DROP TRIGGER IF EXISTS fail_sale_sale_delete;").unwrap();
     }

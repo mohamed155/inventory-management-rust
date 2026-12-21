@@ -21,6 +21,12 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
   domain repositories and commands.
 - `src-tauri/src/purchases/`: purchases (`list.rs` reads, `write.rs` transactions, `commands.rs` IPC).
 - `src-tauri/src/sales/`: sales, same layout; `write.rs` also allocates stock across batches.
+- `src-tauri/src/ledger/`: stock movements and payment records (spec 010). `mod.rs` (types, acting user,
+  admin check), `movements.rs` (`record_movement`), `payments.rs` (`to_cents`, `record_payment`).
+  Only this module writes `StockMovement`, `Payment` and `DataIssue`, and no code sets
+  `ProductBatch.quantity` or a paid amount directly: the database triggers keep those as sums of the
+  records. `src-tauri/tests/single_writer.rs` fails if any other file breaks this rule, so new stock or
+  payment writes go through the ledger.
 - `src-tauri/src/dashboard/`: read-only dashboard and report figures (`sql.rs` shared expressions,
   `figures.rs` SQL figures, `dates.rs` local-date figures, `commands.rs` IPC).
 - `src-tauri/src/reporting.rs` (Sentry, allowlist `before_send`), `updater.rs` (update state machine),
@@ -45,6 +51,7 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
 - Android development build: `bun run android:dev`; iOS: `bun run ios:dev`. Both require the matching
   Tauri mobile toolchain, platform SDK and device/simulator setup.
 - Regenerate `src/lib/bindings.ts`: `cargo test --manifest-path src-tauri/Cargo.toml --test bindings`.
+- Upgrade check on real databases (spec 010; ignored by default): `IM_REAL_DB_DIR=~/im-real-dbs cargo test --manifest-path src-tauri/Cargo.toml --test upgrade_real -- --ignored --nocapture`. Real databases stay outside the repository (it is public); the folder is read, copied to a temp folder, and never written.
 - Regenerate the golden fixtures: `bun run scripts/make-fixtures.ts`. It runs the current app's own code and overwrites the committed fixtures, so do it only on purpose.
 - Regenerate the customers/providers fixtures: `bun run scripts/make-contacts-fixtures.ts`. It runs the current app's own actions and overwrites only `electron-contacts.db` and `contacts-golden.json`; run it only on purpose.
 - Regenerate the products/batches fixtures: `bun run scripts/make-products-fixtures.ts`. It runs the current app's own actions and overwrites only `electron-products.db` and `products-golden.json`; run it only on purpose.

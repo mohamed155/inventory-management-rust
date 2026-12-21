@@ -1,5 +1,8 @@
 // @vitest-environment jsdom
+import { QueryClientProvider } from '@tanstack/react-query';
+import { MemoryRouter } from 'react-router';
 import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { createAppQueryClient } from '@/lib/query-client.ts';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@/i18n/i18n.ts';
 import i18n from 'i18next';
@@ -27,7 +30,7 @@ const alertInput = (label: string) =>
 
 describe('settings page on mobile', () => {
   it('makes the general settings and alert controls full width', () => {
-    const { container } = render(<Settings />);
+    const { container } = render(<MemoryRouter><QueryClientProvider client={createAppQueryClient()}><Settings /></QueryClientProvider></MemoryRouter>);
     const triggers = container.querySelectorAll('[data-slot="select-trigger"]');
     expect(triggers.length).toBeGreaterThan(0);
     for (const trigger of triggers) expect(trigger.className).toContain('w-full');
@@ -35,7 +38,7 @@ describe('settings page on mobile', () => {
   });
 
   it('uses plain number fields for the dashboard alerts', () => {
-    render(<Settings />);
+    render(<MemoryRouter><QueryClientProvider client={createAppQueryClient()}><Settings /></QueryClientProvider></MemoryRouter>);
     const expiry = alertInput('Expiry Warning (days)');
     const stock = alertInput('Low Stock Threshold (units)');
     for (const input of [expiry, stock]) {
@@ -52,7 +55,7 @@ describe('settings page on mobile', () => {
   });
 
   it('follows Reset to Defaults', () => {
-    render(<Settings />);
+    render(<MemoryRouter><QueryClientProvider client={createAppQueryClient()}><Settings /></QueryClientProvider></MemoryRouter>);
     const expiry = alertInput('Expiry Warning (days)');
     fireEvent.change(expiry, { target: { value: '30' } });
     fireEvent.click(screen.getByRole('button', { name: i18n.t('Reset to Defaults') }));
@@ -61,7 +64,7 @@ describe('settings page on mobile', () => {
 
   it('keeps the fixed widths and arithmetic fields on desktop', () => {
     mobilePlatform.mockReturnValue(false);
-    const { container } = render(<Settings />);
+    const { container } = render(<MemoryRouter><QueryClientProvider client={createAppQueryClient()}><Settings /></QueryClientProvider></MemoryRouter>);
     expect(container.querySelector('.w-50')).not.toBeNull();
     expect((alertInput('Expiry Warning (days)')).type).not.toBe('number');
   });

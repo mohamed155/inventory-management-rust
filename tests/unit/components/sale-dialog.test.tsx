@@ -141,3 +141,28 @@ describe('SaleDialog paid amount limit', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 });
+
+describe('SaleDialog paid-over-total error from the backend', () => {
+  it('shows the paid-over-total message on the Paid Amount field and keeps the dialog open', async () => {
+    const onClose = vi.fn();
+    const queryClient = createAppQueryClient();
+    const initialData = {
+      id: 'sale-1', customerId: 'customer-1', paidAmount: 9, discount: 0,
+      date: new Date('2026-12-01T00:00:00.000Z'),
+      payDueDate: new Date('2026-12-20T00:00:00.000Z'),
+      products: [{ id: 'product-1', quantity: 5, unitPrice: 2 }],
+    };
+    const { rerender } = render(<QueryClientProvider client={queryClient}>
+      <SaleDialog open onClose={onClose} initialData={initialData} />
+    </QueryClientProvider>);
+    // The page sets the error after a failed save, so it arrives after the form has mounted.
+    rerender(<QueryClientProvider client={queryClient}>
+      <SaleDialog open onClose={onClose} paidError={{}} initialData={initialData} />
+    </QueryClientProvider>);
+
+    expect(await screen.findByText('Paid amount cannot exceed total')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
+    expect(onClose).not.toHaveBeenCalled();
+  });
+});
+

@@ -13,24 +13,41 @@ const api = vi.hoisted(() => ({
 }));
 vi.mock('@/services/sales.ts', () => api);
 vi.mock('@/components/dialogs/invoice-dialog.tsx', () => ({ default: () => null }));
+const ledger = vi.hoisted(() => ({ getSalePayments: vi.fn() }));
+vi.mock('@/services/ledger.ts', () => ledger);
 vi.mock('@/components/dialogs/sale-dialog.tsx', () => ({
-  default: ({ open, onClose, stockError, phoneError }: {
+  default: ({ open, onClose, stockError, phoneError, paidError }: {
     open: boolean;
     onClose: (sale?: unknown) => void;
     stockError?: unknown;
     phoneError?: unknown;
+    paidError?: unknown;
   }) => open ? <div role="dialog" aria-label="sale">
     <output data-testid="stock-error">{JSON.stringify(stockError ?? null)}</output>
     <output data-testid="phone-error">{JSON.stringify(phoneError ?? null)}</output>
+    <output data-testid="paid-error">{JSON.stringify(paidError ?? null)}</output>
     <button onClick={() => onClose({ userId: 'user-1' })}>Try create</button>
   </div> : null,
 }));
-vi.mock('@/components/dialogs/update-payment-dialog.tsx', () => ({
-  default: ({ open, onClose }: { open: boolean; onClose: (data?: unknown) => void }) =>
-    open ? <div role="dialog" aria-label="payment"><button onClick={() => onClose({
-      amount: 10, payDueDate: new Date('2026-12-20T00:00:00.000Z'),
-    })}>Submit payment</button></div> : null,
-}));
+// Like the real dialog: a rejected save stays open and shows its message inline.
+vi.mock('@/components/dialogs/update-payment-dialog.tsx', async () => {
+  const { useState } = await import('react');
+  function PaymentDialogMock({ open, onClose }: { open: boolean; onClose: (data?: unknown) => void | Promise<void> }) {
+    const [saveError, setSaveError] = useState<string | null>(null);
+    if (!open) return null;
+    return <div role="dialog" aria-label="payment">
+      {saveError && <p role="alert">{saveError}</p>}
+      <button onClick={async () => {
+        try {
+          await onClose({ amount: 10, payDueDate: new Date('2026-12-20T00:00:00.000Z') });
+        } catch (error) {
+          setSaveError(error instanceof Error ? error.message : String(error));
+        }
+      }}>Submit payment</button>
+    </div>;
+  }
+  return { default: PaymentDialogMock };
+});
 vi.mock('@/components/table-column-filter.tsx', () => ({
   default: ({ column }: { column: { id: string; setFilterValue: (value: unknown) => void } }) =>
     column.id === 'status' ? <span>
@@ -113,6 +130,19 @@ describe('Sales page create error handling', () => {
   });
 });
 
+describe('Sales page paid amount errors', () => {
+  it.each(['PAID_EXCEEDS_TOTAL', 'PAID_BELOW_ZERO'] as const)('passes %s to the sale dialog and leaves it open', async (code) => {
+    const client = renderSales();
+    api.createSale.mockRejectedValue(new BackendError(code));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sale' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try create' }));
+    await waitFor(() => expect(screen.getByTestId('paid-error').textContent).toBe('{}'));
+    expect(screen.getByRole('dialog', { name: 'sale' })).toBeTruthy();
+    expect(toast.error).not.toHaveBeenCalled();
+    client.clear();
+  });
+});
+
 describe('Sales page payment and delete handling', () => {
   it('closes and refetches on successful payment; sends the added amount', async () => {
     const client = renderSales();
@@ -127,14 +157,17 @@ describe('Sales page payment and delete handling', () => {
     client.clear();
   });
 
-  it('toasts a rejected payment and keeps the dialog open without an unhandled rejection', async () => {
+  it('shows a rejected payment inside the dialog and keeps it open', async () => {
     const client = renderSales();
-    api.updateSale.mockRejectedValue(new BackendError('NOT_FOUND'));
+    api.updateSale.mockRejectedValue(new BackendError('INVALID_PAYMENT_AMOUNT'));
     const row = await getSaleRow();
     fireEvent.click(within(row).getAllByRole('button')[1]);
     fireEvent.click(await screen.findByRole('button', { name: 'Submit payment' }));
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Record not found'));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Enter an amount above 0, no more than the amount remaining, with at most 2 decimal places',
+    );
     expect(screen.getByRole('dialog', { name: 'payment' })).toBeTruthy();
+    expect(toast.error).not.toHaveBeenCalled();
     client.clear();
   });
 
@@ -145,6 +178,50 @@ describe('Sales page payment and delete handling', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Confirm' }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Record not found'));
     await waitFor(() => expect(api.getAllSalesPaginated).toHaveBeenCalledTimes(2));
+    client.clear();
+  });
+});
+
+describe('Sales needs-attention badge', () => {
+  it.each([
+    ['en', 'Needs attention'],
+    ['ar', 'يحتاج إلى انتباه'],
+  ])('shows the badge in %s only on the sale with an open issue', async (lang, badge) => {
+    await i18n.changeLanguage(lang);
+    api.getAllSalesPaginated.mockResolvedValue({
+      data: [
+        { ...sale, hasIssue: true },
+        { ...sale, id: 'sale-2', customerName: 'Alan Turing', hasIssue: false },
+      ],
+      total: 2,
+    });
+    const client = renderSales();
+
+    expect(within(await getSaleRow()).getByText(badge)).toBeTruthy();
+    const clean = await screen.findByText('Alan Turing').then((name) => name.closest('tr'));
+    if (!clean) throw new Error('Expected sale row');
+    expect(within(clean).queryByText(badge)).toBeNull();
+    client.clear();
+  });
+});
+
+describe('Sales payment history action', () => {
+  it.each([
+    ['en', 'Payments', 'Payment History', 'Payment'],
+    ['ar', 'الدفعات', 'سجل الدفعات', 'دفعة'],
+  ])('opens the payment history in %s from the row action', async (lang, label, title, kind) => {
+    await i18n.changeLanguage(lang);
+    ledger.getSalePayments.mockResolvedValue([{
+      id: 'p1', createdAt: new Date('2026-03-02T10:00:00.000Z'), amount: 600, kind: 'payment', userName: 'Grace',
+    }]);
+    const client = renderSales();
+
+    fireEvent.click(within(await getSaleRow()).getByRole('button', { name: label }));
+    const dialog = await screen.findByRole('dialog', { name: title });
+    expect(ledger.getSalePayments).toHaveBeenCalledWith('sale-1');
+    expect(await within(dialog).findByText('600')).toBeTruthy();
+    expect(within(dialog).getByText(kind)).toBeTruthy();
+    expect(within(dialog).getByText('Grace')).toBeTruthy();
     client.clear();
   });
 });

@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-list-data-issues"
+description = "Enables the list_data_issues command without any pre-configured scope."
+commands.allow = ["list_data_issues"]
+
+[[permission]]
+identifier = "deny-list-data-issues"
+description = "Denies the list_data_issues command without any pre-configured scope."
+commands.deny = ["list_data_issues"]

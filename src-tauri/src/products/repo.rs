@@ -7,6 +7,9 @@ use rusqlite::{
 
 use crate::contacts::{page_offset, Page, SortDirection};
 use crate::error::{AppError, ErrorCode};
+use crate::ledger::issues::{close_negative_stock_issue, has_open_negative_stock};
+use crate::ledger::movements::{record_movement, MovementLink};
+use crate::ledger::{acting_user, require_admin, MovementType};
 use crate::time;
 
 use super::{
@@ -282,9 +285,10 @@ pub fn list_paginated(
     let offset = page_offset(params.page)?;
     let query = build_list_query(inventory_id, &params.filter)?;
     let (sort_column, direction, needs_sort_join) = sort_expression(params.sort, params.direction);
+    let has_issue_sql = crate::ledger::issues::has_open_issue_sql("b.id");
     let from = list_from(&query, needs_sort_join);
     let page_sql = format!(
-        "SELECT b.id, b.productId, b.productionDate, b.expirationDate, b.quantity, b.createdAt {from}WHERE {} ORDER BY {sort_column} {direction} LIMIT 10 OFFSET ?{}",
+        "SELECT b.id, b.productId, b.productionDate, b.expirationDate, b.quantity, b.createdAt, {has_issue_sql} AS hasIssue {from}WHERE {} ORDER BY {sort_column} {direction} LIMIT 10 OFFSET ?{}",
         query.where_clause,
         query.values.len() + 1
     );
@@ -292,7 +296,9 @@ pub fn list_paginated(
     page_values.push(Value::Integer(i64::from(offset)));
     let mut statement = connection.prepare(&page_sql)?;
     let batches = statement
-        .query_map(params_from_iter(page_values.iter()), read_batch)?
+        .query_map(params_from_iter(page_values.iter()), |row| {
+            Ok((read_batch(row)?, row.get::<_, bool>(6)?))
+        })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
     let count_from = list_from(&query, false);
@@ -308,13 +314,13 @@ pub fn list_paginated(
 
     let product_ids = batches
         .iter()
-        .map(|batch| batch.product_id.clone())
+        .map(|(batch, _)| batch.product_id.clone())
         .collect::<Vec<_>>();
     let products = read_product_map(connection, &product_ids)?;
     let total_quantities = read_total_quantity_map(connection, &product_ids)?;
     let data = batches
         .into_iter()
-        .map(|batch| {
+        .map(|(batch, has_issue)| {
             let product = products
                 .get(&batch.product_id)
                 .ok_or_else(|| AppError::internal("product row missing for a product batch"))?;
@@ -335,6 +341,7 @@ pub fn list_paginated(
                 inventory_id: product.inventory_id.clone(),
                 updated_at: product.updated_at.clone(),
                 quantity: batch.quantity,
+                has_issue,
                 production_date: batch
                     .production_date
                     .as_deref()
@@ -430,6 +437,7 @@ fn create_in_transaction(
     inventory_id: &str,
     input: &ProductBatchInput,
 ) -> Result<ProductBatch, AppError> {
+    let actor = acting_user(transaction, &input.user_id)?;
     let now = time::current_db_time();
     let product_id = match input.product_id.as_deref().filter(|id| !id.is_empty()) {
         Some(product_id) => {
@@ -498,18 +506,35 @@ fn create_in_transaction(
         .as_deref()
         .map(storage_date)
         .transpose()?;
+    // The batch starts at 0 and its starting quantity is recorded as a movement (research R1). The
+    // database trigger applies the movement to `quantity`.
     transaction.execute(
-        "INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-        params![batch_id, product_id, production_date, expiration_date, input.quantity, now],
+        "INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
+        params![batch_id, product_id, production_date, expiration_date, now],
     )?;
-    bridge_batch(BatchRecord {
-        id: batch_id,
-        product_id,
-        production_date,
-        expiration_date,
-        quantity: input.quantity,
-        created_at: now,
-    })
+    record_movement(
+        transaction,
+        &actor,
+        &batch_id,
+        i64::from(input.quantity),
+        MovementType::StartingQuantity,
+        None,
+        MovementLink::None,
+    )?;
+    load_batch(transaction, &batch_id)
+}
+
+/// Reads one batch of the transaction, after its movements were applied.
+fn load_batch(transaction: &Transaction<'_>, id: &str) -> Result<ProductBatch, AppError> {
+    let record = transaction
+        .query_row(
+            "SELECT id, productId, productionDate, expirationDate, quantity, createdAt FROM ProductBatch WHERE id = ?1",
+            [id],
+            read_batch,
+        )
+        .optional()?
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    bridge_batch(record)
 }
 
 fn map_product_insert_error(error: rusqlite::Error) -> AppError {
@@ -544,6 +569,7 @@ fn update_in_transaction(
     id: &str,
     input: &ProductBatchInput,
 ) -> Result<ProductBatch, AppError> {
+    let actor = acting_user(transaction, &input.user_id)?;
     let product_id = input
         .product_id
         .as_deref()
@@ -560,6 +586,19 @@ fn update_in_transaction(
         .map(storage_date)
         .transpose()?;
     let now = time::current_db_time();
+    let current: i64 = transaction
+        .query_row(
+            "SELECT quantity FROM ProductBatch WHERE id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    // A batch with an open negative-stock issue is fixed by an admin only (FR-014, FR-044).
+    let flagged = has_open_negative_stock(transaction, id)?;
+    if flagged {
+        require_admin(&actor)?;
+    }
     let product_changed = transaction.execute(
         "UPDATE Product SET name = COALESCE(?1, name), description = ?2, unitPrice = ?3, isExpirable = COALESCE(?4, isExpirable), updatedAt = ?5 WHERE id = ?6",
         params![
@@ -575,28 +614,45 @@ fn update_in_transaction(
         return Err(AppError::new(ErrorCode::NotFound));
     }
     let batch_changed = transaction.execute(
-        "UPDATE ProductBatch SET quantity = ?1, productionDate = ?2, expirationDate = ?3 WHERE id = ?4",
-        params![input.quantity, production_date, expiration_date, id],
+        "UPDATE ProductBatch SET productionDate = ?1, expirationDate = ?2 WHERE id = ?3",
+        params![production_date, expiration_date, id],
     )?;
     if batch_changed == 0 {
         return Err(AppError::new(ErrorCode::NotFound));
     }
-    let batch = transaction.query_row(
-        "SELECT id, productId, productionDate, expirationDate, quantity, createdAt FROM ProductBatch WHERE id = ?1",
-        [id],
-        read_batch,
+    // A quantity change is one stock correction with its note; dates-only edits save no movement
+    // (story 1, AC5 and AC6). `quantity` itself is only written by the movement trigger.
+    record_movement(
+        transaction,
+        &actor,
+        id,
+        i64::from(input.quantity) - current,
+        MovementType::StockCorrection,
+        input.note.as_deref(),
+        MovementLink::None,
     )?;
-    bridge_batch(batch)
+    if flagged && input.quantity >= 0 {
+        close_negative_stock_issue(transaction, &actor, id)?;
+    }
+    load_batch(transaction, id)
 }
 
-pub fn delete(connection: &Connection, id: &str) -> Result<ProductBatch, AppError> {
+/// Deletes an unused batch. Its movements go with it (they are not separately recorded, FR-011).
+/// An unknown user is `NOT_FOUND` and nothing changes; a batch with an open negative-stock issue
+/// needs an admin (`NOT_ADMIN` for anyone else).
+pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<ProductBatch, AppError> {
     let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let actor = acting_user(&transaction, user_id)?;
     let exists = transaction
         .query_row("SELECT 1 FROM ProductBatch WHERE id = ?1", [id], |_| Ok(()))
         .optional()?
         .is_some();
     if !exists {
         return Err(AppError::new(ErrorCode::NotFound));
+    }
+    // A batch with an open negative-stock issue is removed by an admin only (FR-044), like its correction.
+    if has_open_negative_stock(&transaction, id)? {
+        require_admin(&actor)?;
     }
     let in_use = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM PurchaseItem WHERE batchId = ?1) OR EXISTS(SELECT 1 FROM SaleItem WHERE batchId = ?1)",

@@ -11,6 +11,7 @@ import type {
 import type { SaleFormData } from '@/models/sales-form.ts';
 import type { SalesListResult } from '@/models/sales-list-result.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
+import { useCurrentUserStore } from '@/store/user.store.ts';
 import type { SaleItemRow } from '@/util/sale-edit-data.ts';
 
 const getInventoryId = () =>
@@ -198,6 +199,7 @@ export const updateSale = (
   payment: { amount: number; payDueDate: Date },
 ) => {
   const input: SalePaymentInput = {
+    userId: useCurrentUserStore.getState().currentUser?.id ?? '',
     amount: payment.amount,
     payDueDate: payment.payDueDate.toISOString(),
   };
@@ -210,4 +212,7 @@ export const updateSaleWithItems = (id: string, sale: SaleFormData) =>
     .then(unwrap)
     .then(hydrateSale);
 
-export const deleteSale = (id: string) => backend.deleteSale(id).then(unwrap);
+export const deleteSale = (id: string) =>
+  backend
+    .deleteSale(id, useCurrentUserStore.getState().currentUser?.id ?? '')
+    .then(unwrap);

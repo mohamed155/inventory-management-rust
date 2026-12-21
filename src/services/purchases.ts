@@ -9,6 +9,7 @@ import type {
 import type { PurchaseItem, Product, ProductBatch } from '../../generated/prisma/browser.ts';
 import type { PurchaseFormData } from '@/models/purchase-form.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
+import { useCurrentUserStore } from '@/store/user.store.ts';
 
 const getInventoryId = () =>
   useInventoryStore.getState().activeInventoryId ?? '';
@@ -211,6 +212,7 @@ export const updatePurchase = (
 ) =>
   backend
     .updatePurchase(id, {
+      userId: useCurrentUserStore.getState().currentUser?.id ?? '',
       amount: payment.amount,
       payDueDate: payment.payDueDate.toISOString(),
     })
@@ -227,4 +229,7 @@ export const updatePurchaseWithItems = (
     .then(hydratePurchase);
 
 export const deletePurchase = (id: string) =>
-  backend.deletePurchase(id).then(unwrap).then(hydratePurchase);
+  backend
+    .deletePurchase(id, useCurrentUserStore.getState().currentUser?.id ?? '')
+    .then(unwrap)
+    .then(hydratePurchase);

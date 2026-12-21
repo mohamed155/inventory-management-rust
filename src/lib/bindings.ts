@@ -37,21 +37,26 @@ export const commands = {
 	getProducts: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProductPick[]>("get_products", { inventoryId }, options),
 	createProductBatch: (inventoryId: string, input: ProductBatchInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProductBatch_Serialize>("create_product_batch", { inventoryId, input }, options),
 	updateProductBatch: (id: string, input: ProductBatchInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ProductBatch_Serialize>("update_product_batch", { id, input }, options),
-	deleteProductBatch: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<ProductBatch_Serialize>("delete_product_batch", { id }, options),
+	deleteProductBatch: (id: string, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProductBatch_Serialize>("delete_product_batch", { id, userId }, options),
 	getPurchasesPaginated: (inventoryId: string, params: PurchaseListParams_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Page<PurchaseRow>>("get_purchases_paginated", { inventoryId, params }, options),
 	createPurchase: (inventoryId: string, input: PurchaseInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Purchase>("create_purchase", { inventoryId, input }, options),
 	updatePurchaseWithItems: (inventoryId: string, id: string, input: PurchaseInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Purchase>("update_purchase_with_items", { inventoryId, id, input }, options),
 	updatePurchase: (id: string, input: PurchasePaymentInput, options?: InvokeOptions) => __TAURI_INVOKE<Purchase>("update_purchase", { id, input }, options),
-	deletePurchase: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Purchase>("delete_purchase", { id }, options),
+	deletePurchase: (id: string, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<Purchase>("delete_purchase", { id, userId }, options),
 	getPurchaseItems: (purchaseId: string, options?: InvokeOptions) => __TAURI_INVOKE<PurchaseItemRow_Serialize[]>("get_purchase_items", { purchaseId }, options),
 	getProviderPurchases: (inventoryId: string, providerId: string, options?: InvokeOptions) => __TAURI_INVOKE<ProviderPurchase[]>("get_provider_purchases", { inventoryId, providerId }, options),
 	getSalesPaginated: (inventoryId: string, params: SaleListParams_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Page<SaleRow>>("get_sales_paginated", { inventoryId, params }, options),
 	createSale: (inventoryId: string, input: SaleInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Sale>("create_sale", { inventoryId, input }, options),
 	updateSaleWithItems: (inventoryId: string, id: string, input: SaleInput_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Sale>("update_sale_with_items", { inventoryId, id, input }, options),
 	updateSale: (id: string, input: SalePaymentInput, options?: InvokeOptions) => __TAURI_INVOKE<Sale>("update_sale", { id, input }, options),
-	deleteSale: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Sale>("delete_sale", { id }, options),
+	deleteSale: (id: string, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<Sale>("delete_sale", { id, userId }, options),
 	getSaleItems: (saleId: string, options?: InvokeOptions) => __TAURI_INVOKE<SaleItemRow_Serialize[]>("get_sale_items", { saleId }, options),
 	getCustomerSales: (inventoryId: string, customerId: string, options?: InvokeOptions) => __TAURI_INVOKE<CustomerSale[]>("get_customer_sales", { inventoryId, customerId }, options),
+	getBatchHistory: (batchId: string, options?: InvokeOptions) => __TAURI_INVOKE<BatchMovement_Serialize[]>("get_batch_history", { batchId }, options),
+	getSalePayments: (saleId: string, options?: InvokeOptions) => __TAURI_INVOKE<PaymentRecord_Serialize[]>("get_sale_payments", { saleId }, options),
+	getPurchasePayments: (purchaseId: string, options?: InvokeOptions) => __TAURI_INVOKE<PaymentRecord_Serialize[]>("get_purchase_payments", { purchaseId }, options),
+	listDataIssues: (inventoryId: string, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<DataIssue_Serialize[]>("list_data_issues", { inventoryId, userId }, options),
+	acknowledgeDataIssue: (id: string, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<DataIssue_Serialize>("acknowledge_data_issue", { id, userId }, options),
 	getTotalSalesAmount: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("get_total_sales_amount", { inventoryId }, options),
 	getTotalPurchasesAmount: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("get_total_purchases_amount", { inventoryId }, options),
 	getTotalProfit: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<number | null>("get_total_profit", { inventoryId }, options),
@@ -122,6 +127,39 @@ export type AppError_Serialize = {
 };
 
 export type BackupOutcome = { status: "saved" } | { status: "cancelled" };
+
+/**  A stock movement of one batch, as shown in the batch history (contracts/ipc-commands.md). */
+export type BatchMovement = BatchMovement_Serialize | BatchMovement_Deserialize;
+
+/**  A stock movement of one batch, as shown in the batch history (contracts/ipc-commands.md). */
+export type BatchMovement_Deserialize = {
+	id: string,
+	createdAt: string,
+	type: MovementType,
+	change: number,
+	resultingQuantity: number,
+	userName?: string | null,
+	note?: string | null,
+	saleId?: string | null,
+	purchaseId?: string | null,
+	reference?: string | null,
+	beforeUpgrade: boolean,
+};
+
+/**  A stock movement of one batch, as shown in the batch history (contracts/ipc-commands.md). */
+export type BatchMovement_Serialize = {
+	id: string,
+	createdAt: string,
+	type: MovementType,
+	change: number,
+	resultingQuantity: number,
+	userName: string | null,
+	note: string | null,
+	saleId: string | null,
+	purchaseId: string | null,
+	reference: string | null,
+	beforeUpgrade: boolean,
+};
 
 /**  A batch and its complete product for batch pickers. */
 export type BatchWithProduct = BatchWithProduct_Serialize | BatchWithProduct_Deserialize;
@@ -263,6 +301,35 @@ export type Customer_Serialize = {
 	updatedAt: string,
 };
 
+/**  An item of the "needs attention" list (contracts/ipc-commands.md). */
+export type DataIssue = DataIssue_Serialize | DataIssue_Deserialize;
+
+/**  An item of the "needs attention" list (contracts/ipc-commands.md). */
+export type DataIssue_Deserialize = {
+	id: string,
+	kind: IssueKind,
+	batchId?: string | null,
+	saleId?: string | null,
+	purchaseId?: string | null,
+	label: string,
+	detail?: string | null,
+	detectedAt: string,
+	resolvedAt?: string | null,
+};
+
+/**  An item of the "needs attention" list (contracts/ipc-commands.md). */
+export type DataIssue_Serialize = {
+	id: string,
+	kind: IssueKind,
+	batchId: string | null,
+	saleId: string | null,
+	purchaseId: string | null,
+	label: string,
+	detail: string | null,
+	detectedAt: string,
+	resolvedAt: string | null,
+};
+
 /**  The imported date format setting. */
 export type DateFormatPattern = "dd/MM/yyyy" | "MM/dd/yyyy" | "yyyy-MM-dd";
 
@@ -273,7 +340,7 @@ export type DayRange = {
 };
 
 /**  Stable error codes returned across the backend boundary. */
-export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "CUSTOMER_NOT_IN_INVENTORY" | "SALE_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "NOT_SUPPORTED" | "NOT_ADMIN" | "BACKUP_PASSWORD_TOO_SHORT" | "BACKUP_WRONG_PASSWORD" | "BACKUP_DAMAGED" | "BACKUP_TOO_NEW" | "BACKUP_WRITE_FAILED" | "RESTORE_FAILED" | "DB_BUSY" | "DATABASE" | "INVALID_DASHBOARD_SETTING" | "INTERNAL";
+export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "CUSTOMER_NOT_IN_INVENTORY" | "SALE_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "NOT_SUPPORTED" | "NOT_ADMIN" | "BACKUP_PASSWORD_TOO_SHORT" | "BACKUP_WRONG_PASSWORD" | "BACKUP_DAMAGED" | "BACKUP_TOO_NEW" | "BACKUP_WRITE_FAILED" | "RESTORE_FAILED" | "DB_BUSY" | "DATABASE" | "INVALID_DASHBOARD_SETTING" | "PRODUCT_IN_USE" | "PAID_EXCEEDS_TOTAL" | "PAID_BELOW_ZERO" | "INVALID_PAYMENT_AMOUNT" | "ISSUE_NOT_ACKNOWLEDGEABLE" | "INTERNAL";
 
 /**  A product batch whose expiration date has passed. */
 export type ExpiredBatch = {
@@ -325,6 +392,9 @@ export type Inventory = {
 	updatedAt: string,
 };
 
+/**  Kind of a "needs attention" item (data-model.md `DataIssue.kind`). */
+export type IssueKind = "negative_stock" | "paid_out_of_range" | "rounded" | "mismatch";
+
 /**  The imported language setting. */
 export type Language = "en" | "ar";
 
@@ -341,6 +411,9 @@ export type MonthlyPoint = {
 	purchases: number | null,
 	profit: number | null,
 };
+
+/**  Kind of a stock movement (data-model.md `StockMovement.type`, FR-010). */
+export type MovementType = "starting_quantity" | "purchase_received" | "purchase_edited" | "purchase_deleted" | "sale" | "sale_edited" | "sale_deleted" | "stock_correction" | "opening_balance";
 
 /**  New user fields accepted by the create command. */
 export type NewUser = NewUser_Serialize | NewUser_Deserialize;
@@ -380,6 +453,30 @@ export type OverduePayments = {
 export type Page<T> = {
 	data: T[],
 	total: number,
+};
+
+/**  Kind of a payment record (data-model.md `Payment.kind`). */
+export type PaymentKind = "payment" | "correction" | "before_upgrade";
+
+/**  A payment of one sale or purchase, as shown in its payment history (contracts/ipc-commands.md). */
+export type PaymentRecord = PaymentRecord_Serialize | PaymentRecord_Deserialize;
+
+/**  A payment of one sale or purchase, as shown in its payment history (contracts/ipc-commands.md). */
+export type PaymentRecord_Deserialize = {
+	id: string,
+	createdAt: string,
+	amount: number | null,
+	kind: PaymentKind,
+	userName?: string | null,
+};
+
+/**  A payment of one sale or purchase, as shown in its payment history (contracts/ipc-commands.md). */
+export type PaymentRecord_Serialize = {
+	id: string,
+	createdAt: string,
+	amount: number | null,
+	kind: PaymentKind,
+	userName: string | null,
 };
 
 export type PlatformValue = "win32" | "darwin" | "linux" | "android" | "ios";
@@ -443,6 +540,10 @@ export type ProductBatchInput_Deserialize = {
 	quantity: number,
 	productionDate?: string | null,
 	expirationDate?: string | null,
+	/**  The user who makes the change (research R10); an unknown user is `NOT_FOUND`. */
+	userId: string,
+	/**  Optional note for a quantity change, saved with the stock correction (FR-014). */
+	note?: string | null,
 };
 
 /**  Closed product and batch fields accepted by create and update. */
@@ -456,6 +557,10 @@ export type ProductBatchInput_Serialize = {
 	quantity: number,
 	productionDate: string | null,
 	expirationDate: string | null,
+	/**  The user who makes the change (research R10); an unknown user is `NOT_FOUND`. */
+	userId: string,
+	/**  Optional note for a quantity change, saved with the stock correction (FR-014). */
+	note: string | null,
 };
 
 /**  Closed stock-row list request. */
@@ -789,8 +894,9 @@ export type PurchaseListParams_Serialize = {
 	filter: PurchaseFilter_Serialize,
 };
 
-/**  Payment amount and new due date. */
+/**  Payment amount and new due date, with the user who records the payment (spec 010, research R10). */
 export type PurchasePaymentInput = {
+	userId: string,
 	amount: number | null,
 	payDueDate: string,
 };
@@ -814,6 +920,8 @@ export type PurchaseRow = {
 	netTotal: number,
 	remainingCost: number | null,
 	status: PurchaseStatus,
+	/**  Whether the purchase has an open data issue (spec 010, T043). */
+	hasIssue: boolean,
 };
 
 /**  The imported purchase and sale editing mode. */
@@ -981,8 +1089,9 @@ export type SaleListParams_Serialize = {
 	filter: SaleFilter_Serialize,
 };
 
-/**  Payment amount and new due date. */
+/**  Payment amount, the user recording it (spec 010 R10), and new due date. */
 export type SalePaymentInput = {
+	userId: string,
 	amount: number | null,
 	payDueDate: string,
 };
@@ -1006,6 +1115,8 @@ export type SaleRow = {
 	totalCost: number | null,
 	remainingCost: number | null,
 	status: SaleStatus,
+	/**  Whether the sale has an open data issue (spec 010, T043). */
+	hasIssue: boolean,
 };
 
 /**  Allowed sale list sort columns. */
@@ -1042,6 +1153,8 @@ export type StockRow_Deserialize = {
 	productionDate?: string | null,
 	expirationDate?: string | null,
 	createdAt: string,
+	/**  Whether the batch has an open data issue (spec 010, T043). */
+	hasIssue: boolean,
 	totalQuantity: number,
 };
 
@@ -1059,6 +1172,8 @@ export type StockRow_Serialize = {
 	productionDate: string | null,
 	expirationDate: string | null,
 	createdAt: string,
+	/**  Whether the batch has an open data issue (spec 010, T043). */
+	hasIssue: boolean,
 	totalQuantity: number,
 };
 

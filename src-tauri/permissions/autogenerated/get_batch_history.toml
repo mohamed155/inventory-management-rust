@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-get-batch-history"
+description = "Enables the get_batch_history command without any pre-configured scope."
+commands.allow = ["get_batch_history"]
+
+[[permission]]
+identifier = "deny-get-batch-history"
+description = "Denies the get_batch_history command without any pre-configured scope."
+commands.deny = ["get_batch_history"]

@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Activity, useEffect, useMemo } from 'react';
+import { Activity, useEffect, useMemo, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import z from 'zod';
@@ -31,7 +31,8 @@ type UpdatePaymentProps = {
   open: boolean;
   type: 'purchase' | 'sale';
   data?: PaymentData;
-  onClose: (data?: { amount: number; payDueDate: Date }) => void;
+  /** May reject with the backend error; the dialog then stays open and shows its message. */
+  onClose: (data?: { amount: number; payDueDate: Date }) => void | Promise<void>;
 };
 
 function UpdatePaymentDialog({
@@ -41,6 +42,7 @@ function UpdatePaymentDialog({
   onClose,
 }: UpdatePaymentProps) {
   const { t } = useTranslation();
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const currentRemainingCost = Number(data?.remainingCost ?? 0);
 
@@ -73,7 +75,12 @@ function UpdatePaymentDialog({
   }, [form, data]);
 
   const onSubmit = async () => {
-    onClose(form.getValues());
+    setSaveError(null);
+    try {
+      await onClose(form.getValues());
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : String(error));
+    }
   };
 
   if (data) {
@@ -125,6 +132,11 @@ function UpdatePaymentDialog({
                 )}
               />
             </FieldGroup>
+            {saveError && (
+              <p role="alert" className="text-destructive text-sm">
+                {saveError}
+              </p>
+            )}
             <DialogFooter>
               <Button className="w-full" onClick={form.handleSubmit(onSubmit)}>
                 {t('Update Payment')}

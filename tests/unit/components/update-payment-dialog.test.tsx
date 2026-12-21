@@ -2,6 +2,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import UpdatePaymentDialog from '@/components/dialogs/update-payment-dialog.tsx';
+import { BackendError } from '@/lib/backend-errors.ts';
 import i18n from 'i18next';
 import '@/i18n/i18n.ts';
 
@@ -83,5 +84,18 @@ describe('UpdatePaymentDialog', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Update Payment' }));
     expect(await screen.findByText('Enter a valid number.')).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
+  });
+
+  it('keeps the dialog open and shows the translated backend message when saving fails', async () => {
+    const onClose = vi.fn().mockRejectedValue(new BackendError('INVALID_PAYMENT_AMOUNT'));
+    render(<UpdatePaymentDialog open type="sale" data={paymentData('sale', 30) as any} onClose={onClose} />);
+    await setAmount('5');
+    fireEvent.click(screen.getByRole('button', { name: 'Update Payment' }));
+
+    expect(await screen.findByText(
+      'Enter an amount above 0, no more than the amount remaining, with at most 2 decimal places',
+    )).toBeTruthy();
+    expect(onClose).toHaveBeenCalledWith({ amount: 5, payDueDate: date });
+    expect(screen.getByText('Payment Amount')).toBeTruthy();
   });
 });

@@ -5,6 +5,10 @@ use uuid::Uuid;
 use crate::contacts::{classify_constraint, ConstraintKind};
 use crate::customers::{self, CustomerInput};
 use crate::error::{AppError, ErrorCode};
+use crate::ledger::issues::close_paid_out_of_range_issue;
+use crate::ledger::movements::{record_movement, MovementLink};
+use crate::ledger::payments::{record_payment, to_cents, PaymentTarget};
+use crate::ledger::{acting_user, require_admin, Actor, MovementType, PaymentKind};
 use crate::time;
 
 use super::{Sale, SaleInput, SaleLineInput, SalePaymentInput};
@@ -66,6 +70,83 @@ fn map_foreign_key_error(error: rusqlite::Error) -> AppError {
     }
 }
 
+/// Largest difference the money rules allow between two amounts in currency units (spec 4 and 5).
+const MONEY_TOLERANCE: f64 = 0.005;
+
+/// The sale total in currency units: lines less the discount.
+fn total_of(input: &SaleInput) -> f64 {
+    let gross: f64 = input
+        .products
+        .iter()
+        .map(|line| f64::from(line.quantity) * line.unit_price)
+        .sum();
+    gross - input.discount.unwrap_or(0.0)
+}
+
+/// Refuses a paid amount below zero or above the total (spec 010 story 2, AC5).
+fn check_paid(paid_cents: i64, total: f64) -> Result<(), AppError> {
+    if paid_cents < 0 {
+        return Err(AppError::new(ErrorCode::PaidBelowZero));
+    }
+    if cents_to_units(paid_cents) > total + MONEY_TOLERANCE {
+        return Err(AppError::new(ErrorCode::PaidExceedsTotal));
+    }
+    Ok(())
+}
+
+fn cents_to_units(cents: i64) -> f64 {
+    cents as f64 / 100.0
+}
+
+/// The sum of the payments recorded for this sale, in cents. The payments are the source of truth.
+fn paid_cents(transaction: &Transaction<'_>, sale_id: &str) -> Result<i64, AppError> {
+    Ok(transaction.query_row(
+        "SELECT COALESCE(SUM(amountCents), 0) FROM Payment WHERE saleId=?1",
+        [sale_id],
+        |row| row.get(0),
+    )?)
+}
+
+/// A sale with an open `paid_out_of_range` or `rounded` issue can be changed only by an admin.
+fn require_admin_when_flagged(
+    transaction: &Transaction<'_>,
+    actor: &Actor,
+    sale_id: &str,
+) -> Result<(), AppError> {
+    let flagged: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM DataIssue WHERE saleId=?1 AND resolvedAt IS NULL AND kind IN ('paid_out_of_range', 'rounded'))",
+        [sale_id],
+        |row| row.get(0),
+    )?;
+    if flagged {
+        require_admin(actor)
+    } else {
+        Ok(())
+    }
+}
+
+/// The current and the requested paid amount in cents for an edit. A requested amount within
+/// 0.005 of the stored paid amount counts as unchanged (research R7).
+fn edited_paid_cents(
+    transaction: &Transaction<'_>,
+    sale_id: &str,
+    input: &SaleInput,
+) -> Result<(i64, i64), AppError> {
+    let stored: f64 = transaction.query_row(
+        "SELECT paidAmount FROM Sale WHERE id=?1",
+        [sale_id],
+        |row| row.get(0),
+    )?;
+    let current = paid_cents(transaction, sale_id)?;
+    let requested = if (input.paid_amount - stored).abs() < MONEY_TOLERANCE {
+        current
+    } else {
+        to_cents(input.paid_amount)?
+    };
+    check_paid(requested, total_of(input))?;
+    Ok((current, requested))
+}
+
 pub fn create(
     connection: &Connection,
     inventory_id: &str,
@@ -86,6 +167,9 @@ fn create_in_transaction(
     inventory_id: &str,
     input: &SaleInput,
 ) -> Result<Sale, AppError> {
+    let actor = acting_user(transaction, &input.user_id)?;
+    let paid_cents = to_cents(input.paid_amount)?;
+    check_paid(paid_cents, total_of(input))?;
     let customer_id = match input
         .customer_id
         .as_deref()
@@ -132,7 +216,7 @@ fn create_in_transaction(
                 input.user_id,
                 customer_id,
                 inventory_id,
-                input.paid_amount,
+                0.0,
                 input.discount.unwrap_or(0.0),
                 date,
                 pay_due_date,
@@ -140,7 +224,18 @@ fn create_in_transaction(
             ],
         )
         .map_err(map_foreign_key_error)?;
+    // The stored paid amount starts at 0; the first payment is the paid amount entered (story 2).
+    if paid_cents > 0 {
+        record_payment(
+            transaction,
+            &actor,
+            PaymentTarget::Sale(&sale_id),
+            paid_cents,
+            PaymentKind::Payment,
+        )?;
+    }
 
+    start_held_totals(transaction, &sale_id)?;
     for line in &input.products {
         let belongs_to_inventory = transaction
             .query_row(
@@ -155,10 +250,77 @@ fn create_in_transaction(
         }
         allocate_line(transaction, &sale_id, &line.id, line)?;
     }
+    record_batch_changes(transaction, &actor, &sale_id, MovementType::Sale)?;
 
     sale_by_id(transaction, &sale_id)
 }
 
+/// Copies this sale's current per-batch totals into `temp._sale_edit_held` (research R2). The table
+/// is empty for a new sale. `record_batch_changes` drops it before the transaction commits, and a
+/// rollback removes it with the rest of the transaction.
+fn start_held_totals(transaction: &Transaction<'_>, sale_id: &str) -> Result<(), AppError> {
+    transaction.execute_batch(
+        "DROP TABLE IF EXISTS temp._sale_edit_held;
+         CREATE TEMP TABLE _sale_edit_held (batchId TEXT PRIMARY KEY, quantity INTEGER NOT NULL);",
+    )?;
+    transaction.execute(
+        "INSERT INTO temp._sale_edit_held (batchId, quantity) SELECT batchId, SUM(quantity) FROM SaleItem WHERE saleId = ?1 GROUP BY batchId ORDER BY MIN(rowid)",
+        [sale_id],
+    )?;
+    Ok(())
+}
+
+/// Writes one movement per batch whose total changed (FR-013): the old total minus the new one, so
+/// a batch that the sale no longer uses gives its whole old total back. Then drops the held table.
+/// Create and edit share this path; a new sale has no old totals, so every movement is `kind`.
+fn record_batch_changes(
+    transaction: &Transaction<'_>,
+    actor: &Actor,
+    sale_id: &str,
+    kind: MovementType,
+) -> Result<(), AppError> {
+    let new_totals = transaction
+        .prepare("SELECT batchId, SUM(quantity) FROM SaleItem WHERE saleId = ?1 GROUP BY batchId ORDER BY MIN(rowid)")?
+        .query_map([sale_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    let held = transaction
+        .prepare("SELECT batchId, quantity FROM temp._sale_edit_held ORDER BY rowid")?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let link = MovementLink::Sale(sale_id);
+    for (batch_id, new_total) in &new_totals {
+        let old_total = held
+            .iter()
+            .find(|(held_batch, _)| held_batch == batch_id)
+            .map_or(0, |(_, quantity)| *quantity);
+        record_movement(
+            transaction,
+            actor,
+            batch_id,
+            old_total - *new_total,
+            kind,
+            None,
+            link,
+        )?;
+    }
+    for (batch_id, old_total) in &held {
+        if !new_totals
+            .iter()
+            .any(|(new_batch, _)| new_batch == batch_id)
+        {
+            record_movement(transaction, actor, batch_id, *old_total, kind, None, link)?;
+        }
+    }
+    transaction.execute_batch("DROP TABLE temp._sale_edit_held")?;
+    Ok(())
+}
+
+/// Takes `line.quantity` from the product's batches in FIFO order by expiry. A batch offers its
+/// stock, plus what this sale held in it before an edit, minus what this sale has already taken from
+/// it on earlier lines. Only `SaleItem` rows are written here; the stock moves through the ledger.
 fn allocate_line(
     transaction: &Transaction<'_>,
     sale_id: &str,
@@ -171,14 +333,14 @@ fn allocate_line(
 
     let batches = transaction
         .prepare(
-            "SELECT id, quantity FROM ProductBatch WHERE productId = ?1 AND quantity > 0 ORDER BY CASE WHEN expirationDate IS NULL THEN 1 ELSE 0 END, expirationDate ASC, CASE WHEN productionDate IS NULL THEN 1 ELSE 0 END, productionDate ASC, createdAt ASC",
+            "SELECT id, available FROM (SELECT b.id AS id, b.expirationDate AS expirationDate, b.productionDate AS productionDate, b.createdAt AS createdAt, b.quantity + COALESCE(h.quantity, 0) - COALESCE((SELECT SUM(i.quantity) FROM SaleItem i WHERE i.saleId = ?2 AND i.batchId = b.id), 0) AS available FROM ProductBatch b LEFT JOIN temp._sale_edit_held h ON h.batchId = b.id WHERE b.productId = ?1) WHERE available > 0 ORDER BY CASE WHEN expirationDate IS NULL THEN 1 ELSE 0 END, expirationDate ASC, CASE WHEN productionDate IS NULL THEN 1 ELSE 0 END, productionDate ASC, createdAt ASC",
         )?
-        .query_map([product_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i32>(1)?))
+        .query_map(params![product_id, sale_id], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let available = batches.iter().try_fold(0_i64, |sum, (_, quantity)| {
-        sum.checked_add(i64::from(*quantity))
+        sum.checked_add(*quantity)
             .ok_or_else(|| AppError::internal("product batch quantity sum overflow"))
     })?;
     if available < i64::from(line.quantity) {
@@ -189,24 +351,14 @@ fn allocate_line(
     }
 
     let mut remaining = i64::from(line.quantity);
-    for (batch_id, batch_quantity) in batches {
+    for (batch_id, batch_available) in batches {
         if remaining == 0 {
             break;
         }
-        let allocated = remaining.min(i64::from(batch_quantity));
+        let allocated = remaining.min(batch_available);
         let allocated_i32 = i32::try_from(allocated).map_err(|_| {
             AppError::internal("allocated sale quantity exceeds the supported range")
         })?;
-        let changed = transaction.execute(
-            "UPDATE ProductBatch SET quantity = quantity - ?1 WHERE id = ?2 AND quantity >= ?1",
-            params![allocated_i32, batch_id],
-        )?;
-        if changed == 0 {
-            // Cannot happen under BEGIN IMMEDIATE: the guard only keeps stock from going below 0.
-            return Err(AppError::internal(
-                "guarded batch decrement changed no rows",
-            ));
-        }
         transaction.execute(
             "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
@@ -238,6 +390,9 @@ pub fn update_with_items(
         )
         .optional()?
         .ok_or_else(|| AppError::new(ErrorCode::SaleNotInInventory))?;
+    let actor = acting_user(&transaction, &input.user_id)?;
+    require_admin_when_flagged(&transaction, &actor, id)?;
+    let (current_cents, requested_cents) = edited_paid_cents(&transaction, id, input)?;
 
     let customer_id = match input
         .customer_id
@@ -273,18 +428,9 @@ pub fn update_with_items(
         }
     };
 
-    let old_items = transaction
-        .prepare("SELECT batchId, quantity FROM SaleItem WHERE saleId=?1 ORDER BY rowid")?
-        .query_map([id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
-        })?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-    for (batch_id, quantity) in old_items {
-        transaction.execute(
-            "UPDATE ProductBatch SET quantity = quantity + ?1 WHERE id = ?2",
-            params![quantity, batch_id],
-        )?;
-    }
+    // The old lines are removed below, so their totals are copied first (research R2). Stock is not
+    // touched here: the movements written at the end carry the net change per batch.
+    start_held_totals(&transaction, id)?;
     transaction.execute("DELETE FROM SaleItem WHERE saleId=?1", [id])?;
 
     for line in &input.products {
@@ -305,42 +451,93 @@ pub fn update_with_items(
     let date = storage_date(&input.date)?;
     let pay_due_date = storage_date(&input.pay_due_date)?;
     transaction.execute(
-        "UPDATE Sale SET paidAmount=?1, discount=?2, date=?3, payDueDate=?4, customerId=?5, updatedAt=?6 WHERE id=?7",
-        params![input.paid_amount, input.discount.unwrap_or(0.0), date, pay_due_date, customer_id, time::current_db_time(), id],
+        "UPDATE Sale SET discount=?1, date=?2, payDueDate=?3, customerId=?4, updatedAt=?5 WHERE id=?6",
+        params![input.discount.unwrap_or(0.0), date, pay_due_date, customer_id, time::current_db_time(), id],
     ).map_err(map_foreign_key_error)?;
+    // A change of the paid amount is one correction payment; earlier payments are never edited.
+    let correction = requested_cents - current_cents;
+    if correction != 0 {
+        record_payment(
+            &transaction,
+            &actor,
+            PaymentTarget::Sale(id),
+            correction,
+            PaymentKind::Correction,
+        )?;
+    }
+    record_batch_changes(&transaction, &actor, id, MovementType::SaleEdited)?;
+    // The paid amount was checked against the new total above, so a flagged paid amount is fixed.
+    close_paid_out_of_range_issue(&transaction, &actor, PaymentTarget::Sale(id))?;
     let updated = sale_by_id(&transaction, id)?;
     transaction.commit()?;
     Ok(updated)
 }
 
+/// Records a new payment of the amount entered. The payment must be above 0 and no more than the
+/// remaining amount (story 2, AC3). Earlier payments are never changed.
 pub fn update_payment(
     connection: &Connection,
     id: &str,
     input: &SalePaymentInput,
 ) -> Result<Sale, AppError> {
+    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let actor = acting_user(&transaction, &input.user_id)?;
+    let (gross, discount): (f64, f64) = transaction
+        .query_row(
+            "SELECT COALESCE((SELECT SUM(i.unitPrice * i.quantity) FROM SaleItem i WHERE i.saleId = s.id), 0), s.discount FROM Sale s WHERE s.id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    require_admin_when_flagged(&transaction, &actor, id)?;
+
+    let cents = to_cents(input.amount)?;
+    let remaining = gross - discount - cents_to_units(paid_cents(&transaction, id)?);
+    if cents <= 0 || cents_to_units(cents) > remaining + MONEY_TOLERANCE {
+        return Err(AppError::new(ErrorCode::InvalidPaymentAmount));
+    }
+    record_payment(
+        &transaction,
+        &actor,
+        PaymentTarget::Sale(id),
+        cents,
+        PaymentKind::Payment,
+    )?;
+
     let pay_due_date = storage_date(&input.pay_due_date)?;
-    let updated = connection.query_row(
-        "UPDATE Sale SET paidAmount = paidAmount + ?1, payDueDate=?2, updatedAt=?3 WHERE id=?4 RETURNING id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt",
-        params![input.amount, pay_due_date, time::current_db_time(), id],
-        read_sale,
-    ).optional()?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
-    bridge_sale(updated)
+    transaction.execute(
+        "UPDATE Sale SET payDueDate=?1, updatedAt=?2 WHERE id=?3",
+        params![pay_due_date, time::current_db_time(), id],
+    )?;
+    let updated = sale_by_id(&transaction, id)?;
+    transaction.commit()?;
+    Ok(updated)
 }
 
-pub fn delete(connection: &Connection, id: &str) -> Result<Sale, AppError> {
+/// Deletes a sale. Its stock returns through `sale_deleted` movements (FR-031). The movements keep
+/// the sale's id and a readable reference (FR-015), so the original sale movements stay visible.
+pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Sale, AppError> {
     let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let actor = acting_user(&transaction, user_id)?;
     transaction
         .query_row("SELECT 1 FROM Sale WHERE id=?1", [id], |_| Ok(()))
         .optional()?
         .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    require_admin_when_flagged(&transaction, &actor, id)?;
     let batch_totals = transaction.prepare(
         "SELECT batchId, SUM(quantity) FROM SaleItem WHERE saleId=?1 GROUP BY batchId ORDER BY MIN(rowid)",
     )?.query_map([id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (batch_id, quantity) in batch_totals {
-        transaction.execute(
-            "UPDATE ProductBatch SET quantity=quantity + ?1 WHERE id=?2",
-            params![quantity, batch_id],
+        record_movement(
+            &transaction,
+            &actor,
+            &batch_id,
+            quantity,
+            MovementType::SaleDeleted,
+            None,
+            MovementLink::Sale(id),
         )?;
     }
     let deleted = transaction.query_row(

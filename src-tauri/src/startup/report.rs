@@ -62,6 +62,12 @@ fn write_log_in_directory(directory: &Path, entry: &str) -> std::io::Result<Path
     Ok(path)
 }
 
+/// Writes one information line to the runtime log (spec 010, research R9: the startup check's duration).
+pub fn log_info(command: &str, message: &str) {
+    let entry = format!("{} [{}]: {}", timestamp(), command, message);
+    let _ = write_log_in_locations(&runtime_log_locations(), &entry);
+}
+
 /// Logs a backend failure without accepting or recording command arguments.
 pub fn log_runtime_error(command: &str, error: &AppError) {
     let detail = error

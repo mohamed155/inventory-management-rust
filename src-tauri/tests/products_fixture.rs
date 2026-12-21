@@ -2,6 +2,7 @@
 
 mod common;
 
+use inventory_management::startup::migrate;
 use rusqlite::Connection;
 
 #[test]
@@ -9,6 +10,10 @@ fn products_fixture_opens_and_matches_its_golden_manifest() {
     let (path, db) = common::products_fixture().expect("products fixture opens");
     let golden = common::products_golden().expect("products golden parses");
     let connection = Connection::open(&path).expect("fixture copy opens through SQLite");
+    migrate::ensure_bookkeeping(&connection).expect("fixture bookkeeping table");
+    migrate::apply_pending(&connection).expect("pending migrations apply to the fixture copy");
+    common::assert_ledger_consistent(&connection)
+        .expect("ledger invariants hold on the upgraded products fixture");
 
     assert_eq!(golden.inventories.len(), 2);
     let inventory_ids = golden

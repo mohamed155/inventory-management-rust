@@ -372,6 +372,20 @@ fn replacing_and_restoring_safety_copy_swaps_the_saved_database() {
 }
 
 /// How many metadata tables the connection's database has (0 or 1).
+/// Row counts of the tables that the safety copy recorded. Tables added by later migrations (the
+/// stock and payment ledgers) are not in the recorded counts, so they are left out here; a recorded
+/// table that is missing after the restore still fails the comparison.
+fn restored_counts(
+    connection: &Connection,
+    recorded: &std::collections::BTreeMap<String, i64>,
+) -> std::collections::BTreeMap<String, i64> {
+    export::counts(connection)
+        .expect("count restored data")
+        .into_iter()
+        .filter(|(table, _)| recorded.contains_key(table))
+        .collect()
+}
+
 fn metadata_table_count(connection: &Connection) -> i64 {
     connection
         .query_row(
@@ -412,10 +426,7 @@ fn a_restore_removes_the_metadata_table_before_the_data_goes_live() {
 
     let connection = target_db.0.lock().expect("lock restored");
     assert_eq!(metadata_table_count(&connection), 0);
-    assert_eq!(
-        export::counts(&connection).expect("count restored data"),
-        info.counts
-    );
+    assert_eq!(restored_counts(&connection, &info.counts), info.counts);
 }
 
 #[test]
@@ -456,10 +467,7 @@ fn a_legacy_safety_copy_pair_restores_until_the_next_restore_replaces_it() {
     safety::restore_safety_copy(&target_db, data_dir, &admin()).expect("restore legacy copy");
     {
         let connection = target_db.0.lock().expect("lock restored");
-        assert_eq!(
-            export::counts(&connection).expect("count restored data"),
-            info.counts
-        );
+        assert_eq!(restored_counts(&connection, &info.counts), info.counts);
         assert_eq!(metadata_table_count(&connection), 0);
     }
 
@@ -523,10 +531,7 @@ fn a_single_copy_with_an_extra_supersedes_row_restores() {
         .expect("restore with the extra row");
 
     let connection = target_db.0.lock().expect("lock restored");
-    assert_eq!(
-        export::counts(&connection).expect("count restored data"),
-        info.counts
-    );
+    assert_eq!(restored_counts(&connection, &info.counts), info.counts);
     assert_eq!(metadata_table_count(&connection), 0);
     assert_ne!(inventory_name(&connection), "CHANGED");
 }

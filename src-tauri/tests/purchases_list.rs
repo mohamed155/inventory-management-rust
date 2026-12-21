@@ -105,8 +105,7 @@ struct GoldenHistoryItem {
 }
 
 fn fixture() -> (std::path::PathBuf, inventory_management::db::Db, Golden) {
-    let path = common::copy_fixture("electron-purchases.db").unwrap();
-    let db = inventory_management::db::Db::open_existing(&path).unwrap();
+    let (path, db) = common::purchases_fixture().unwrap();
     let golden_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("tests/fixtures/purchases-golden.json");
     let golden = serde_json::from_slice(&std::fs::read(golden_path).unwrap()).unwrap();
@@ -801,4 +800,83 @@ fn float_noise_is_reported_as_nothing_remaining() {
             .unwrap();
         assert_eq!(entry.remaining_cost, 0.0, "{purchase_id} in the history");
     }
+}
+
+fn purchase_query_plan(connection: &Connection, sql: &str) -> Vec<String> {
+    connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .expect("plan")
+        .query_map([], |row| row.get::<_, String>(3))
+        .expect("plan rows")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("plan values")
+}
+
+#[test]
+fn has_issue_is_true_only_for_a_purchase_with_an_open_issue() {
+    let (_path, db) = common::purchases_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let (purchase_id, inventory_id): (String, String) = connection
+        .query_row(
+            "SELECT id, inventoryId FROM Purchase ORDER BY id LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO DataIssue (id, inventoryId, kind, purchaseId, detectedAt) VALUES ('issue-purchase', ?1, 'rounded', ?2, '2026-01-01T00:00:00.000Z')",
+            rusqlite::params![inventory_id, purchase_id],
+        )
+        .unwrap();
+
+    let page = list::list_paginated(
+        &connection,
+        &inventory_id,
+        &params_with(PurchaseFilter::default(), None, None, 1),
+    )
+    .unwrap();
+    assert!(
+        page.data.iter().any(|row| row.id == purchase_id),
+        "the purchase is on the first page"
+    );
+    let mut open: Vec<String> = connection
+        .prepare("SELECT DISTINCT purchaseId FROM DataIssue WHERE resolvedAt IS NULL AND purchaseId IS NOT NULL")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    open.retain(|id: &String| page.data.iter().any(|row| row.id == *id));
+    for row in &page.data {
+        assert_eq!(row.has_issue, open.contains(&row.id), "row {}", row.id);
+    }
+    assert!(page
+        .data
+        .iter()
+        .any(|row| row.id == purchase_id && row.has_issue));
+}
+
+#[test]
+fn purchase_has_issue_uses_the_data_issue_index_and_never_scans_the_table() {
+    let (_path, db) = common::purchases_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let plan = purchase_query_plan(
+        &connection,
+        &format!(
+            "SELECT {} FROM Purchase p",
+            inventory_management::ledger::issues::has_open_issue_sql("p.id")
+        ),
+    );
+    assert!(
+        plan.iter()
+            .any(|line| line.contains("DataIssue_open_kind_record_key")),
+        "the index is used: {plan:?}"
+    );
+    assert!(
+        !plan
+            .iter()
+            .any(|line| line.contains("SCAN d") || line.contains("SCAN DataIssue")),
+        "no full scan: {plan:?}"
+    );
 }

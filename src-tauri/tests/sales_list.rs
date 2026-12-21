@@ -862,3 +862,79 @@ fn float_noise_is_reported_as_nothing_remaining() {
         assert_eq!(entry.remaining_cost, 0.0, "{sale_id} in the history");
     }
 }
+
+fn query_plan(connection: &Connection, sql: &str) -> Vec<String> {
+    connection
+        .prepare(&format!("EXPLAIN QUERY PLAN {sql}"))
+        .expect("plan")
+        .query_map([], |row| row.get::<_, String>(3))
+        .expect("plan rows")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("plan values")
+}
+
+#[test]
+fn has_issue_is_true_only_for_a_sale_with_an_open_issue() {
+    let (_path, db) = common::sales_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    connection
+        .execute(
+            "INSERT INTO DataIssue (id, inventoryId, kind, saleId, detectedAt) VALUES ('issue-open', 'default', 'rounded', 'sales-a-001', '2026-01-01T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+    connection
+        .execute(
+            "INSERT INTO DataIssue (id, inventoryId, kind, saleId, detectedAt, resolvedAt) VALUES ('issue-closed', 'default', 'rounded', 'sales-a-002', '2026-01-01T00:00:00.000Z', '2026-01-02T00:00:00.000Z')",
+            [],
+        )
+        .unwrap();
+
+    let rows = all_rows(&connection, "default", SaleFilter::default());
+    let with_issue: Vec<&str> = rows
+        .iter()
+        .filter(|row| row.has_issue)
+        .map(|row| row.id.as_str())
+        .collect();
+    let mut expected: Vec<String> = connection
+        .prepare("SELECT DISTINCT saleId FROM DataIssue WHERE resolvedAt IS NULL AND saleId IS NOT NULL ORDER BY saleId")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    expected.retain(|id| rows.iter().any(|row| row.id == *id));
+    assert!(with_issue.contains(&"sales-a-001"), "the open issue shows");
+    assert!(
+        !with_issue.contains(&"sales-a-002"),
+        "the closed issue does not"
+    );
+    assert_eq!(
+        with_issue,
+        expected.iter().map(String::as_str).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn has_issue_uses_the_data_issue_index_and_never_scans_the_table() {
+    let (_path, db) = common::sales_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let plan = query_plan(
+        &connection,
+        &format!(
+            "SELECT {} FROM Sale s",
+            inventory_management::ledger::issues::has_open_issue_sql("s.id")
+        ),
+    );
+    assert!(
+        plan.iter()
+            .any(|line| line.contains("DataIssue_open_kind_record_key")),
+        "the index is used: {plan:?}"
+    );
+    assert!(
+        !plan
+            .iter()
+            .any(|line| line.contains("SCAN d") || line.contains("SCAN DataIssue")),
+        "no full scan: {plan:?}"
+    );
+}

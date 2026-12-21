@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { BackendError } from '@/lib/backend-errors.ts';
+import { useCurrentUserStore } from '@/store/user.store.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import { stubBackend } from '../../setup/backend.ts';
 
 afterEach(() => {
   vi.unstubAllGlobals();
   useInventoryStore.setState({ activeInventoryId: null });
+  useCurrentUserStore.setState({ currentUser: null });
 });
 
 const saleResponse = {
@@ -60,13 +62,14 @@ describe('sales service', () => {
 
   it('sends payment amount and ISO due date then hydrates the result', async () => {
     const mock = stubBackend({ updateSale: vi.fn().mockResolvedValue({ success: true, data: saleResponse }) });
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as any });
     const { updateSale } = await import('@/services/sales.ts');
     const result = await updateSale('sale-1', {
       amount: 5, payDueDate: new Date('2026-02-01T00:00:00.000Z'), extra: 'drop',
     } as any);
 
     expect(mock.updateSale).toHaveBeenCalledWith('sale-1', {
-      amount: 5, payDueDate: '2026-02-01T00:00:00.000Z',
+      userId: 'user-1', amount: 5, payDueDate: '2026-02-01T00:00:00.000Z',
     });
     expect(result.payDueDate).toBeInstanceOf(Date);
   });
@@ -147,8 +150,9 @@ describe('sales service', () => {
 
   it('delegates deletion with the sale id', async () => {
     const mock = stubBackend();
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as any });
     const { deleteSale } = await import('@/services/sales.ts');
     await deleteSale('sale-1');
-    expect(mock.deleteSale).toHaveBeenCalledWith('sale-1');
+    expect(mock.deleteSale).toHaveBeenCalledWith('sale-1', 'user-1');
   });
 });

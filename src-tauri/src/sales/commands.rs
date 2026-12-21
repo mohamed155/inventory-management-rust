@@ -65,9 +65,9 @@ pub async fn update_sale(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_sale(db: State<'_, Db>, id: String) -> Result<Sale, AppError> {
+pub async fn delete_sale(db: State<'_, Db>, id: String, user_id: String) -> Result<Sale, AppError> {
     db.run("delete_sale", move |connection| {
-        write::delete(connection, &id)
+        write::delete(connection, &id, &user_id)
     })
     .await
 }
