@@ -63,3 +63,17 @@ export const isAcknowledgeable = (kind: IssueKind): boolean =>
  */
 export const hasOpenIssue = (row: object): boolean =>
   'hasIssue' in row && row.hasIssue === true;
+
+/**
+ * The second line of a needs-attention item. The backend sends numbers only ("stored|expected" for a
+ * mismatch, the stored amount for a rounded one) and the words come from here, so both languages work.
+ */
+export function issueDetailText(t: TFunction, kind: IssueKind, detail: string | null): string | null {
+  if (!detail) return null;
+  if (kind === 'mismatch') {
+    const parts = detail.split('|');
+    if (parts.length === 2) return t('Stored {{stored}}, records add up to {{expected}}', { stored: parts[0], expected: parts[1] });
+  }
+  if (kind === 'rounded') return t('Stored paid amount {{amount}}', { amount: detail });
+  return detail;
+}

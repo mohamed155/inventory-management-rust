@@ -413,6 +413,8 @@ export default {
   'Paid amount out of range': 'Paid amount out of range',
   'Rounded amount': 'Rounded amount',
   'Payment history differs': 'Payment history differs',
+  'Stored {{stored}}, records add up to {{expected}}': 'Stored {{stored}}, records add up to {{expected}}',
+  'Stored paid amount {{amount}}': 'Stored paid amount {{amount}}',
   'Fix with a correction': 'Fix with a correction',
   'Acknowledge': 'Acknowledge',
   'Detected': 'Detected',

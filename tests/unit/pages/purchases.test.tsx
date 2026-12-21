@@ -16,16 +16,38 @@ const purchaseApi = vi.hoisted(() => ({
   updatePurchaseWithItems: vi.fn(),
 }));
 vi.mock('@/services/purchases.ts', () => purchaseApi);
-vi.mock('@/components/dialogs/purchase-dialog.tsx', () => ({ default: () => null }));
+vi.mock('@/components/dialogs/purchase-dialog.tsx', () => ({
+  default: ({ open, onClose, paidError }: {
+    open: boolean;
+    onClose: (purchase?: unknown) => void;
+    paidError?: unknown;
+  }) => open ? <div role="dialog" aria-label="purchase">
+    <output data-testid="paid-error">{JSON.stringify(paidError ?? null)}</output>
+    <button onClick={() => onClose({ userId: 'user-1' })}>Try create</button>
+  </div> : null,
+}));
 vi.mock('@/components/dialogs/invoice-dialog.tsx', () => ({ default: () => null }));
 const ledger = vi.hoisted(() => ({ getPurchasePayments: vi.fn() }));
 vi.mock('@/services/ledger.ts', () => ledger);
-vi.mock('@/components/dialogs/update-payment-dialog.tsx', () => ({
-  default: ({ open, onClose }: { open: boolean; onClose: (data?: unknown) => void }) =>
-    open ? <div role="dialog" aria-label="payment"><button onClick={() => onClose({
-      amount: 10, payDueDate: new Date('2026-12-20T00:00:00.000Z'),
-    })}>Submit payment</button></div> : null,
-}));
+// Like the real dialog: a rejected save stays open and shows its message inline.
+vi.mock('@/components/dialogs/update-payment-dialog.tsx', async () => {
+  const { useState } = await import('react');
+  function PaymentDialogMock({ open, onClose }: { open: boolean; onClose: (data?: unknown) => void | Promise<void> }) {
+    const [saveError, setSaveError] = useState<string | null>(null);
+    if (!open) return null;
+    return <div role="dialog" aria-label="payment">
+      {saveError && <p role="alert">{saveError}</p>}
+      <button onClick={async () => {
+        try {
+          await onClose({ amount: 10, payDueDate: new Date('2026-12-20T00:00:00.000Z') });
+        } catch (error) {
+          setSaveError(error instanceof Error ? error.message : String(error));
+        }
+      }}>Submit payment</button>
+    </div>;
+  }
+  return { default: PaymentDialogMock };
+});
 vi.mock('@/components/table-column-filter.tsx', () => ({
   default: ({ column }: { column: { id: string; setFilterValue: (value: unknown) => void } }) =>
     column.id === 'status' ? <span>
@@ -85,14 +107,31 @@ describe('Purchases payment handling', () => {
     queryClient.clear();
   });
 
-  it('shows a translated error and leaves the payment dialog open after rejection', async () => {
+  it('shows the translated error inside the payment dialog and leaves it open after rejection', async () => {
     const queryClient = renderPurchases();
-    purchaseApi.updatePurchase.mockRejectedValue(new BackendError('NOT_FOUND'));
+    purchaseApi.updatePurchase.mockRejectedValue(new BackendError('INVALID_PAYMENT_AMOUNT'));
     await openPaymentDialog();
     fireEvent.click(screen.getByRole('button', { name: 'Submit payment' }));
 
-    await waitFor(() => expect(toast.error).toHaveBeenCalledWith('Record not found'));
+    expect((await screen.findByRole('alert')).textContent).toBe(
+      'Enter an amount above 0, no more than the amount remaining, with at most 2 decimal places',
+    );
     expect(screen.getByRole('dialog', { name: 'payment' })).not.toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
+    queryClient.clear();
+  });
+});
+
+describe('Purchases paid amount errors', () => {
+  it.each(['PAID_EXCEEDS_TOTAL', 'PAID_BELOW_ZERO'] as const)('passes %s to the purchase dialog and leaves it open', async (code) => {
+    const queryClient = renderPurchases();
+    purchaseApi.createPurchase.mockRejectedValue(new BackendError(code));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Purchase' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try create' }));
+
+    await waitFor(() => expect(screen.getByTestId('paid-error').textContent).toBe('{}'));
+    expect(screen.getByRole('dialog', { name: 'purchase' })).not.toBeNull();
+    expect(toast.error).not.toHaveBeenCalled();
     queryClient.clear();
   });
 });

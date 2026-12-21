@@ -218,6 +218,17 @@ fn a_sale_or_purchase_whose_paid_amount_differs_from_its_payments_gets_a_mismatc
         "{targets:?}"
     );
     assert_eq!(open_mismatches(&connection), 2);
+
+    // The detail holds numbers only ("stored|expected", amounts with two decimals), so the app can
+    // word it in the user's language.
+    let details: Vec<String> = connection
+        .prepare("SELECT detail FROM DataIssue WHERE kind = 'mismatch' ORDER BY detail")
+        .expect("prepare")
+        .query_map([], |row| row.get(0))
+        .expect("query")
+        .collect::<Result<_, _>>()
+        .expect("details");
+    assert_eq!(details, vec!["150.00|100.00", "45.00|40.00"]);
 }
 
 fn count_rows(connection: &Connection, table: &str) -> i64 {

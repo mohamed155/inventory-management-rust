@@ -409,6 +409,8 @@ export default {
   'Paid amount out of range': 'المبلغ المدفوع خارج النطاق',
   'Rounded amount': 'مبلغ مقرّب',
   'Payment history differs': 'سجل الدفعات يختلف',
+  'Stored {{stored}}, records add up to {{expected}}': 'المخزَّن {{stored}}، ومجموع السجلات {{expected}}',
+  'Stored paid amount {{amount}}': 'المبلغ المدفوع المخزَّن {{amount}}',
   'Fix with a correction': 'أصلحه بتصحيح',
   'Acknowledge': 'تأكيد الاطلاع',
   'Detected': 'تاريخ الاكتشاف',

@@ -36,19 +36,21 @@ pub fn record_movement(
         return Ok(());
     }
 
-    let current: i64 = transaction
+    let (current, product_id): (i64, String) = transaction
         .query_row(
-            "SELECT quantity FROM ProductBatch WHERE id = ?1",
+            "SELECT quantity, productId FROM ProductBatch WHERE id = ?1",
             [batch_id],
-            |row| row.get(0),
+            |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .optional()?
         .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
     let next = current + change;
     if next < 0 && next < current {
+        // The detail names the product, like every other INSUFFICIENT_STOCK error, because the
+        // frontend looks the line up by product.
         return Err(AppError::with_detail(
             ErrorCode::InsufficientStock,
-            format!("{batch_id}:{current}"),
+            format!("{product_id}:{current}"),
         ));
     }
 
@@ -224,7 +226,7 @@ mod tests {
         let connection = Connection::open_in_memory().unwrap();
         connection
             .execute_batch(
-                "CREATE TABLE ProductBatch (id TEXT PRIMARY KEY, quantity INTEGER NOT NULL);
+                "CREATE TABLE ProductBatch (id TEXT PRIMARY KEY, productId TEXT NOT NULL, quantity INTEGER NOT NULL);
                  CREATE TABLE StockMovement (id TEXT PRIMARY KEY, batchId TEXT NOT NULL, change INTEGER NOT NULL, type TEXT NOT NULL, createdAt TEXT NOT NULL, userId TEXT, userName TEXT, note TEXT, saleId TEXT, purchaseId TEXT, reference TEXT, beforeUpgrade INTEGER NOT NULL DEFAULT 0);
                  CREATE TABLE Customer (id TEXT PRIMARY KEY, firstname TEXT NOT NULL, lastname TEXT NOT NULL);
                  CREATE TABLE Sale (id TEXT PRIMARY KEY, customerId TEXT NOT NULL, date TEXT NOT NULL);
@@ -234,7 +236,7 @@ mod tests {
                  INSERT INTO Sale VALUES ('sale-0123456789', 'c1', '2026-05-09T00:00:00.000+00:00');
                  INSERT INTO Provider VALUES ('p1', 'Nile Supplies');
                  INSERT INTO Purchase VALUES ('purchase-abcdef', 'p1', '2026-02-01T00:00:00.000+00:00');
-                 INSERT INTO ProductBatch (id, quantity) VALUES ('b1', 0);",
+                 INSERT INTO ProductBatch (id, productId, quantity) VALUES ('b1', 'product-1', 0);",
             )
             .unwrap();
         connection
@@ -357,6 +359,8 @@ mod tests {
         .unwrap_err();
 
         assert_eq!(error.code, ErrorCode::InsufficientStock);
+        // The detail names the product, not the batch, so the frontend can find the line.
+        assert_eq!(error.detail.as_deref(), Some("product-1:0"));
         assert_eq!(movement_count(&transaction), 0);
     }
 

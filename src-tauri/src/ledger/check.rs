@@ -36,7 +36,7 @@ pub fn run(connection: &Connection) -> Result<usize, AppError> {
 
     let sales = mismatches(
         &transaction,
-        "SELECT s.id, s.inventoryId, CAST(ROUND(s.paidAmount * 100) AS TEXT), CAST(COALESCE(SUM(p.amountCents), 0) AS TEXT)
+        "SELECT s.id, s.inventoryId, printf('%.2f', ROUND(s.paidAmount * 100) / 100.0), printf('%.2f', COALESCE(SUM(p.amountCents), 0) / 100.0)
          FROM Sale s
          LEFT JOIN Payment p ON p.saleId = s.id
          GROUP BY s.id
@@ -55,7 +55,7 @@ pub fn run(connection: &Connection) -> Result<usize, AppError> {
 
     let purchases = mismatches(
         &transaction,
-        "SELECT pu.id, pu.inventoryId, CAST(ROUND(pu.paidAmount * 100) AS TEXT), CAST(COALESCE(SUM(p.amountCents), 0) AS TEXT)
+        "SELECT pu.id, pu.inventoryId, printf('%.2f', ROUND(pu.paidAmount * 100) / 100.0), printf('%.2f', COALESCE(SUM(p.amountCents), 0) / 100.0)
          FROM Purchase pu
          LEFT JOIN Payment p ON p.purchaseId = pu.id
          GROUP BY pu.id
@@ -83,7 +83,8 @@ enum Target<'a> {
     Purchase(&'a str),
 }
 
-/// Rows of `(record id, inventory id, stored value, value the records add up to)`, both as text.
+/// Rows of `(record id, inventory id, stored value, value the records add up to)`, both as text:
+/// a whole number for stock, an amount with two decimals for money.
 fn mismatches(
     transaction: &Transaction<'_>,
     query: &str,
@@ -109,7 +110,8 @@ fn insert_mismatch(
         Target::Sale(id) => (None, Some(id), None),
         Target::Purchase(id) => (None, None, Some(id)),
     };
-    let detail = format!("stored {stored}, records add up to {expected}");
+    // Language-neutral on purpose: the app words it in the user's language ("stored|expected").
+    let detail = format!("{stored}|{expected}");
     // An admin's acknowledgement of these exact values is kept: the same disagreement is not raised
     // again at the next start. Different values are a new disagreement and open a new issue.
     transaction.execute(

@@ -34,6 +34,7 @@ import {
 } from '@/services/sales.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 import { isPhoneConflictError } from '@/util/phone.ts';
+import { isPaidAmountError } from '@/util/paid.ts';
 import { toSaleEditData } from '@/util/sale-edit-data.ts';
 import { parseInsufficientStockError } from '@/util/stock-error.ts';
 import type { Sale } from '../../generated/prisma/browser.ts';
@@ -59,6 +60,7 @@ function Sales() {
     productId: string;
     available: number;
   } | null>(null);
+  const [salePaidError, setSalePaidError] = useState<object | null>(null);
   const [salePhoneError, setSalePhoneError] = useState<object | null>(null);
 
   useEffect(() => {
@@ -66,6 +68,7 @@ function Sales() {
       setEditSale(undefined);
       setSaleStockError(null);
       setSalePhoneError(null);
+      setSalePaidError(null);
       setSaleDialogOpen(true);
       window.history.replaceState({}, '');
     }
@@ -171,6 +174,7 @@ function Sales() {
         setEditSale(toSaleEditData(sale, items));
         setSaleStockError(null);
         setSalePhoneError(null);
+        setSalePaidError(null);
         setSaleDialogOpen(true);
       } catch (error) {
         toast.error(
@@ -307,6 +311,7 @@ function Sales() {
     if (!sale) {
       setSaleStockError(null);
       setSalePhoneError(null);
+      setSalePaidError(null);
       setEditSale(undefined);
       setSaleDialogOpen(false);
       return;
@@ -319,6 +324,7 @@ function Sales() {
       }
       setSaleStockError(null);
       setSalePhoneError(null);
+      setSalePaidError(null);
       setEditSale(undefined);
       setSaleDialogOpen(false);
       setSaleFormKey((key) => key + 1);
@@ -333,6 +339,10 @@ function Sales() {
       }
       if (isPhoneConflictError(error)) {
         setSalePhoneError({});
+        return;
+      }
+      if (isPaidAmountError(error)) {
+        setSalePaidError({});
         return;
       }
       toast.error(
@@ -350,18 +360,13 @@ function Sales() {
     payDueDate: Date;
   }) => {
     if (data && selectedSale) {
-      try {
-        await updateSale(selectedSale.id, {
-          amount: data.amount,
-          payDueDate: data.payDueDate,
-        });
-        setUpdatePaymentOpen(false);
-        void refetchSales();
-      } catch (error) {
-        toast.error(
-          error instanceof Error ? error.message : t('Failed to update sale'),
-        );
-      }
+      // A refused payment rejects here on purpose: the dialog stays open and shows the message.
+      await updateSale(selectedSale.id, {
+        amount: data.amount,
+        payDueDate: data.payDueDate,
+      });
+      setUpdatePaymentOpen(false);
+      void refetchSales();
       return;
     }
     setUpdatePaymentOpen(false);
@@ -375,6 +380,7 @@ function Sales() {
         onClose={handleDialogClose}
         stockError={saleStockError}
         phoneError={salePhoneError}
+        paidError={salePaidError}
         initialData={editSale}
       />
       <Activity mode={selectedSale ? 'visible' : 'hidden'}>

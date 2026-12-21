@@ -37,6 +37,7 @@ import {
 } from '@/services/purchases.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 import { isPhoneConflictError } from '@/util/phone.ts';
+import { isPaidAmountError } from '@/util/paid.ts';
 import { toPurchaseEditData } from '@/util/purchase-edit-data.ts';
 import { parseInsufficientStockError } from '@/util/stock-error.ts';
 import type { Purchase } from '../../generated/prisma/browser.ts';
@@ -62,6 +63,7 @@ function Purchases() {
     productId: string;
     available: number;
   } | null>(null);
+  const [purchasePaidError, setPurchasePaidError] = useState<object | null>(null);
   const [purchasePhoneError, setPurchasePhoneError] = useState<object | null>(
     null,
   );
@@ -71,6 +73,7 @@ function Purchases() {
       setEditPurchase(undefined);
       setPurchaseStockError(null);
       setPurchasePhoneError(null);
+      setPurchasePaidError(null);
       setPurchaseDialogOpen(true);
       window.history.replaceState({}, '');
     }
@@ -176,6 +179,7 @@ function Purchases() {
         setEditPurchase(toPurchaseEditData(purchase, items));
         setPurchaseStockError(null);
         setPurchasePhoneError(null);
+        setPurchasePaidError(null);
         setPurchaseDialogOpen(true);
       } catch (error) {
         toast.error(
@@ -312,6 +316,7 @@ function Purchases() {
     if (!purchase) {
       setPurchaseStockError(null);
       setPurchasePhoneError(null);
+      setPurchasePaidError(null);
       setEditPurchase(undefined);
       setPurchaseDialogOpen(false);
       return;
@@ -324,6 +329,7 @@ function Purchases() {
       }
       setPurchaseStockError(null);
       setPurchasePhoneError(null);
+      setPurchasePaidError(null);
       setEditPurchase(undefined);
       setPurchaseDialogOpen(false);
       setPurchaseFormKey((key) => key + 1);
@@ -340,6 +346,10 @@ function Purchases() {
         setPurchasePhoneError({});
         return;
       }
+      if (isPaidAmountError(error)) {
+        setPurchasePaidError({});
+        return;
+      }
       toast.error(
         error instanceof Error ? error.message : t('Failed to update purchase'),
       );
@@ -351,18 +361,13 @@ function Purchases() {
     payDueDate: Date;
   }) => {
     if (data && selectedPurchase) {
-      try {
-        await updatePurchase(selectedPurchase.id, {
-          amount: data.amount,
-          payDueDate: data.payDueDate,
-        });
-        setUpdatePaymentOpen(false);
-        void refetchPurchases();
-      } catch (error) {
-        toast.error(
-          error instanceof Error ? error.message : t('Failed to update purchase'),
-        );
-      }
+      // A refused payment rejects here on purpose: the dialog stays open and shows the message.
+      await updatePurchase(selectedPurchase.id, {
+        amount: data.amount,
+        payDueDate: data.payDueDate,
+      });
+      setUpdatePaymentOpen(false);
+      void refetchPurchases();
       return;
     }
     setUpdatePaymentOpen(false);
@@ -377,6 +382,7 @@ function Purchases() {
         initialData={editPurchase}
         stockError={purchaseStockError}
         phoneError={purchasePhoneError}
+        paidError={purchasePaidError}
       />
       <Activity mode={selectedPurchase ? 'visible' : 'hidden'}>
         <InvoiceDialog

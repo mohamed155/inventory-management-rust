@@ -19,8 +19,8 @@ const issue = (overrides: Partial<DataIssueRow>): DataIssueRow => ({
 
 const issues: DataIssueRow[] = [
   issue({ id: 'negative', kind: 'negative_stock' }),
-  issue({ id: 'rounded', kind: 'rounded', batchId: null, saleId: 'sale-1', label: 'Sale SL-1', detail: 'Paid 10.005' }),
-  issue({ id: 'mismatch', kind: 'mismatch', batchId: null, purchaseId: 'purchase-1', label: 'Purchase PU-1', detail: null }),
+  issue({ id: 'rounded', kind: 'rounded', batchId: null, saleId: 'sale-1', label: 'Sale SL-1', detail: '10.005' }),
+  issue({ id: 'mismatch', kind: 'mismatch', batchId: null, purchaseId: 'purchase-1', label: 'Purchase PU-1', detail: '60.50|60.00' }),
   issue({ id: 'out-of-range', kind: 'paid_out_of_range', batchId: null, saleId: 'sale-2', label: 'Sale SL-2', detail: null }),
   issue({ id: 'fixed', kind: 'negative_stock', resolvedAt: new Date('2026-03-02T09:00:00.000Z') }),
 ];
@@ -41,6 +41,17 @@ describe('NeedsAttention', () => {
     expect(within(items[0]).getByText('Tea · 01/03/2026')).toBeTruthy();
     expect(within(items[0]).getByText('Stock is -2')).toBeTruthy();
     expect(within(items[0]).getByText('Detected: 01/03/2026')).toBeTruthy();
+  });
+
+  it('words the backend numbers in the current language', async () => {
+    render(<NeedsAttention issues={issues} isAdmin onAcknowledge={vi.fn()} />);
+    expect(screen.getByText('Stored paid amount 10.005')).toBeTruthy();
+    expect(screen.getByText('Stored 60.50, records add up to 60.00')).toBeTruthy();
+    cleanup();
+    await i18n.changeLanguage('ar');
+    render(<NeedsAttention issues={issues} isAdmin onAcknowledge={vi.fn()} />);
+    expect(screen.getByText('المبلغ المدفوع المخزَّن 10.005')).toBeTruthy();
+    expect(screen.getByText('المخزَّن 60.50، ومجموع السجلات 60.00')).toBeTruthy();
   });
 
   it('offers acknowledge only for rounded and mismatch items', () => {

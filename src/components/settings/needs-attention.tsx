@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button.tsx';
 import { formatDate } from '@/lib/format-date.ts';
-import { isAcknowledgeable, issueKindLabel } from '@/lib/ledger-labels.ts';
+import { isAcknowledgeable, issueDetailText, issueKindLabel } from '@/lib/ledger-labels.ts';
 import type { DataIssueRow, RecordLink } from '@/models/ledger.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 
@@ -39,12 +39,13 @@ function NeedsAttention({ issues, isAdmin, onAcknowledge, onOpenRecord }: NeedsA
         <ul className="divide-y rounded-md border">
           {open.map((issue) => {
             const link = recordLink(issue);
+            const detail = issueDetailText(t, issue.kind, issue.detail);
             return (
               <li key={issue.id} className="flex flex-wrap items-start gap-x-4 gap-y-2 p-3 text-sm">
                 <div className="min-w-0 flex-1 space-y-1">
                   <p className="font-medium">{issueKindLabel(t, issue.kind)}</p>
                   <p className="break-words">{issue.label}</p>
-                  {issue.detail && <p className="break-words text-muted-foreground">{issue.detail}</p>}
+                  {detail && <p className="break-words text-muted-foreground">{detail}</p>}
                   <p className="text-muted-foreground">{`${t('Detected')}: ${formatDate(issue.detectedAt, dateFormat)}`}</p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
