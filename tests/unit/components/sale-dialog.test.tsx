@@ -13,6 +13,7 @@ vi.mock('@/services/products.ts', () => ({
 }));
 
 import SaleDialog from '@/components/dialogs/sale-dialog.tsx';
+import { BackendError } from '@/lib/backend-errors.ts';
 import { createAppQueryClient } from '@/lib/query-client.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 import i18n from 'i18next';
@@ -142,8 +143,11 @@ describe('SaleDialog paid amount limit', () => {
   });
 });
 
-describe('SaleDialog paid-over-total error from the backend', () => {
-  it('shows the paid-over-total message on the Paid Amount field and keeps the dialog open', async () => {
+describe('SaleDialog paid amount error from the backend', () => {
+  it.each([
+    ['PAID_EXCEEDS_TOTAL', 'The paid amount cannot be more than the total'],
+    ['PAID_BELOW_ZERO', 'The paid amount cannot be less than 0'],
+  ] as const)('shows the %s message on the Paid Amount field and keeps the dialog open', async (code, expected) => {
     const onClose = vi.fn();
     const queryClient = createAppQueryClient();
     const initialData = {
@@ -157,10 +161,10 @@ describe('SaleDialog paid-over-total error from the backend', () => {
     </QueryClientProvider>);
     // The page sets the error after a failed save, so it arrives after the form has mounted.
     rerender(<QueryClientProvider client={queryClient}>
-      <SaleDialog open onClose={onClose} paidError={{}} initialData={initialData} />
+      <SaleDialog open onClose={onClose} paidError={new BackendError(code)} initialData={initialData} />
     </QueryClientProvider>);
 
-    expect(await screen.findByText('Paid amount cannot exceed total')).toBeTruthy();
+    expect(await screen.findByText(expected)).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Save' })).toBeTruthy();
     expect(onClose).not.toHaveBeenCalled();
   });

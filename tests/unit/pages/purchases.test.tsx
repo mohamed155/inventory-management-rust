@@ -20,10 +20,11 @@ vi.mock('@/components/dialogs/purchase-dialog.tsx', () => ({
   default: ({ open, onClose, paidError }: {
     open: boolean;
     onClose: (purchase?: unknown) => void;
-    paidError?: unknown;
+    paidError?: { code: string } | null;
   }) => open ? <div role="dialog" aria-label="purchase">
-    <output data-testid="paid-error">{JSON.stringify(paidError ?? null)}</output>
+    <output data-testid="paid-error">{paidError?.code}</output>
     <button onClick={() => onClose({ userId: 'user-1' })}>Try create</button>
+    <button onClick={() => onClose()}>Cancel save</button>
   </div> : null,
 }));
 vi.mock('@/components/dialogs/invoice-dialog.tsx', () => ({ default: () => null }));
@@ -129,9 +130,26 @@ describe('Purchases paid amount errors', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Purchase' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Try create' }));
 
-    await waitFor(() => expect(screen.getByTestId('paid-error').textContent).toBe('{}'));
+    await waitFor(() => expect(screen.getByTestId('paid-error').textContent).toBe(code));
     expect(screen.getByRole('dialog', { name: 'purchase' })).not.toBeNull();
     expect(toast.error).not.toHaveBeenCalled();
+    queryClient.clear();
+  });
+});
+
+describe('Purchases save that fails after Cancel', () => {
+  it('reports the failure without marking the next dialog', async () => {
+    const queryClient = renderPurchases();
+    let reject!: (error: unknown) => void;
+    purchaseApi.createPurchase.mockReturnValue(new Promise((_, fail) => { reject = fail; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Purchase' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try create' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel save' }));
+    const error = new BackendError('PAID_EXCEEDS_TOTAL');
+    reject(error);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(error.message));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Purchase' }));
+    expect((await screen.findByTestId('paid-error')).textContent).toBe('');
     queryClient.clear();
   });
 });

@@ -72,8 +72,8 @@ function SaleDialog({
   onClose?: (sale?: SaleFormData) => void;
   stockError?: { productId: string; available: number } | null;
   phoneError?: object | null;
-  /** Set when the backend refuses an edit whose paid amount is above the new total (FR-023). */
-  paidError?: object | null;
+  /** The backend's refusal of a paid amount above the total (FR-023) or below 0; its message is shown on the field. */
+  paidError?: Error | null;
   initialData?: SaleEditData;
 }) {
   const { t } = useTranslation();
@@ -226,7 +226,7 @@ function SaleDialog({
   useEffect(() => {
     if (!paidError) return;
     form.setError('paidAmount', {
-      message: t('Paid amount cannot exceed total'),
+      message: paidError.message,
     });
     form.setFocus('paidAmount');
   }, [paidError, form, t]);
