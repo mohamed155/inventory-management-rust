@@ -63,7 +63,7 @@ function Purchases() {
     productId: string;
     available: number;
   } | null>(null);
-  const [purchasePaidError, setPurchasePaidError] = useState<object | null>(null);
+  const [purchasePaidError, setPurchasePaidError] = useState<Error | null>(null);
   const [purchasePhoneError, setPurchasePhoneError] = useState<object | null>(
     null,
   );
@@ -347,7 +347,7 @@ function Purchases() {
         return;
       }
       if (isPaidAmountError(error)) {
-        setPurchasePaidError({});
+        setPurchasePaidError(error);
         return;
       }
       toast.error(

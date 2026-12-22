@@ -21,11 +21,11 @@ vi.mock('@/components/dialogs/sale-dialog.tsx', () => ({
     onClose: (sale?: unknown) => void;
     stockError?: unknown;
     phoneError?: unknown;
-    paidError?: unknown;
+    paidError?: { code: string } | null;
   }) => open ? <div role="dialog" aria-label="sale">
     <output data-testid="stock-error">{JSON.stringify(stockError ?? null)}</output>
     <output data-testid="phone-error">{JSON.stringify(phoneError ?? null)}</output>
-    <output data-testid="paid-error">{JSON.stringify(paidError ?? null)}</output>
+    <output data-testid="paid-error">{paidError?.code}</output>
     <button onClick={() => onClose({ userId: 'user-1' })}>Try create</button>
   </div> : null,
 }));
@@ -136,7 +136,7 @@ describe('Sales page paid amount errors', () => {
     api.createSale.mockRejectedValue(new BackendError(code));
     fireEvent.click(screen.getByRole('button', { name: 'Add Sale' }));
     fireEvent.click(await screen.findByRole('button', { name: 'Try create' }));
-    await waitFor(() => expect(screen.getByTestId('paid-error').textContent).toBe('{}'));
+    await waitFor(() => expect(screen.getByTestId('paid-error').textContent).toBe(code));
     expect(screen.getByRole('dialog', { name: 'sale' })).toBeTruthy();
     expect(toast.error).not.toHaveBeenCalled();
     client.clear();

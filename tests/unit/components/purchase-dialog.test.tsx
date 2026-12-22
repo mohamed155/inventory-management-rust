@@ -10,6 +10,7 @@ vi.mock('@/services/products.ts', () => ({ getAllProducts: mockProducts }));
 
 import PurchaseDialog from '@/components/dialogs/purchase-dialog.tsx';
 import type { PurchaseEditData } from '@/models/purchase-form.ts';
+import { BackendError } from '@/lib/backend-errors.ts';
 import { createAppQueryClient } from '@/lib/query-client.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 import i18n from 'i18next';
@@ -36,12 +37,17 @@ beforeEach(async () => {
   mockProducts.mockResolvedValue([{ id: 'product-1', name: 'Tea' }]);
 });
 
-describe('PurchaseDialog paid-over-total error from the backend', () => {
+describe('PurchaseDialog paid amount error from the backend', () => {
   it.each([
-    ['en', 'Paid amount cannot exceed total'],
-    ['ar', 'لا يمكن أن يتجاوز المبلغ المدفوع الإجمالي'],
-  ])('shows the paid-over-total message in %s on the Paid Amount field and keeps the dialog open', async (lang, expected) => {
+    ['en', 'PAID_EXCEEDS_TOTAL', 'The paid amount cannot be more than the total'],
+    ['en', 'PAID_BELOW_ZERO', 'The paid amount cannot be less than 0'],
+    ['ar', 'PAID_EXCEEDS_TOTAL', undefined],
+    ['ar', 'PAID_BELOW_ZERO', undefined],
+  ] as const)('shows the %s %s message on the Paid Amount field and keeps the dialog open', async (lang, code, english) => {
     await i18n.changeLanguage(lang);
+    const error = new BackendError(code);
+    const expected = english ?? error.message;
+    if (lang === 'ar') expect(expected).toMatch(/[\u0600-\u06FF]/);
     const onClose = vi.fn();
     const queryClient = createAppQueryClient();
 
@@ -50,7 +56,7 @@ describe('PurchaseDialog paid-over-total error from the backend', () => {
     </QueryClientProvider>);
     // The page sets the error after a failed save, so it arrives after the form has mounted.
     rerender(<QueryClientProvider client={queryClient}>
-      <PurchaseDialog open onClose={onClose} paidError={{}} initialData={initialData} />
+      <PurchaseDialog open onClose={onClose} paidError={error} initialData={initialData} />
     </QueryClientProvider>);
 
     expect(await screen.findByText(expected)).toBeTruthy();

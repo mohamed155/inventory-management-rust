@@ -60,7 +60,7 @@ function Sales() {
     productId: string;
     available: number;
   } | null>(null);
-  const [salePaidError, setSalePaidError] = useState<object | null>(null);
+  const [salePaidError, setSalePaidError] = useState<Error | null>(null);
   const [salePhoneError, setSalePhoneError] = useState<object | null>(null);
 
   useEffect(() => {
@@ -342,7 +342,7 @@ function Sales() {
         return;
       }
       if (isPaidAmountError(error)) {
-        setSalePaidError({});
+        setSalePaidError(error);
         return;
       }
       toast.error(
