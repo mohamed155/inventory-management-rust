@@ -27,6 +27,7 @@ vi.mock('@/components/dialogs/sale-dialog.tsx', () => ({
     <output data-testid="phone-error">{JSON.stringify(phoneError ?? null)}</output>
     <output data-testid="paid-error">{paidError?.code}</output>
     <button onClick={() => onClose({ userId: 'user-1' })}>Try create</button>
+    <button onClick={() => onClose()}>Cancel save</button>
   </div> : null,
 }));
 // Like the real dialog: a rejected save stays open and shows its message inline.
@@ -139,6 +140,28 @@ describe('Sales page paid amount errors', () => {
     await waitFor(() => expect(screen.getByTestId('paid-error').textContent).toBe(code));
     expect(screen.getByRole('dialog', { name: 'sale' })).toBeTruthy();
     expect(toast.error).not.toHaveBeenCalled();
+    client.clear();
+  });
+});
+
+describe('Sales page save that fails after Cancel', () => {
+  it.each([
+    ['INSUFFICIENT_STOCK', 'p1:4', 'stock-error'],
+    ['PHONE_CONFLICT', undefined, 'phone-error'],
+    ['PAID_EXCEEDS_TOTAL', undefined, 'paid-error'],
+  ] as const)('reports %s without marking the next dialog', async (code, detail, field) => {
+    const client = renderSales();
+    let reject!: (error: unknown) => void;
+    api.createSale.mockReturnValue(new Promise((_, fail) => { reject = fail; }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sale' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Try create' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel save' }));
+    const error = new BackendError(code, detail);
+    reject(error);
+    await waitFor(() => expect(toast.error).toHaveBeenCalledWith(error.message));
+    fireEvent.click(screen.getByRole('button', { name: 'Add Sale' }));
+    const output = await screen.findByTestId(field);
+    expect(['null', '']).toContain(output.textContent);
     client.clear();
   });
 });

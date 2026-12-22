@@ -93,8 +93,7 @@ function PurchaseDialog({
   initialData?: PurchaseEditData;
   stockError?: { productId: string; available: number } | null;
   phoneError?: object | null;
-  /** Set when the backend refuses an edit whose paid amount is above the new total (FR-023). */
-  /** The backend's refusal of the paid amount; its message is shown on the field. */
+  /** The backend's refusal of a paid amount above the total (FR-023) or below 0; its message is shown on the field. */
   paidError?: Error | null;
 }) {
   const { t } = useTranslation();

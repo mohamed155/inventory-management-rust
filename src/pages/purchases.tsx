@@ -7,7 +7,7 @@ import type {
 } from '@tanstack/react-table';
 import { endOfDay, startOfDay } from 'date-fns';
 import { Edit, Funnel, FunnelX, Plus, Trash2 } from 'lucide-react';
-import { Activity, useCallback, useEffect, useMemo, useState } from 'react';
+import { Activity, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 import { toast } from 'sonner';
@@ -312,8 +312,12 @@ function Purchases() {
   // A new key gives an empty form after a save; a cancelled draft is kept.
   const [purchaseFormKey, setPurchaseFormKey] = useState(0);
 
+  // Counts cancelled dialogs, so a save that fails after Cancel does not mark the next one.
+  const cancelCount = useRef(0);
+
   const handleDialogClose = async (purchase?: PurchaseFormData) => {
     if (!purchase) {
+      cancelCount.current += 1;
       setPurchaseStockError(null);
       setPurchasePhoneError(null);
       setPurchasePaidError(null);
@@ -321,6 +325,7 @@ function Purchases() {
       setPurchaseDialogOpen(false);
       return;
     }
+    const cancelsAtSave = cancelCount.current;
     try {
       if (editPurchase) {
         await updatePurchaseWithItems(editPurchase.id, purchase);
@@ -337,16 +342,18 @@ function Purchases() {
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['productBatches'] });
     } catch (error) {
-      const stockError = parseInsufficientStockError(error);
+      // The dialog that asked for this save is gone: only report the failure.
+      const cancelled = cancelsAtSave !== cancelCount.current;
+      const stockError = cancelled ? null : parseInsufficientStockError(error);
       if (stockError) {
         setPurchaseStockError(stockError);
         return;
       }
-      if (isPhoneConflictError(error)) {
+      if (!cancelled && isPhoneConflictError(error)) {
         setPurchasePhoneError({});
         return;
       }
-      if (isPaidAmountError(error)) {
+      if (!cancelled && isPaidAmountError(error)) {
         setPurchasePaidError(error);
         return;
       }
