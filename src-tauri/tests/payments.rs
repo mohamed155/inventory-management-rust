@@ -50,11 +50,10 @@ fn database() -> (TempDirGuard, Connection) {
         .pragma_update(None, "foreign_keys", "ON")
         .expect("enable foreign keys");
     common::seed_dashboard_inventory(&connection, INVENTORY, "Main").expect("inventory");
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES (?1, 'Olga', 'Owner', ?1, 'fixture-only', 'admin', ?3, ?3), (?2, 'Carl', 'Clerk', ?2, 'fixture-only', 'user', ?3, ?3)",
             params![OWNER, CLERK, NOW],
-        )
+        ))
         .expect("users");
     common::seed_dashboard_product(&connection, PRODUCT, "Rice", INVENTORY, 2.0).expect("product");
     common::seed_dashboard_customer(&connection, CUSTOMER, INVENTORY, "Sara", "Hassan", None)
@@ -808,12 +807,11 @@ fn story_5_before_upgrade_payments_keep_their_kind_and_the_history_reads_the_sal
     )
     .expect("sale");
     // A row exactly as the upgrade backfill writes it: an older payment of 250.00, flagged.
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO Payment (id, saleId, purchaseId, amountCents, kind, createdAt, userId, userName)
              VALUES ('pay-before-upgrade', ?1, NULL, 25000, 'before_upgrade', '2025-12-31T00:00:00.000+00:00', ?2, 'Olga Owner')",
             params![sale.id, OWNER],
-        )
+        ))
         .expect("an upgrade-style payment");
     consistent(&connection);
 

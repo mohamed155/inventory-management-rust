@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useCurrentUserStore } from '@/store/user.store.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubBackend } from '../../setup/backend.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import type { DataParams } from '@/models/params.ts';
@@ -18,6 +19,14 @@ const wireProvider = (id: string) => ({
 afterEach(() => {
   vi.unstubAllGlobals();
   useInventoryStore.setState({ activeInventoryId: null });
+});
+
+beforeEach(() => {
+  useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
+});
+
+afterEach(() => {
+  useCurrentUserStore.setState({ currentUser: null });
 });
 
 describe('providers service', () => {
@@ -103,12 +112,12 @@ describe('providers service', () => {
       name: 'Analytical Engines Ltd',
       phone: '0100',
       address: 'London',
-    });
+    }, 'user-1');
     expect(mock.updateProvider).toHaveBeenCalledWith('p1', {
       name: 'Analytical Engines Ltd',
       phone: '0100',
       address: 'London',
-    });
+    }, 'user-1');
     expect(created.createdAt).toBeInstanceOf(Date);
     expect(updated.updatedAt).toBeInstanceOf(Date);
   });
@@ -152,7 +161,7 @@ describe('providers service', () => {
 
     const deleted = await deleteProvider('p1');
 
-    expect(mock.deleteProvider).toHaveBeenCalledWith('p1');
+    expect(mock.deleteProvider).toHaveBeenCalledWith('p1', 'user-1');
     expect(deleted.createdAt).toBeInstanceOf(Date);
   });
 });

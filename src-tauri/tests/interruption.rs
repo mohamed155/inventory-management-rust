@@ -57,11 +57,10 @@ fn fresh_database() -> (TempDirGuard, PathBuf, Connection) {
         .pragma_update(None, "foreign_keys", "ON")
         .expect("enable foreign keys");
     common::seed_dashboard_inventory(&connection, INVENTORY, "Main").expect("inventory");
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES (?1, 'Olga', 'Owner', ?1, 'fixture-only', 'admin', ?3, ?3), (?2, 'Carl', 'Clerk', ?2, 'fixture-only', 'user', ?3, ?3)",
             params![OWNER, CLERK, NOW],
-        )
+        ))
         .expect("users");
     common::seed_dashboard_product(&connection, PRODUCT, "Rice", INVENTORY, 2.0).expect("product");
     common::seed_dashboard_customer(&connection, CUSTOMER, INVENTORY, "Sara", "Hassan", None)
@@ -442,20 +441,19 @@ fn killed_process_child() {
             connection
                 .pragma_update(None, "foreign_keys", "ON")
                 .expect("foreign keys on");
-            connection
-                .execute_batch("BEGIN IMMEDIATE")
-                .expect("the child opens a sale transaction");
             // The rows a sale of 4 writes, the first two of them before the stock movement.
-            connection
-                .execute_batch(&format!(
+            common::seed::<()>(&connection, |connection| {
+                connection.execute_batch(&format!(
                     "INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, date, payDueDate, discount, createdAt, updatedAt)
                          VALUES ('sale-killed', '{OWNER}', '{CUSTOMER}', '{INVENTORY}', 0, '{DATE}', '{DUE_DATE}', 0, '{NOW}', '{NOW}');
                      INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice)
                          VALUES ('sale-killed-item', 'sale-killed', '{PRODUCT}', '{BATCH}', 4, 2.0);
                      INSERT INTO StockMovement (id, batchId, change, type, createdAt, userId, userName, note, saleId, purchaseId, reference, beforeUpgrade)
                          VALUES ('movement-killed', '{BATCH}', -4, 'sale', '{DATE}', '{OWNER}', 'Olga Owner', NULL, 'sale-killed', NULL, NULL, 0);"
-                ))
-                .expect("the child writes part of the sale");
+                ))?;
+                report_and_block(&ready);
+            })
+            .expect("the child writes part of the sale");
         }
         "migration" => {
             connection
@@ -470,7 +468,12 @@ fn killed_process_child() {
         }
         other => panic!("unknown child mode {other}"),
     }
-    fs::write(&ready, b"ready").expect("report readiness");
+    report_and_block(&ready);
+}
+
+/// Tells the parent the child's writes are in place, then holds its transaction open until killed.
+fn report_and_block(ready: &Path) -> ! {
+    fs::write(ready, b"ready").expect("report readiness");
     thread::sleep(CHILD_LIMIT);
     panic!("the parent did not kill this child");
 }

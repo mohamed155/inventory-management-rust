@@ -451,30 +451,30 @@ fn sales_filters_apply_zero_values_wildcards_status_and_inventory_scope() {
 fn sales_money_filters_use_cent_tolerance_and_discounted_paid_status() {
     let (_path, db, golden) = fixture();
     let connection = db.0.lock().unwrap();
-    connection.execute(
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES ('sales-cent-tolerance', 'sales-user-a', 'sales-customer-a-001', 'default', ?1, 0, '2026-06-10T12:00:00.000+00:00', '2026-06-30T00:00:00.000+00:00', '2026-01-02T03:04:05.000+00:00', '2026-01-02T03:04:05.000+00:00')",
         [0.1_f64 + 0.2_f64],
-    ).unwrap();
-    connection.execute(
+    )).unwrap();
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES ('sales-cent-tolerance-item', 'sales-cent-tolerance', 'sales-product-a', 'sales-batch-a-valid-1', 3, 0.1)",
         [],
-    ).unwrap();
-    connection.execute(
+    )).unwrap();
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES ('sales-cent-remaining', 'sales-user-a', 'sales-customer-a-001', 'default', 0, 0, '2026-06-10T12:00:00.000+00:00', '2026-06-30T00:00:00.000+00:00', '2026-01-02T03:04:05.000+00:00', '2026-01-02T03:04:05.000+00:00')",
         [],
-    ).unwrap();
-    connection.execute(
+    )).unwrap();
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES ('sales-cent-remaining-item', 'sales-cent-remaining', 'sales-product-a', 'sales-batch-a-valid-1', 3, 0.1)",
         [],
-    ).unwrap();
-    connection.execute(
+    )).unwrap();
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES ('sales-cent-positive-status', 'sales-user-a', 'sales-customer-a-001', 'default', 0, 0, '2026-06-10T12:00:00.000+00:00', '2026-06-30T00:00:00.000+00:00', '2026-01-02T03:04:05.000+00:00', '2026-01-02T03:04:05.000+00:00')",
         [],
-    ).unwrap();
-    connection.execute(
+    )).unwrap();
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES ('sales-cent-positive-status-item', 'sales-cent-positive-status', 'sales-product-a', 'sales-batch-a-valid-1', 1, 0.001)",
         [],
-    ).unwrap();
+    )).unwrap();
 
     for filter in [
         SaleFilter {
@@ -520,12 +520,13 @@ fn sales_money_filters_use_cent_tolerance_and_discounted_paid_status() {
         .iter()
         .any(|row| row.id == "sales-cent-positive-status"));
 
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE Sale SET paidAmount = 9 WHERE id = 'sales-a-006'",
             [],
         )
-        .unwrap();
+    })
+    .unwrap();
     let updated = all_rows(
         &connection,
         &golden.inventories[0].id,
@@ -697,10 +698,10 @@ fn customer_sales_replay_every_history_with_discount_aware_values_and_status() {
 
     let customer_a = &golden.customer_history[0];
     let inventory_b = &golden.inventories[1].id;
-    connection.execute(
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES ('sales-history-cross-inventory', 'sales-user-a', ?1, ?2, 0, 0, '2026-06-10T12:00:00.000+00:00', '2026-06-30T00:00:00.000+00:00', '2026-01-02T03:04:05.000+00:00', '2026-01-02T03:04:05.000+00:00')",
         [&customer_a.customer_id, inventory_b],
-    ).unwrap();
+    )).unwrap();
     assert!(list::get_customer_sales(
         &connection,
         &customer_a.inventory_id,
@@ -716,14 +717,14 @@ fn customer_sales_replay_every_history_with_discount_aware_values_and_status() {
         ["sales-history-cross-inventory"]
     );
 
-    connection.execute(
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES ('sales-history-cent-status', 'sales-user-a', ?1, ?2, 0, 0, '2026-06-10T12:00:00.000+00:00', '2026-06-30T00:00:00.000+00:00', '2026-01-02T03:04:05.000+00:00', '2026-01-02T03:04:05.000+00:00')",
         [&customer_a.customer_id, &customer_a.inventory_id],
-    ).unwrap();
-    connection.execute(
+    )).unwrap();
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES ('sales-history-cent-status-item', 'sales-history-cent-status', 'sales-product-a', 'sales-batch-a-valid-1', 1, 0.001)",
         [],
-    ).unwrap();
+    )).unwrap();
     let history = list::get_customer_sales(
         &connection,
         &customer_a.inventory_id,
@@ -833,14 +834,14 @@ fn float_noise_is_reported_as_nothing_remaining() {
         ("sales-noise-under", 0.7_f64, 2.1_f64),
         ("sales-noise-over", 0.1_f64, 0.3_f64),
     ] {
-        connection.execute(
+        common::seed(&connection, |connection| connection.execute(
             "INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES (?1, 'sales-user-a', 'sales-customer-a-001', 'default', ?2, 0, '2026-06-10T12:00:00.000+00:00', '2026-06-30T00:00:00.000+00:00', '2026-01-02T03:04:05.000+00:00', '2026-01-02T03:04:05.000+00:00')",
             rusqlite::params![sale_id, paid],
-        ).unwrap();
-        connection.execute(
+        )).unwrap();
+        common::seed(&connection, |connection| connection.execute(
             "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES (?1 || '-item', ?1, 'sales-product-a', 'sales-batch-a-valid-1', 3, ?2)",
             rusqlite::params![sale_id, unit_price],
-        ).unwrap();
+        )).unwrap();
     }
 
     let rows = all_rows(

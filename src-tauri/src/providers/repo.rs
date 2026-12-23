@@ -1,11 +1,11 @@
 use rusqlite::types::Value;
-use rusqlite::{
-    params, params_from_iter, Connection, OptionalExtension, Row, Transaction, TransactionBehavior,
-};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row, Transaction};
 use uuid::Uuid;
 
 use crate::contacts::{self, ConstraintKind, FilterClause, Page};
 use crate::error::{AppError, ErrorCode};
+use crate::sync::actor::acting_user;
+use crate::sync::transaction::LoggedTransaction;
 use crate::time;
 
 use super::{
@@ -241,8 +241,10 @@ pub fn create(
     connection: &Connection,
     inventory_id: &str,
     input: &ProviderInput,
+    user_id: &str,
 ) -> Result<Provider, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let actor = acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
     let provider = create_in_transaction(&transaction, inventory_id, input)?;
     transaction.commit()?;
     Ok(provider)
@@ -253,8 +255,10 @@ pub fn update(
     connection: &Connection,
     id: &str,
     input: &ProviderInput,
+    user_id: &str,
 ) -> Result<Provider, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let actor = acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
     let inventory_id: Option<String> = transaction
         .query_row(
             "SELECT inventoryId FROM Provider WHERE id = ?1",
@@ -283,8 +287,9 @@ pub fn update(
 }
 
 /// Deletes an unreferenced provider and returns its deleted row.
-pub fn delete(connection: &Connection, id: &str) -> Result<Provider, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Provider, AppError> {
+    let actor = acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
     if get_record(&transaction, id)?.is_none() {
         return Err(AppError::new(ErrorCode::NotFound));
     }
@@ -315,8 +320,6 @@ pub fn delete(connection: &Connection, id: &str) -> Result<Provider, AppError> {
         Err(error) => return Err(map_write_error(error, ErrorCode::ProviderHasPurchases)),
     };
     let deleted = bridge_record(record)?;
-    transaction
-        .commit()
-        .map_err(|error| map_write_error(error, ErrorCode::ProviderHasPurchases))?;
+    transaction.commit()?;
     Ok(deleted)
 }

@@ -19,6 +19,7 @@ pub mod sales;
 pub mod shell;
 pub mod smoke;
 pub mod startup;
+pub mod sync;
 pub mod time;
 pub mod updater;
 pub mod users;

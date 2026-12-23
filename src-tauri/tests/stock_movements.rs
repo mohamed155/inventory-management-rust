@@ -48,11 +48,10 @@ fn database() -> (TempDirGuard, Connection) {
         .pragma_update(None, "foreign_keys", "ON")
         .expect("enable foreign keys");
     common::seed_dashboard_inventory(&connection, INVENTORY, "Main").expect("inventory");
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES (?1, 'Olga', 'Owner', ?1, 'fixture-only', 'admin', ?3, ?3), (?2, 'Carl', 'Clerk', ?2, 'fixture-only', 'user', ?3, ?3)",
             params![OWNER, CLERK, NOW],
-        )
+        ))
         .expect("users");
     common::seed_dashboard_product(&connection, PRODUCT, "Rice", INVENTORY, 2.0).expect("product");
     common::seed_dashboard_customer(&connection, CUSTOMER, INVENTORY, "Sara", "Hassan", None)
@@ -719,12 +718,11 @@ fn story_5_upgrade_rows_are_flagged_in_the_history_and_the_history_reads_the_bat
     let (_guard, connection) = database();
     create_batch(&connection, "batch-upgraded", 10, None);
     // A row exactly as the upgrade backfill writes it: an older opening balance, flagged.
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO StockMovement (id, batchId, change, type, createdAt, userId, userName, note, saleId, purchaseId, reference, beforeUpgrade)
              VALUES ('mov-before-upgrade', 'batch-upgraded', 3, 'opening_balance', '2025-12-31T00:00:00.000+00:00', NULL, NULL, NULL, NULL, NULL, NULL, 1)",
             [],
-        )
+        ))
         .expect("an upgrade-style row");
     consistent(&connection);
 

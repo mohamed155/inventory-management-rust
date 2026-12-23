@@ -160,7 +160,9 @@ fn only_database_internal_and_busy_errors_are_reported() {
             | ErrorCode::PaidExceedsTotal
             | ErrorCode::PaidBelowZero
             | ErrorCode::InvalidPaymentAmount
-            | ErrorCode::IssueNotAcknowledgeable => false,
+            | ErrorCode::IssueNotAcknowledgeable
+            | ErrorCode::SignInBlocked
+            | ErrorCode::ChangeTooLarge => false,
         }
     }
 
@@ -199,6 +201,8 @@ fn only_database_internal_and_busy_errors_are_reported() {
         ErrorCode::PaidBelowZero,
         ErrorCode::InvalidPaymentAmount,
         ErrorCode::IssueNotAcknowledgeable,
+        ErrorCode::SignInBlocked,
+        ErrorCode::ChangeTooLarge,
         ErrorCode::Internal,
     ] {
         assert_eq!(code.is_reported(), expected_reported(code), "{code:?}");

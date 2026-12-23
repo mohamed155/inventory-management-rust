@@ -50,9 +50,13 @@ pub async fn get_user_by_username(
 
 #[tauri::command]
 #[specta::specta]
-pub async fn create_user(db: State<'_, Db>, user: NewUser) -> Result<SafeUser, AppError> {
+pub async fn create_user(
+    db: State<'_, Db>,
+    user: NewUser,
+    user_id: Option<String>,
+) -> Result<SafeUser, AppError> {
     db.run("create_user", move |connection| {
-        repo::create(connection, user)
+        repo::create(connection, user, user_id.as_deref())
     })
     .await
 }
@@ -69,18 +73,23 @@ pub async fn update_user(
     db: State<'_, Db>,
     id: String,
     data: UserUpdate,
+    user_id: String,
 ) -> Result<SafeUser, AppError> {
     db.run("update_user", move |connection| {
-        repo::update(connection, &id, data)
+        repo::update(connection, &id, data, &user_id)
     })
     .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_user(db: State<'_, Db>, id: String) -> Result<SafeUser, AppError> {
+pub async fn delete_user(
+    db: State<'_, Db>,
+    id: String,
+    user_id: String,
+) -> Result<SafeUser, AppError> {
     db.run("delete_user", move |connection| {
-        repo::delete(connection, &id)
+        repo::delete(connection, &id, &user_id)
     })
     .await
 }

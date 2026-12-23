@@ -381,6 +381,10 @@ export default {
     'أدخل مبلغًا أكبر من 0 ولا يتجاوز المبلغ المتبقي، وبحد أقصى منزلتين عشريتين',
   'This issue must be fixed by a correction. It cannot be acknowledged':
     'يجب معالجة هذه المشكلة بتصحيح السجل. لا يمكن الإقرار بها',
+  "This account can't sign in right now. Ask an admin for help.":
+    'لا يمكن تسجيل الدخول بهذا الحساب الآن. اطلب المساعدة من المسؤول.',
+  'This change is too large to save. Make it in smaller steps.':
+    'هذا التعديل أكبر من أن يُحفظ. قم به على خطوات أصغر.',
   'Correction note (optional)': 'ملاحظة التصحيح (اختياري)',
   'Note must be 500 characters or fewer': 'يجب ألا تزيد الملاحظة عن 500 حرف',
   'Batch History': 'سجل الدفعة',

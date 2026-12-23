@@ -1,9 +1,11 @@
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, Row};
 use serde::Serialize;
 use specta::Type;
 use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode};
+use crate::sync::actor::acting_user;
+use crate::sync::transaction::LoggedTransaction;
 use crate::time;
 
 /// An inventory returned across the IPC boundary.
@@ -58,13 +60,16 @@ pub fn get_all(connection: &Connection) -> Result<Vec<Inventory>, AppError> {
 }
 
 /// Creates an inventory with a Prisma-compatible UUID and timestamps.
-pub fn create(connection: &Connection, name: &str) -> Result<Inventory, AppError> {
+pub fn create(connection: &Connection, name: &str, user_id: &str) -> Result<Inventory, AppError> {
+    let actor = acting_user(connection, user_id)?;
     let id = Uuid::new_v4().to_string();
     let timestamp = time::current_db_time();
-    connection.execute(
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    transaction.execute(
         "INSERT INTO Inventory (id, name, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4)",
         rusqlite::params![id, name, timestamp, timestamp],
     )?;
+    transaction.commit()?;
     bridge_inventory(InventoryRecord {
         id,
         name: name.to_owned(),
@@ -92,21 +97,31 @@ pub fn count(connection: &Connection) -> Result<i64, AppError> {
 }
 
 /// Renames an inventory and refreshes its Prisma-format update timestamp.
-pub fn update(connection: &Connection, id: &str, name: &str) -> Result<Inventory, AppError> {
-    let changed = connection.execute(
+pub fn update(
+    connection: &Connection,
+    id: &str,
+    name: &str,
+    user_id: &str,
+) -> Result<Inventory, AppError> {
+    let actor = acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let changed = transaction.execute(
         "UPDATE Inventory SET name = ?1, updatedAt = ?2 WHERE id = ?3",
         rusqlite::params![name, time::current_db_time(), id],
     )?;
     if changed == 0 {
         return Err(AppError::new(ErrorCode::NotFound));
     }
-    get_by_id(connection, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))
+    let updated = get_by_id(&transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    transaction.commit()?;
+    Ok(updated)
 }
 
 /// Deletes an inventory and all its data, including its sales and purchases, with the
 /// last-inventory check in the same immediate transaction (FR-020, D16).
-pub fn delete(connection: &Connection, id: &str) -> Result<(), AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<(), AppError> {
+    let actor = acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
     let inventory_count: i64 =
         transaction.query_row("SELECT count(*) FROM Inventory", [], |row| row.get(0))?;
     if inventory_count <= 1 {

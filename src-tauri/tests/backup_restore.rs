@@ -330,15 +330,13 @@ fn replacing_and_restoring_safety_copy_swaps_the_saved_database() {
         Some(&admin()),
     )
     .expect("first restore");
-    target_db
-        .0
-        .lock()
-        .expect("lock live db")
-        .execute(
+    common::seed(&target_db.0.lock().expect("lock live db"), |connection| {
+        connection.execute(
             "UPDATE Inventory SET name = 'INTERMEDIATE' WHERE id = 'default'",
             [],
         )
-        .expect("mark intermediate data");
+    })
+    .expect("mark intermediate data");
     restore::restore_from(
         &target_db,
         data_dir,
@@ -515,12 +513,13 @@ fn a_single_copy_with_an_extra_supersedes_row_restores() {
         .expect("add the extra row");
     {
         let connection = target_db.0.lock().expect("lock live");
-        connection
-            .execute(
+        common::seed(&connection, |connection| {
+            connection.execute(
                 "UPDATE Inventory SET name = 'CHANGED' WHERE id = 'default'",
                 [],
             )
-            .expect("change live data");
+        })
+        .expect("change live data");
     }
 
     assert_eq!(
@@ -635,12 +634,26 @@ fn default_name(connection: &Connection) -> String {
 /// The live handle accepts a write and reads it back.
 #[cfg(feature = "fault-injection")]
 fn assert_writable(connection: &Connection) {
-    connection
-        .execute(
+    let write = |connection: &Connection| {
+        connection.execute(
             "UPDATE Inventory SET name = 'WRITABLE' WHERE id = 'default'",
             [],
         )
-        .expect("write through the live connection");
+    };
+    // The live database is the restored one, with the change log, or the old one from before it.
+    let has_change_log: bool = connection
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'SyncState')",
+            [],
+            |row| row.get(0),
+        )
+        .expect("look for the change log");
+    if has_change_log {
+        common::seed(connection, write)
+    } else {
+        write(connection)
+    }
+    .expect("write through the live connection");
     assert_eq!(default_name(connection), "WRITABLE");
     assert_eq!(
         metadata_table_count(connection),

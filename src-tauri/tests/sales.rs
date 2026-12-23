@@ -114,20 +114,31 @@ fn seed_sale(
     .unwrap()
 }
 
+/// Runs an insert as a logged change, or as part of the change the caller's [`common::seed`] holds open.
+fn insert_logged(
+    connection: &Connection,
+    write: impl FnOnce(&Connection) -> rusqlite::Result<usize>,
+) -> rusqlite::Result<usize> {
+    if connection.is_autocommit() {
+        common::seed(connection, write)
+    } else {
+        write(connection)
+    }
+}
+
 fn insert_product(connection: &Connection, id: &str, inventory_id: &str) {
-    connection
-        .execute(
+    insert_logged(connection, |connection| connection.execute(
             "INSERT INTO Product (id, name, description, unitPrice, isExpirable, inventoryId, createdAt, updatedAt) VALUES (?1, 'Write test product', NULL, 17.5, 1, ?2, ?3, ?3)",
             params![id, inventory_id, FIXED_CREATED_AT],
-        )
+        ))
         .unwrap();
 }
 
 fn insert_customer(connection: &Connection, id: &str, inventory_id: &str) {
-    connection.execute(
+    insert_logged(connection, |connection| connection.execute(
         "INSERT INTO Customer (id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt) VALUES (?1, 'Sales', 'Write', NULL, NULL, ?2, ?3, ?3) ON CONFLICT(id) DO UPDATE SET inventoryId=excluded.inventoryId",
         params![id, inventory_id, FIXED_CREATED_AT],
-    ).unwrap();
+    )).unwrap();
 }
 
 fn insert_batch(
@@ -139,11 +150,10 @@ fn insert_batch(
     quantity: i32,
     created_at: &str,
 ) {
-    connection
-        .execute(
+    insert_logged(connection, |connection| connection.execute(
             "INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![id, product_id, production_date, expiration_date, quantity, created_at],
-        )
+        ))
         .unwrap();
 }
 
@@ -383,12 +393,13 @@ fn create_inserts_inline_customer() {
 fn create_rejects_inline_customer_phone_conflict() {
     let (_path, db) = common::sales_fixture().unwrap();
     let connection = db.0.lock().unwrap();
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE Customer SET phone='01277777777' WHERE id=?1",
             [CUSTOMER_A],
         )
-        .unwrap();
+    })
+    .unwrap();
     let mut request = input(None, vec![]);
     request.customer_firstname = Some("Clashing".to_owned());
     request.customer_lastname = Some("Customer".to_owned());
@@ -1193,12 +1204,13 @@ fn update_phone_conflict_and_write_failures_roll_back_every_table() {
         FIXED_CREATED_AT,
     );
     let sale = seed_sale(&connection, TEST_PRODUCT, 2);
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE Customer SET phone='01277777777' WHERE id=?1",
             [CUSTOMER_A],
         )
-        .unwrap();
+    })
+    .unwrap();
     let before = common::sales_snapshot(&connection).unwrap();
     let conflict = sales::write::update_with_items(
         &connection,
@@ -1336,12 +1348,13 @@ fn update_payment_adds_amount_and_changes_only_payment_fields() {
         FIXED_CREATED_AT,
     );
     let sale = seed_sale(&connection, TEST_PRODUCT, 2);
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE Sale SET paidAmount=0, discount=3 WHERE id=?1",
             [&sale.id],
         )
-        .unwrap();
+    })
+    .unwrap();
     let before_items = item_rows(&connection, &sale.id);
     let before_stock = stock(&connection, TEST_BATCH_A);
     let before = stored_sale(&connection, &sale.id);
@@ -1563,4 +1576,233 @@ fn delete_missing_sale_and_write_failures_roll_back() {
         assert_eq!(common::sales_snapshot(&connection).unwrap(), before);
         connection.execute_batch("DROP TRIGGER IF EXISTS fail_sale_batch_update; DROP TRIGGER IF EXISTS fail_sale_sale_delete;").unwrap();
     }
+}
+
+fn change_count(connection: &Connection) -> i64 {
+    connection
+        .query_row("SELECT COUNT(*) FROM \"Change\"", [], |row| row.get(0))
+        .unwrap()
+}
+
+/// The user and operations of the newest change.
+fn last_change(connection: &Connection) -> (String, Vec<Value>) {
+    let payload: Vec<u8> = connection
+        .query_row(
+            "SELECT payload FROM \"Change\" ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let change: Value = serde_json::from_slice(&payload).unwrap();
+    (
+        change["user"]["id"].as_str().unwrap().to_owned(),
+        change["body"]["ops"].as_array().unwrap().clone(),
+    )
+}
+
+fn op_names(ops: &[Value]) -> Vec<&str> {
+    ops.iter().map(|op| op["op"].as_str().unwrap()).collect()
+}
+
+fn item_ids(connection: &Connection, sale_id: &str) -> Vec<String> {
+    connection
+        .prepare("SELECT id FROM SaleItem WHERE saleId=?1 ORDER BY rowid")
+        .unwrap()
+        .query_map([sale_id], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+}
+
+fn movement_count(connection: &Connection) -> i64 {
+    connection
+        .query_row("SELECT COUNT(*) FROM StockMovement", [], |row| row.get(0))
+        .unwrap()
+}
+
+/// Two batches of the test product, and a sale of 7 units split across them (5 + 2).
+fn split_sale(connection: &Connection) -> (SaleInput, inventory_management::sales::Sale) {
+    common::seed(connection, |connection| {
+        insert_test_product(connection);
+        insert_batch(
+            connection,
+            TEST_BATCH_A,
+            TEST_PRODUCT,
+            None,
+            Some("2035-01-01T00:00:00.000+00:00"),
+            5,
+            FIXED_CREATED_AT,
+        );
+        insert_batch(
+            connection,
+            TEST_BATCH_B,
+            TEST_PRODUCT,
+            None,
+            Some("2036-01-01T00:00:00.000+00:00"),
+            10,
+            FIXED_CREATED_AT,
+        );
+        Ok(())
+    })
+    .unwrap();
+    let mut request = input(Some(CUSTOMER_A), vec![line(TEST_PRODUCT, 7, 10.0)]);
+    request.paid_amount = 20.0;
+    let sale = sales::write::create(connection, INVENTORY_A, &request).unwrap();
+    (request, sale)
+}
+
+#[test]
+fn an_edit_of_only_the_due_date_keeps_the_item_rows_and_logs_no_items() {
+    let (_path, db) = common::sales_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let (mut request, sale) = split_sale(&connection);
+    let ids = item_ids(&connection, &sale.id);
+    assert_eq!(ids.len(), 2);
+    let movements = movement_count(&connection);
+    let changes = change_count(&connection);
+
+    request.pay_due_date = "2027-03-31T00:00:00.000Z".to_owned();
+    sales::write::update_with_items(&connection, INVENTORY_A, &sale.id, &request).unwrap();
+
+    assert_eq!(item_ids(&connection, &sale.id), ids);
+    assert_eq!(movement_count(&connection), movements);
+    assert_eq!(stock(&connection, TEST_BATCH_B), 8);
+    assert_eq!(change_count(&connection), changes + 1);
+    let (user, ops) = last_change(&connection);
+    assert_eq!(user, USER_A);
+    assert_eq!(op_names(&ops), ["set"]);
+    assert_eq!(ops[0]["type"], "Sale");
+    assert!(ops[0]["fields"].get("payDueDate").is_some());
+    assert!(ops[0]["fields"].get("date").is_none());
+}
+
+#[test]
+fn an_edit_of_only_the_paid_amount_logs_a_correction_and_no_items() {
+    let (_path, db) = common::sales_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let (mut request, sale) = split_sale(&connection);
+    let ids = item_ids(&connection, &sale.id);
+
+    request.paid_amount = 30.0;
+    sales::write::update_with_items(&connection, INVENTORY_A, &sale.id, &request).unwrap();
+
+    assert_eq!(item_ids(&connection, &sale.id), ids);
+    let (_, ops) = last_change(&connection);
+    assert!(!op_names(&ops).contains(&"items"));
+    let payment = ops.iter().find(|op| op["op"] == "payment").unwrap();
+    assert!(payment["replaces"].is_array());
+}
+
+#[test]
+fn an_edit_of_a_quantity_or_a_price_logs_items() {
+    let (_path, db) = common::sales_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let (mut request, sale) = split_sale(&connection);
+
+    request.products = vec![line(TEST_PRODUCT, 7, 11.0)];
+    sales::write::update_with_items(&connection, INVENTORY_A, &sale.id, &request).unwrap();
+    let (_, ops) = last_change(&connection);
+    let items = ops.iter().find(|op| op["op"] == "items").unwrap();
+    assert_eq!(items["movements"].as_array().unwrap().len(), 0);
+    assert_eq!(items["lines"].as_array().unwrap().len(), 2);
+
+    request.products = vec![line(TEST_PRODUCT, 6, 11.0)];
+    sales::write::update_with_items(&connection, INVENTORY_A, &sale.id, &request).unwrap();
+    let (_, ops) = last_change(&connection);
+    let items = ops.iter().find(|op| op["op"] == "items").unwrap();
+    assert_eq!(items["movements"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn each_successful_sale_write_logs_exactly_one_change_by_the_actor() {
+    let (_path, db) = common::sales_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let start = change_count(&connection);
+    let (_, sale) = split_sale(&connection);
+    // The setup is one change and the sale another.
+    assert_eq!(change_count(&connection), start + 2);
+    let (user, ops) = last_change(&connection);
+    assert_eq!(user, USER_A);
+    assert!(op_names(&ops).contains(&"items"));
+
+    sales::write::update_payment(
+        &connection,
+        &sale.id,
+        &SalePaymentInput {
+            user_id: USER_A.to_owned(),
+            amount: 5.0,
+            pay_due_date: DUE_DATE.to_owned(),
+        },
+    )
+    .unwrap();
+    assert_eq!(change_count(&connection), start + 3);
+    assert_eq!(last_change(&connection).0, USER_A);
+
+    sales::write::delete(&connection, &sale.id, USER_A).unwrap();
+    assert_eq!(change_count(&connection), start + 4);
+    let (user, ops) = last_change(&connection);
+    assert_eq!(user, USER_A);
+    assert_eq!(op_names(&ops), ["delete"]);
+}
+
+#[test]
+fn a_failed_sale_write_logs_no_change_and_checks_the_sale_before_the_user() {
+    let (_path, db) = common::sales_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let (mut request, sale) = split_sale(&connection);
+    let changes = change_count(&connection);
+
+    request.products = vec![line(TEST_PRODUCT, 100, 10.0)];
+    assert_eq!(
+        sales::write::update_with_items(&connection, INVENTORY_A, &sale.id, &request)
+            .unwrap_err()
+            .code,
+        ErrorCode::InsufficientStock
+    );
+    assert_eq!(
+        sales::write::create(&connection, INVENTORY_A, &request)
+            .unwrap_err()
+            .code,
+        ErrorCode::InsufficientStock
+    );
+    request.user_id = "nobody".to_owned();
+    assert_eq!(
+        sales::write::update_with_items(&connection, INVENTORY_A, "missing-sale", &request)
+            .unwrap_err()
+            .code,
+        ErrorCode::SaleNotInInventory
+    );
+    assert_eq!(change_count(&connection), changes);
+}
+
+/// FIFO is planned again on every edit, so stock that now expires earlier is taken even when only the
+/// due date changed.
+#[test]
+fn a_due_date_edit_moves_to_an_earlier_expiring_batch_and_logs_items() {
+    let (_path, db) = common::sales_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let (mut request, sale) = split_sale(&connection);
+    common::seed(&connection, |connection| {
+        insert_batch(
+            connection,
+            TEST_BATCH_C,
+            TEST_PRODUCT,
+            None,
+            Some("2034-01-01T00:00:00.000+00:00"),
+            7,
+            FIXED_CREATED_AT,
+        );
+        Ok(())
+    })
+    .unwrap();
+
+    request.pay_due_date = "2027-03-31T00:00:00.000Z".to_owned();
+    sales::write::update_with_items(&connection, INVENTORY_A, &sale.id, &request).unwrap();
+
+    assert_eq!(
+        item_rows(&connection, &sale.id),
+        vec![(TEST_PRODUCT.to_owned(), TEST_BATCH_C.to_owned(), 7, 10.0)]
+    );
+    let (_, ops) = last_change(&connection);
+    assert!(op_names(&ops).contains(&"items"));
 }

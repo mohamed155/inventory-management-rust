@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode};
 use crate::ledger::{Actor, PaymentKind};
+use crate::sync::format::PaymentOp;
 use crate::time;
 
 /// Largest cent value that `f64` holds exactly (2^53). Beyond it the amount cannot be trusted.
@@ -86,6 +87,28 @@ pub fn record_payment(
             time::current_db_time(),
             actor.id,
             actor.user_name,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Writes back a payment exactly as a logged change holds it (spec 011, replay). Only for capture mode
+/// `apply`: the payment triggers are silent there, and replay sets the paid amount itself.
+pub(crate) fn restore(
+    connection: &rusqlite::Connection,
+    payment: &PaymentOp,
+) -> Result<(), AppError> {
+    connection.execute(
+        "INSERT INTO Payment (id, saleId, purchaseId, amountCents, kind, createdAt, userId, userName) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            payment.id,
+            payment.sale_id,
+            payment.purchase_id,
+            payment.cents,
+            payment.kind,
+            payment.created_at,
+            payment.user_id,
+            payment.user_name,
         ],
     )?;
     Ok(())

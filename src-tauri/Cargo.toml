@@ -20,7 +20,7 @@ tauri = { version = "=2.13.0", features = ["macos-private-api"] }
 tauri-plugin-dialog = "=2.9.0"
 rusqlite = { version = "=0.43.0", features = ["bundled", "backup"] }
 serde = { version = "=1.0.229", features = ["derive"] }
-serde_json = "=1.0.157"
+serde_json = { version = "=1.0.157", features = ["float_roundtrip"] }
 thiserror = "=2.0.21"
 bcrypt = "=0.19.3"
 uuid = { version = "=1.29.3", features = ["v4"] }
@@ -30,6 +30,8 @@ specta = { version = "=2.0.0-rc.28", features = ["derive"] }
 specta-typescript = "=0.0.15"
 # Error reporting for Rust is named by the constitution; shares reqwest 0.13 with the updater (spec 007, R8).
 sentry = { version = "=0.49.6", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls"] }
+# Spec 011 research R2: SHA-256 of conflict IDs (moved here from dev-dependencies).
+sha2 = "=0.11.3"
 
 # Spec 009 (plan, "New dependency justification"): the password-protected backup file.
 argon2 = "=0.6.0"
@@ -48,8 +50,8 @@ tauri-plugin-single-instance = "=2.5.5"
 tauri-plugin-updater = "=2.14.1"
 
 [dev-dependencies]
-# Dev-only: the migration checksum test (data-model.md "Embedded migration set").
-sha2 = "=0.11.3"
+# Spec 011 research R15: random change histories with shrinking.
+proptest = "=1.12.0"
 
 [features]
 default = []
@@ -58,6 +60,8 @@ fault-injection = []
 verify-db = []
 # Spec 009 research R18: runs the smoke check at startup on a phone. Never in release builds.
 mobile-smoke = []
+# Spec 011 research R15: gates the exchange example and the phone benchmark. Never in release builds.
+sync-testing = []
 
 [lints.clippy]
 unwrap_used = "deny"

@@ -1,15 +1,14 @@
 use std::collections::HashMap;
 
 use rusqlite::types::Value;
-use rusqlite::{
-    params, params_from_iter, Connection, OptionalExtension, Row, Transaction, TransactionBehavior,
-};
+use rusqlite::{params, params_from_iter, Connection, OptionalExtension, Row, Transaction};
 
 use crate::contacts::{page_offset, Page, SortDirection};
 use crate::error::{AppError, ErrorCode};
 use crate::ledger::issues::{close_negative_stock_issue, has_open_negative_stock};
 use crate::ledger::movements::{record_movement, MovementLink};
-use crate::ledger::{acting_user, require_admin, MovementType};
+use crate::ledger::{acting_user, require_admin, Actor, MovementType};
+use crate::sync::transaction::LoggedTransaction;
 use crate::time;
 
 use super::{
@@ -421,23 +420,19 @@ pub fn create(
     inventory_id: &str,
     input: &ProductBatchInput,
 ) -> Result<ProductBatch, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    let result = create_in_transaction(&transaction, inventory_id, input);
-    match result {
-        Ok(batch) => {
-            transaction.commit()?;
-            Ok(batch)
-        }
-        Err(error) => Err(error),
-    }
+    let actor = acting_user(connection, &input.user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let batch = create_in_transaction(&transaction, &actor, inventory_id, input)?;
+    transaction.commit()?;
+    Ok(batch)
 }
 
 fn create_in_transaction(
     transaction: &Transaction<'_>,
+    actor: &Actor,
     inventory_id: &str,
     input: &ProductBatchInput,
 ) -> Result<ProductBatch, AppError> {
-    let actor = acting_user(transaction, &input.user_id)?;
     let now = time::current_db_time();
     let product_id = match input.product_id.as_deref().filter(|id| !id.is_empty()) {
         Some(product_id) => {
@@ -514,7 +509,7 @@ fn create_in_transaction(
     )?;
     record_movement(
         transaction,
-        &actor,
+        actor,
         &batch_id,
         i64::from(input.quantity),
         MovementType::StartingQuantity,
@@ -553,23 +548,19 @@ pub fn update(
     id: &str,
     input: &ProductBatchInput,
 ) -> Result<ProductBatch, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    let result = update_in_transaction(&transaction, id, input);
-    match result {
-        Ok(batch) => {
-            transaction.commit()?;
-            Ok(batch)
-        }
-        Err(error) => Err(error),
-    }
+    let actor = acting_user(connection, &input.user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let batch = update_in_transaction(&transaction, &actor, id, input)?;
+    transaction.commit()?;
+    Ok(batch)
 }
 
 fn update_in_transaction(
     transaction: &Transaction<'_>,
+    actor: &Actor,
     id: &str,
     input: &ProductBatchInput,
 ) -> Result<ProductBatch, AppError> {
-    let actor = acting_user(transaction, &input.user_id)?;
     let product_id = input
         .product_id
         .as_deref()
@@ -597,7 +588,7 @@ fn update_in_transaction(
     // A batch with an open negative-stock issue is fixed by an admin only (FR-014, FR-044).
     let flagged = has_open_negative_stock(transaction, id)?;
     if flagged {
-        require_admin(&actor)?;
+        require_admin(actor)?;
     }
     let product_changed = transaction.execute(
         "UPDATE Product SET name = COALESCE(?1, name), description = ?2, unitPrice = ?3, isExpirable = COALESCE(?4, isExpirable), updatedAt = ?5 WHERE id = ?6",
@@ -624,7 +615,7 @@ fn update_in_transaction(
     // (story 1, AC5 and AC6). `quantity` itself is only written by the movement trigger.
     record_movement(
         transaction,
-        &actor,
+        actor,
         id,
         i64::from(input.quantity) - current,
         MovementType::StockCorrection,
@@ -632,7 +623,7 @@ fn update_in_transaction(
         MovementLink::None,
     )?;
     if flagged && input.quantity >= 0 {
-        close_negative_stock_issue(transaction, &actor, id)?;
+        close_negative_stock_issue(transaction, actor, id)?;
     }
     load_batch(transaction, id)
 }
@@ -641,8 +632,8 @@ fn update_in_transaction(
 /// An unknown user is `NOT_FOUND` and nothing changes; a batch with an open negative-stock issue
 /// needs an admin (`NOT_ADMIN` for anyone else).
 pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<ProductBatch, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    let actor = acting_user(&transaction, user_id)?;
+    let actor = acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
     let exists = transaction
         .query_row("SELECT 1 FROM ProductBatch WHERE id = ?1", [id], |_| Ok(()))
         .optional()?

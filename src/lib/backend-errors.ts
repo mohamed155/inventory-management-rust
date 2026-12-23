@@ -40,6 +40,8 @@ const errorKeys = {
     'Enter an amount above 0, no more than the amount remaining, with at most 2 decimal places',
   ISSUE_NOT_ACKNOWLEDGEABLE:
     'This issue must be fixed by a correction. It cannot be acknowledged',
+  SIGN_IN_BLOCKED: "This account can't sign in right now. Ask an admin for help.",
+  CHANGE_TOO_LARGE: 'This change is too large to save. Make it in smaller steps.',
 } satisfies Record<ErrorCode, string> & Record<string, string>;
 
 export type BackendErrorCode = keyof typeof errorKeys;

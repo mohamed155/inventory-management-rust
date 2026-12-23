@@ -18,11 +18,24 @@ fn table_names(connection: &Connection) -> Result<Vec<String>, AppError> {
     Ok(rows)
 }
 
+/// Local-only tables (spec 011, data-model.md "New tables: local only"): not backup data, so they are
+/// left out of the counts that backups, safety copies and restores compare (research R11).
+pub(crate) const LOCAL_ONLY_TABLES: [&str; 5] = [
+    "DeviceSelf",
+    "SyncState",
+    "PendingOp",
+    "ConflictNote",
+    "SyncDiagnostic",
+];
+
 pub fn counts(
     connection: &Connection,
 ) -> Result<std::collections::BTreeMap<String, i64>, AppError> {
     let mut counts = std::collections::BTreeMap::new();
     for table in table_names(connection)? {
+        if LOCAL_ONLY_TABLES.contains(&table.as_str()) {
+            continue;
+        }
         let escaped = table.replace('"', "\"\"");
         let sql = format!("SELECT count(*) FROM \"{escaped}\"");
         let count = connection.query_row(&sql, [], |row| row.get::<_, i64>(0))?;
@@ -55,6 +68,30 @@ fn temp_sibling(path: &Path, suffix: &str) -> Result<PathBuf, AppError> {
     Ok(parent.join(format!("backup-{}-{suffix}.part", uuid::Uuid::new_v4())))
 }
 
+/// Takes the device's identity out of the snapshot (research R11) and describes what is left in it.
+fn prepare_snapshot(path: &Path, app_version: &str) -> Result<BackupManifest, AppError> {
+    let snapshot = Connection::open(path)?;
+    let has_identity_table: bool = snapshot.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'DeviceSelf')",
+        [],
+        |row| row.get(0),
+    )?;
+    if has_identity_table {
+        snapshot.execute("DELETE FROM DeviceSelf", [])?;
+    }
+    let manifest = BackupManifest {
+        format_version: format::FORMAT_VERSION,
+        app_version: app_version.to_owned(),
+        migrations: migration_names(&snapshot)?,
+        created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
+        counts: counts(&snapshot)?,
+    };
+    snapshot
+        .close()
+        .map_err(|_| AppError::new(ErrorCode::BackupWriteFailed))?;
+    Ok(manifest)
+}
+
 /// Writes a consistent encrypted backup of the supplied live connection.
 pub fn export_to(
     connection: &Connection,
@@ -62,34 +99,13 @@ pub fn export_to(
     backup_password: &str,
     app_version: &str,
 ) -> Result<(), AppError> {
-    format::validate_password(backup_password)?;
-    let snapshot_path = temp_sibling(out_path, "snapshot")?;
-    let result = (|| {
-        connection.execute("VACUUM INTO ?1", [snapshot_path.to_string_lossy().as_ref()])?;
-        let manifest = BackupManifest {
-            format_version: format::FORMAT_VERSION,
-            app_version: app_version.to_owned(),
-            migrations: migration_names(connection)?,
-            created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-            counts: counts(connection)?,
-        };
-        let snapshot =
-            File::open(&snapshot_path).map_err(|_| AppError::new(ErrorCode::BackupWriteFailed))?;
-        let output =
-            File::create(out_path).map_err(|_| AppError::new(ErrorCode::BackupWriteFailed))?;
-        format::encrypt_backup(
-            snapshot,
-            output,
-            &manifest,
-            backup_password,
-            KdfParams::production(),
-        )
-    })();
-    let _ = fs::remove_file(snapshot_path);
-    if result.is_err() {
-        let _ = fs::remove_file(out_path);
-    }
-    result
+    export_to_with_kdf(
+        connection,
+        out_path,
+        backup_password,
+        app_version,
+        KdfParams::production(),
+    )
 }
 
 /// Internal variant used by integration tests to keep Argon2 inexpensive.
@@ -104,13 +120,7 @@ pub fn export_to_with_kdf(
     let snapshot_path = temp_sibling(out_path, "snapshot")?;
     let result = (|| {
         connection.execute("VACUUM INTO ?1", [snapshot_path.to_string_lossy().as_ref()])?;
-        let manifest = BackupManifest {
-            format_version: format::FORMAT_VERSION,
-            app_version: app_version.to_owned(),
-            migrations: migration_names(connection)?,
-            created_at: Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true),
-            counts: counts(connection)?,
-        };
+        let manifest = prepare_snapshot(&snapshot_path, app_version)?;
         let snapshot =
             File::open(&snapshot_path).map_err(|_| AppError::new(ErrorCode::BackupWriteFailed))?;
         let output =

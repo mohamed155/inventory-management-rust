@@ -44,11 +44,10 @@ fn database() -> (TempDirGuard, Connection) {
         .pragma_update(None, "foreign_keys", "ON")
         .expect("enable foreign keys");
     common::seed_dashboard_inventory(&connection, INVENTORY, "Main").expect("inventory");
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES (?1, 'Olga', 'Owner', ?1, 'fixture-only', 'admin', ?2, ?2)",
             params![OWNER, NOW],
-        )
+        ))
         .expect("user");
     common::seed_dashboard_product(&connection, PRODUCT, "Rice", INVENTORY, 2.0).expect("product");
     common::seed_dashboard_customer(&connection, CUSTOMER, INVENTORY, "Sara", "Hassan", None)
@@ -159,12 +158,13 @@ fn a_consistent_database_has_no_mismatch_and_the_check_changes_nothing() {
 #[test]
 fn a_batch_whose_quantity_differs_from_its_movements_gets_one_open_issue_each_run() {
     let (_guard, connection) = database();
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE ProductBatch SET quantity = 13 WHERE id = 'batch-a'",
             [],
         )
-        .expect("corrupt the stored copy");
+    })
+    .expect("corrupt the stored copy");
     let movements_before = count_rows(&connection, "StockMovement");
 
     assert_eq!(check::run(&connection).expect("first run"), 1);
@@ -196,15 +196,17 @@ fn a_sale_or_purchase_whose_paid_amount_differs_from_its_payments_gets_a_mismatc
     let sale = sale_write::create(&connection, INVENTORY, &sale_input(100.0)).expect("sale");
     let purchase =
         purchase_write::create(&connection, INVENTORY, &purchase_input(40.0)).expect("purchase");
-    connection
-        .execute("UPDATE Sale SET paidAmount = 150 WHERE id = ?1", [&sale.id])
-        .expect("corrupt the sale");
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute("UPDATE Sale SET paidAmount = 150 WHERE id = ?1", [&sale.id])
+    })
+    .expect("corrupt the sale");
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE Purchase SET paidAmount = 45 WHERE id = ?1",
             [&purchase.id],
         )
-        .expect("corrupt the purchase");
+    })
+    .expect("corrupt the purchase");
 
     assert_eq!(check::run(&connection).expect("check"), 2);
 
@@ -242,12 +244,13 @@ fn count_rows(connection: &Connection, table: &str) -> i64 {
 #[test]
 fn an_acknowledged_mismatch_is_not_raised_again_until_the_values_change() {
     let (_guard, connection) = database();
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE ProductBatch SET quantity = 13 WHERE id = 'batch-a'",
             [],
         )
-        .expect("corrupt the stored copy");
+    })
+    .expect("corrupt the stored copy");
     check::run(&connection).expect("first run");
     let issue_id: String = connection
         .query_row(
@@ -270,12 +273,13 @@ fn an_acknowledged_mismatch_is_not_raised_again_until_the_values_change() {
     );
 
     // Different values are a new disagreement and open a new issue.
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE ProductBatch SET quantity = 14 WHERE id = 'batch-a'",
             [],
         )
-        .expect("change the stored copy again");
+    })
+    .expect("change the stored copy again");
     check::run(&connection).expect("changed values");
     assert_eq!(open_mismatches(&connection), 1);
 }

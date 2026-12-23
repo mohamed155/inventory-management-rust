@@ -24,15 +24,41 @@ fn prefixed_files(directory: &Path, prefix: &str) -> Vec<PathBuf> {
         .collect()
 }
 
-/// Rows of the given tables, one sorted line per row, so that adoption can be checked without
-/// depending on the newest schema: tables added by later migrations are simply not listed.
-fn rows_of_tables(path: &Path, tables: &[String]) -> Vec<String> {
+/// The columns each table has in this database, in declaration order.
+fn columns_of_tables(path: &Path, tables: &[String]) -> Vec<(String, Vec<String>)> {
+    let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .expect("open database read-only");
+    tables
+        .iter()
+        .map(|table| {
+            let mut statement = connection
+                .prepare(&format!("PRAGMA table_info(\"{table}\")"))
+                .expect("prepare column list");
+            let columns = statement
+                .query_map([], |row| row.get::<_, String>(1))
+                .expect("list columns")
+                .collect::<rusqlite::Result<Vec<_>>>()
+                .expect("collect columns");
+            (table.clone(), columns)
+        })
+        .collect()
+}
+
+/// Rows of the given tables, one sorted line per row, reading only the given columns, so that
+/// adoption can be checked without depending on the newest schema: tables added by later migrations
+/// are simply not listed, and columns added later (such as `Inventory.currency`) are not read.
+fn rows_of_tables(path: &Path, tables: &[(String, Vec<String>)]) -> Vec<String> {
     let connection = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .expect("open database read-only");
     let mut rows = Vec::new();
-    for table in tables {
+    for (table, columns) in tables {
+        let column_list = columns
+            .iter()
+            .map(|column| format!("\"{column}\""))
+            .collect::<Vec<_>>()
+            .join(", ");
         let mut statement = connection
-            .prepare(&format!("SELECT * FROM \"{table}\""))
+            .prepare(&format!("SELECT {column_list} FROM \"{table}\""))
             .expect("prepare table read");
         let column_count = statement.column_count();
         let table_rows = statement
@@ -92,7 +118,8 @@ fn adoption_backup_precedes_writes_and_is_not_repeated() {
     copy_fixture_to("electron-latest.db", &database);
     let original_dump = common::dump(&database).expect("source dump");
     let original_tables = table_names(&database);
-    let original_rows = rows_of_tables(&database, &original_tables);
+    let original_columns = columns_of_tables(&database, &original_tables);
+    let original_rows = rows_of_tables(&database, &original_columns);
 
     drop(run_with_paths(&database, None).expect("adopt latest fixture"));
     let adoption_backups = prefixed_files(&directory, "app.db.backup-adoption-");
@@ -112,7 +139,7 @@ fn adoption_backup_precedes_writes_and_is_not_repeated() {
     // Adoption migrates the database, so its full dump gains the newer tables and triggers. The rows
     // of every table that the fixture already had must be exactly the same.
     assert_eq!(
-        rows_of_tables(&database, &original_tables),
+        rows_of_tables(&database, &original_columns),
         original_rows,
         "adoption must not change existing rows"
     );

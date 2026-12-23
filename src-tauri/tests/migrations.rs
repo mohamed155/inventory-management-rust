@@ -13,9 +13,12 @@ use sha2::{Digest, Sha256};
 
 /// Migrations written for this app (spec 010 and later), not copied from the Electron app. Only
 /// these may create triggers (research R8); the copied Electron migrations keep both rules.
-const TAURI_ONLY_MIGRATIONS: [&str; 1] = ["20261221000000_stock_payment_history"];
+const TAURI_ONLY_MIGRATIONS: [&str; 2] = [
+    "20261221000000_stock_payment_history",
+    "20261222000000_change_log",
+];
 
-const EXPECTED_NAMES: [&str; 15] = [
+const EXPECTED_NAMES: [&str; 16] = [
     "20251113111102_init",
     "20251121175922_structure",
     "20251129221238_product_batch",
@@ -31,6 +34,7 @@ const EXPECTED_NAMES: [&str; 15] = [
     "20260731000000_add_product_is_expirable",
     "20260812000000_optional_unique_phone",
     "20261221000000_stock_payment_history",
+    "20261222000000_change_log",
 ];
 
 #[test]
@@ -168,7 +172,7 @@ fn fresh_database_migrates_once_and_preserves_unknown_records() {
             row.get(0)
         })
         .expect("migration count");
-    assert_eq!(count, 16);
+    assert_eq!(count, 17);
     let before = common::dump(&path).expect("dump after first run");
     assert!(pending(&connection).expect("pending migrations").is_empty());
     apply_pending(&connection).expect("repeat migration run");
@@ -334,6 +338,6 @@ fn startup_migrations_succeed_when_fault_injection_feature_is_enabled() {
             row.get(0)
         })
         .expect("read migration count");
-    assert_eq!(count, 15);
+    assert_eq!(count, 16);
     let _ = fs::remove_dir_all(directory);
 }

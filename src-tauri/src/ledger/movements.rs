@@ -5,6 +5,7 @@ use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode};
 use crate::ledger::{reference_text, Actor, MovementType};
+use crate::sync::format::Movement;
 use crate::time;
 
 /// Longest stored note, in characters (data-model.md `StockMovement.note`).
@@ -76,6 +77,32 @@ pub fn record_movement(
             sale_id,
             purchase_id,
             reference,
+        ],
+    )?;
+    Ok(())
+}
+
+/// Writes back a movement exactly as a logged change holds it (spec 011, replay). Only for capture mode
+/// `apply`: the stock trigger is silent there, and replay sets the batch quantity itself.
+pub(crate) fn restore(
+    connection: &rusqlite::Connection,
+    movement: &Movement,
+) -> Result<(), AppError> {
+    connection.execute(
+        "INSERT INTO StockMovement (id, batchId, change, type, createdAt, userId, userName, note, saleId, purchaseId, reference, beforeUpgrade) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        params![
+            movement.id,
+            movement.batch_id,
+            movement.change,
+            movement.kind,
+            movement.created_at,
+            movement.user_id,
+            movement.user_name,
+            movement.note,
+            movement.sale_id,
+            movement.purchase_id,
+            movement.reference,
+            movement.before_upgrade,
         ],
     )?;
     Ok(())

@@ -51,9 +51,10 @@ pub async fn create_customer(
     db: State<'_, Db>,
     inventory_id: String,
     input: CustomerInput,
+    user_id: String,
 ) -> Result<Customer, AppError> {
     db.run("create_customer", move |connection| {
-        repo::create(connection, &inventory_id, &input)
+        repo::create(connection, &inventory_id, &input, &user_id)
     })
     .await
 }
@@ -64,18 +65,23 @@ pub async fn update_customer(
     db: State<'_, Db>,
     id: String,
     input: CustomerInput,
+    user_id: String,
 ) -> Result<Customer, AppError> {
     db.run("update_customer", move |connection| {
-        repo::update(connection, &id, &input)
+        repo::update(connection, &id, &input, &user_id)
     })
     .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_customer(db: State<'_, Db>, id: String) -> Result<Customer, AppError> {
+pub async fn delete_customer(
+    db: State<'_, Db>,
+    id: String,
+    user_id: String,
+) -> Result<Customer, AppError> {
     db.run("delete_customer", move |connection| {
-        repo::delete(connection, &id)
+        repo::delete(connection, &id, &user_id)
     })
     .await
 }

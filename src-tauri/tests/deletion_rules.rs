@@ -53,11 +53,10 @@ fn database() -> (TempDirGuard, Connection) {
         .expect("enable foreign keys");
     common::seed_dashboard_inventory(&connection, INVENTORY, "Main").expect("inventory");
     common::seed_dashboard_inventory(&connection, OTHER_INVENTORY, "Second").expect("inventory");
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES (?1, 'Olga', 'Owner', ?1, 'fixture-only', 'admin', ?3, ?3), (?2, 'Carl', 'Clerk', ?2, 'fixture-only', 'user', ?3, ?3)",
             params![OWNER, CLERK, NOW],
-        )
+        ))
         .expect("users");
     common::seed_dashboard_product(&connection, PRODUCT, "Rice", INVENTORY, 2.0).expect("product");
     common::seed_dashboard_product(&connection, OTHER_PRODUCT, "Beans", OTHER_INVENTORY, 3.0)
@@ -144,8 +143,7 @@ fn code<T>(result: Result<T, AppError>) -> ErrorCode {
 
 /// The error code the database gives for a raw delete of one row (its trigger's abort).
 fn refused_by_database(connection: &Connection, sql: &str, id: &str) -> ErrorCode {
-    let error = connection
-        .execute(sql, [id])
+    let error = common::seed(connection, |connection| connection.execute(sql, [id]))
         .expect_err("the database should refuse the delete");
     AppError::from(error).code
 }
@@ -324,7 +322,8 @@ fn story_3_ac4_deleting_an_inventory_removes_its_movements_payments_and_issues_o
     assert!(count_all(&connection, "Payment") > 0);
     consistent(&connection);
 
-    inventories::delete(&connection, INVENTORY).expect("an admin deletes the first inventory");
+    inventories::delete(&connection, INVENTORY, OWNER)
+        .expect("an admin deletes the first inventory");
 
     assert_eq!(
         count_all(&connection, "Payment"),

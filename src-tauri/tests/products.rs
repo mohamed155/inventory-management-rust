@@ -49,6 +49,7 @@ use inventory_management::products::{
     ProductBatchFilter, ProductBatchInput, ProductBatchListParams, ProductBatchSort, StockRow,
 };
 use rusqlite::Connection;
+use serde_json::{json, Value};
 
 fn params_from_golden(value: &serde_json::Value) -> ProductBatchListParams {
     serde_json::from_value(value.clone()).expect("deserialize golden closed params")
@@ -68,26 +69,24 @@ fn default_params(page: u32) -> ProductBatchListParams {
 }
 
 fn insert_page_fixture(connection: &Connection) {
-    connection
-        .execute(
+    common::seed(connection, |connection| {
+        connection.execute(
             "INSERT INTO Inventory (id, name, createdAt, updatedAt) VALUES ('products-page-inventory', 'Page test', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00')",
             [],
-        )
-        .unwrap();
-    connection
-        .execute(
+        )?;
+        connection.execute(
             "INSERT INTO Product (id, name, unitPrice, isExpirable, inventoryId, createdAt, updatedAt) VALUES ('products-page-product', 'Page test', 0, 1, 'products-page-inventory', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00')",
             [],
-        )
-        .unwrap();
-    for index in 0..15 {
-        connection
-            .execute(
+        )?;
+        for index in 0..15 {
+            connection.execute(
                 "INSERT INTO ProductBatch (id, productId, quantity, createdAt) VALUES (?1, 'products-page-product', ?2, '2026-01-01T00:00:00.000+00:00')",
                 rusqlite::params![format!("products-page-batch-{index:02}"), index],
-            )
-            .unwrap();
-    }
+            )?;
+        }
+        Ok(())
+    })
+    .unwrap();
 }
 
 /// The products fixture copy, migrated to the current schema (the committed file stays unchanged).
@@ -365,12 +364,13 @@ fn picker_query_plans_use_the_inventory_and_product_batch_indexes() {
 fn get_all_products_returns_is_expirable() {
     let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "INSERT INTO Product (id, name, unitPrice, isExpirable, inventoryId, createdAt, updatedAt) VALUES ('products-flagged-picker', 'Flagged picker product', 0, 0, 'default', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00')",
             [],
         )
-        .unwrap();
+    })
+    .unwrap();
     let products = repo::list_products(&connection, "default").unwrap();
     let product = products
         .iter()
@@ -493,12 +493,13 @@ fn delete_refuses_batches_with_purchase_or_sale_items_without_changing_data() {
 fn inventory_delete_still_cascades_to_products_and_batches() {
     let (_path, db) = products_fixture();
     let connection = db.0.lock().unwrap();
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "INSERT INTO Inventory (id, name, createdAt, updatedAt) VALUES ('products-cascade-inventory', 'Cascade test', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00')",
             [],
         )
-        .unwrap();
+    })
+    .unwrap();
     let product = repo::create(
         &connection,
         "products-cascade-inventory",
@@ -515,12 +516,13 @@ fn inventory_delete_still_cascades_to_products_and_batches() {
         ),
     )
     .unwrap();
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "DELETE FROM Inventory WHERE id = 'products-cascade-inventory'",
             [],
         )
-        .unwrap();
+    })
+    .unwrap();
     let product_exists: bool = connection
         .query_row(
             "SELECT EXISTS(SELECT 1 FROM Product WHERE id = ?1)",
@@ -1088,12 +1090,13 @@ fn negative_database() -> (std::path::PathBuf, inventory_management::db::Db) {
         let connection = db.0.lock().unwrap();
         common::seed_dashboard_inventory(&connection, "inv", "Main").unwrap();
         common::seed_dashboard_user(&connection, "admin").unwrap();
-        connection
-            .execute(
+        common::seed(&connection, |connection| {
+            connection.execute(
                 "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES ('clerk', 'Carl', 'Clerk', 'clerk', 'fixture-only', 'user', ?1, ?1)",
                 [LEDGER_NOW],
             )
-            .unwrap();
+        })
+        .unwrap();
         common::seed_dashboard_product(&connection, "p", "Rice", "inv", 2.0).unwrap();
     }
     (path, db)
@@ -1119,25 +1122,22 @@ fn batch_input(user: &str, quantity: i32, note: Option<&str>) -> ProductBatchInp
 /// negative before it (FR-044). The "not negative" update trigger is removed only while this state
 /// is written, then restored from its own SQL.
 fn flagged_batch(connection: &rusqlite::Connection) {
-    let trigger_sql: String = connection
-        .query_row(
+    common::seed(connection, |connection| {
+        let trigger_sql: String = connection.query_row(
             "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = 'product_batch_not_negative_update'",
             [],
             |row| row.get(0),
-        )
-        .unwrap();
-    connection
-        .execute_batch("DROP TRIGGER product_batch_not_negative_update")
-        .unwrap();
-    connection
-        .execute_batch(&format!(
+        )?;
+        connection.execute_batch("DROP TRIGGER product_batch_not_negative_update")?;
+        connection.execute_batch(&format!(
             "INSERT INTO ProductBatch (id, productId, quantity, createdAt) VALUES ('b', 'p', 0, '{LEDGER_NOW}');
              INSERT INTO StockMovement (id, batchId, change, type, createdAt, beforeUpgrade) VALUES ('m1', 'b', 2, 'opening_balance', '{LEDGER_NOW}', 1);
              INSERT INTO StockMovement (id, batchId, change, type, createdAt, beforeUpgrade) VALUES ('m2', 'b', -4, 'sale', '{LEDGER_NOW}', 0);
              INSERT INTO DataIssue (id, inventoryId, kind, batchId, detectedAt) VALUES ('issue', 'inv', 'negative_stock', 'b', '{LEDGER_NOW}');"
-        ))
-        .unwrap();
-    connection.execute_batch(&trigger_sql).unwrap();
+        ))?;
+        connection.execute_batch(&trigger_sql)
+    })
+    .unwrap();
     assert_eq!(quantity(connection), -2);
 }
 
@@ -1365,4 +1365,115 @@ fn an_admin_deletes_an_unused_flagged_batch_with_its_issue() {
         )
         .unwrap();
     assert_eq!(remaining, 0);
+}
+
+// Spec 011, T024: every successful write is exactly one change, and a failed one logs none.
+
+fn change_count(connection: &Connection) -> i64 {
+    connection
+        .query_row("SELECT COUNT(*) FROM \"Change\"", [], |row| row.get(0))
+        .unwrap()
+}
+
+/// The `[device, seq]`, user and operations of the newest change.
+fn last_change(connection: &Connection) -> (Value, String, Vec<Value>) {
+    let payload: Vec<u8> = connection
+        .query_row(
+            "SELECT payload FROM \"Change\" ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let change: Value = serde_json::from_slice(&payload).unwrap();
+    (
+        json!([change["device"], change["seq"]]),
+        change["user"]["id"].as_str().unwrap().to_owned(),
+        change["body"]["ops"].as_array().unwrap().clone(),
+    )
+}
+
+fn assert_nothing_pending(connection: &Connection) {
+    let clean: bool = connection
+        .query_row(
+            "SELECT mode = 'none' AND currentChange IS NULL AND NOT EXISTS(SELECT 1 FROM PendingOp) FROM SyncState",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(clean);
+}
+
+fn op_names(ops: &[Value]) -> Vec<&str> {
+    ops.iter().map(|op| op["op"].as_str().unwrap()).collect()
+}
+
+#[test]
+fn each_successful_batch_write_logs_exactly_one_change_by_the_actor() {
+    let (_path, db) = negative_database();
+    let connection = db.0.lock().unwrap();
+    let before = change_count(&connection);
+
+    repo::create(&connection, "inv", &batch_input("clerk", 4, None)).unwrap();
+    assert_eq!(change_count(&connection), before + 1);
+    let (created, user, ops) = last_change(&connection);
+    assert_eq!(user, "clerk");
+    assert_eq!(op_names(&ops), ["create", "movement"]);
+    assert!(ops[0]["fields"].get("quantity").is_none());
+
+    repo::update(&connection, "b", &batch_input("admin", 6, Some("count"))).unwrap();
+    assert_eq!(change_count(&connection), before + 2);
+    let (corrected, user, ops) = last_change(&connection);
+    assert_eq!(user, "admin");
+    assert!(ops.iter().all(|op| op["fields"].get("quantity").is_none()));
+    let movement = ops.iter().find(|op| op["op"] == "movement").unwrap();
+    assert_eq!(movement["kind"], "stock_correction");
+    assert_eq!(movement["change"], 2);
+    assert_eq!(movement["replaces"], created);
+
+    // The next correction names the earlier one.
+    repo::update(&connection, "b", &batch_input("admin", 1, None)).unwrap();
+    assert_eq!(change_count(&connection), before + 3);
+    let (_, _, ops) = last_change(&connection);
+    let movement = ops.iter().find(|op| op["op"] == "movement").unwrap();
+    assert_eq!(movement["replaces"], corrected);
+
+    repo::delete(&connection, "b", "admin").unwrap();
+    assert_eq!(change_count(&connection), before + 4);
+    let (_, user, ops) = last_change(&connection);
+    assert_eq!(user, "admin");
+    assert_eq!(op_names(&ops), ["delete"]);
+    assert_nothing_pending(&connection);
+}
+
+#[test]
+fn a_failed_batch_write_logs_no_change() {
+    let (_path, db) = negative_database();
+    let connection = db.0.lock().unwrap();
+    repo::create(&connection, "inv", &batch_input("admin", 4, None)).unwrap();
+    let before = change_count(&connection);
+
+    let mut unknown_product = batch_input("admin", 1, None);
+    unknown_product.product_id = Some("missing".to_owned());
+    assert_eq!(
+        repo::create(&connection, "inv", &unknown_product)
+            .unwrap_err()
+            .code,
+        ErrorCode::ProductNotInInventory
+    );
+    // Fails after the product and the batch were already written.
+    let mut too_low = batch_input("admin", -1, None);
+    too_low.name = Some("Changed".to_owned());
+    assert_eq!(
+        repo::update(&connection, "b", &too_low).unwrap_err().code,
+        ErrorCode::InsufficientStock
+    );
+    assert_eq!(
+        repo::delete(&connection, "missing", "admin")
+            .unwrap_err()
+            .code,
+        ErrorCode::NotFound
+    );
+
+    assert_eq!(change_count(&connection), before);
+    assert_nothing_pending(&connection);
 }

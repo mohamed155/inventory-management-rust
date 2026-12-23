@@ -13,9 +13,13 @@ pub async fn get_all_inventories(db: State<'_, Db>) -> Result<Vec<Inventory>, Ap
 
 #[tauri::command]
 #[specta::specta]
-pub async fn create_inventory(db: State<'_, Db>, name: String) -> Result<Inventory, AppError> {
+pub async fn create_inventory(
+    db: State<'_, Db>,
+    name: String,
+    user_id: String,
+) -> Result<Inventory, AppError> {
     db.run("create_inventory", move |connection| {
-        repo::create(connection, &name)
+        repo::create(connection, &name, &user_id)
     })
     .await
 }
@@ -47,18 +51,23 @@ pub async fn update_inventory(
     db: State<'_, Db>,
     id: String,
     name: String,
+    user_id: String,
 ) -> Result<Inventory, AppError> {
     db.run("update_inventory", move |connection| {
-        repo::update(connection, &id, &name)
+        repo::update(connection, &id, &name, &user_id)
     })
     .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_inventory(db: State<'_, Db>, id: String) -> Result<(), AppError> {
+pub async fn delete_inventory(
+    db: State<'_, Db>,
+    id: String,
+    user_id: String,
+) -> Result<(), AppError> {
     db.run("delete_inventory", move |connection| {
-        repo::delete(connection, &id)
+        repo::delete(connection, &id, &user_id)
     })
     .await
 }

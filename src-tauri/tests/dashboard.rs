@@ -1313,8 +1313,8 @@ fn sale_cost_uses_purchase_time_and_falls_back_for_missing_or_zero_quantity_cost
     )
     .unwrap();
     assert!((figures::total_profit(&connection, INVENTORY_A).unwrap() - 16.0).abs() < 1e-9);
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE Purchase SET date = ?1 WHERE id = ?2",
             params![
                 common::dashboard_date_value(
@@ -1324,7 +1324,8 @@ fn sale_cost_uses_purchase_time_and_falls_back_for_missing_or_zero_quantity_cost
                 "same-purchase"
             ],
         )
-        .unwrap();
+    })
+    .unwrap();
     assert!((figures::total_profit(&connection, INVENTORY_A).unwrap() - 6.0).abs() < 1e-9);
 }
 

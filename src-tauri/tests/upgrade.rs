@@ -352,13 +352,14 @@ fn synthetic_upgrade_fills_the_ledger_and_keeps_every_figure() {
 
     // AC5: after the upgrade a later payment of 10.00 gives 43.333, and the kept sub-cent remainder
     // stays in the stored paid amount.
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "INSERT INTO Payment (id, saleId, purchaseId, amountCents, kind, createdAt, userId, userName)
              VALUES ('payment-later', 'sale-round-id', NULL, 1000, 'payment', '2026-06-20T09:00:00.000+00:00', 'user-ada', 'ada')",
             [],
         )
-        .expect("record a later payment");
+    })
+    .expect("record a later payment");
     let paid: f64 = connection
         .query_row(
             "SELECT paidAmount FROM Sale WHERE id = 'sale-round-id'",

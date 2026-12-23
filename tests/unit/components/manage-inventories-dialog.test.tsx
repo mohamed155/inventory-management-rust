@@ -14,6 +14,7 @@ import ManageInventoriesDialog from '@/components/dialogs/manage-inventories-dia
 import { useInvalidateOnInventorySwitch } from '@/hooks/use-invalidate-on-inventory-switch.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import '@/i18n/i18n.ts';
+import { useCurrentUserStore } from '@/store/user.store.ts';
 import i18n from 'i18next';
 
 function InventorySwitchInvalidator() {
@@ -23,6 +24,7 @@ function InventorySwitchInvalidator() {
 
 afterEach(() => {
   cleanup();
+  useCurrentUserStore.setState({ currentUser: null });
   useInventoryStore.setState({ activeInventoryId: null });
 });
 
@@ -30,6 +32,7 @@ describe('ManageInventoriesDialog active inventory deletion', () => {
   it('selects a remaining inventory and invalidates cached queries after an active inventory is deleted', async () => {
     await i18n.changeLanguage('en');
     useInventoryStore.setState({ activeInventoryId: 'active' });
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
     const mock = stubBackend({
       deleteInventory: vi
         .fn()
@@ -70,7 +73,7 @@ describe('ManageInventoriesDialog active inventory deletion', () => {
     fireEvent.click(screen.getByRole('button', { name: i18n.t('Confirm') }));
 
     await waitFor(() =>
-      expect(mock.deleteInventory).toHaveBeenCalledWith('active'),
+      expect(mock.deleteInventory).toHaveBeenCalledWith('active', 'user-1'),
     );
     await waitFor(() =>
       expect(useInventoryStore.getState().activeInventoryId).toBe('remaining'),

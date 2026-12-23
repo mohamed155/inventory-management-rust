@@ -385,6 +385,10 @@ export default {
     'Enter an amount above 0, no more than the amount remaining, with at most 2 decimal places',
   'This issue must be fixed by a correction. It cannot be acknowledged':
     'This issue must be fixed by a correction. It cannot be acknowledged',
+  "This account can't sign in right now. Ask an admin for help.":
+    "This account can't sign in right now. Ask an admin for help.",
+  'This change is too large to save. Make it in smaller steps.':
+    'This change is too large to save. Make it in smaller steps.',
   'Correction note (optional)': 'Correction note (optional)',
   'Note must be 500 characters or fewer': 'Note must be 500 characters or fewer',
   'Batch History': 'Batch History',

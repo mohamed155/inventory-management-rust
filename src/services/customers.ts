@@ -8,11 +8,14 @@ import type {
 import type { DataParams } from '@/models/params.ts';
 import { hydrateDates } from '@/util/hydrate-dates.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
+import { useCurrentUserStore } from '@/store/user.store.ts';
 import type { Customer } from '../../generated/prisma/browser.ts';
 import type { CustomerWhereInput } from '../../generated/prisma/models/Customer.ts';
 
 const getInventoryId = () =>
   useInventoryStore.getState().activeInventoryId ?? '';
+
+const currentUserId = () => useCurrentUserStore.getState().currentUser?.id ?? '';
 
 export const customerKeys = {
   all: (inventoryId: string) => ['customers', inventoryId] as const,
@@ -85,15 +88,15 @@ export const getCustomerById = (id: string) =>
 
 export const createCustomer = (customer: Customer) =>
   backend
-    .createCustomer(getInventoryId(), toCustomerInput(customer))
+    .createCustomer(getInventoryId(), toCustomerInput(customer), currentUserId())
     .then(unwrap)
     .then(hydrateDates);
 
 export const updateCustomer = (id: string, customer: Customer) =>
   backend
-    .updateCustomer(id, toCustomerInput(customer))
+    .updateCustomer(id, toCustomerInput(customer), currentUserId())
     .then(unwrap)
     .then(hydrateDates);
 
 export const deleteCustomer = (id: string) =>
-  backend.deleteCustomer(id).then(unwrap).then(hydrateDates);
+  backend.deleteCustomer(id, currentUserId()).then(unwrap).then(hydrateDates);

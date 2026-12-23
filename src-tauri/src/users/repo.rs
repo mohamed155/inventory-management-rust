@@ -1,9 +1,11 @@
-use rusqlite::{Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction};
 use serde::{Deserialize, Serialize};
 use specta::Type;
 use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode};
+use crate::sync::actor::{acting_user, Actor};
+use crate::sync::transaction::LoggedTransaction;
 use crate::time;
 
 use super::password;
@@ -105,25 +107,45 @@ fn map_username_conflict(error: rusqlite::Error) -> AppError {
     }
 }
 
-/// Inserts a user and returns only the public fields.
-pub fn create(connection: &Connection, user: NewUser) -> Result<SafeUser, AppError> {
-    let hashed_password = password::hash(&user.password)?;
+/// Inserts a user and returns only the public fields. `user_id` is the acting user; it is `None` only
+/// while no user exists, and the change then names the user it creates (spec 011, research R9).
+pub fn create(
+    connection: &Connection,
+    user: NewUser,
+    user_id: Option<&str>,
+) -> Result<SafeUser, AppError> {
     let id = Uuid::new_v4().to_string();
+    let actor = match user_id {
+        Some(user_id) => acting_user(connection, user_id)?,
+        None => Actor {
+            id: id.clone(),
+            user_name: user.username.clone(),
+            is_admin: matches!(user.role.as_deref(), None | Some("admin")),
+        },
+    };
+    let hashed_password = password::hash(&user.password)?;
     let created_at = time::current_db_time();
     let updated_at = created_at.clone();
 
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    if user_id.is_none() && count(&transaction)? != 0 {
+        return Err(AppError::new(ErrorCode::NotFound));
+    }
     let result = match user.role {
-        Some(role) => connection.execute(
+        Some(role) => transaction.execute(
             "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             rusqlite::params![id, user.firstname, user.lastname, user.username, hashed_password, role, created_at, updated_at],
         ),
-        None => connection.execute(
+        None => transaction.execute(
             "INSERT INTO User (id, firstname, lastname, username, password, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
             rusqlite::params![id, user.firstname, user.lastname, user.username, hashed_password, created_at, updated_at],
         ),
     };
     result.map_err(map_username_conflict)?;
-    get_by_id(connection, &id)?.ok_or_else(|| AppError::new(ErrorCode::Internal))
+    let created =
+        get_by_id(&transaction, &id)?.ok_or_else(|| AppError::new(ErrorCode::Internal))?;
+    transaction.commit()?;
+    Ok(created)
 }
 
 /// Verifies one bcrypt hash for both known and unknown usernames.
@@ -212,14 +234,16 @@ pub fn update(
     connection: &Connection,
     id: &str,
     changes: UserUpdate,
+    user_id: &str,
 ) -> Result<SafeUser, AppError> {
+    let actor = acting_user(connection, user_id)?;
     let hashed_password = changes
         .password
         .as_deref()
         .filter(|value| !value.is_empty())
         .map(password::hash)
         .transpose()?;
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
     let Some(current_role) = user_role(&transaction, id)? else {
         return Err(AppError::new(ErrorCode::NotFound));
     };
@@ -277,8 +301,9 @@ pub fn update(
 }
 
 /// Deletes a user after atomically checking the last-admin constraint.
-pub fn delete(connection: &Connection, id: &str) -> Result<SafeUser, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<SafeUser, AppError> {
+    let actor = acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
     let Some(current_role) = user_role(&transaction, id)? else {
         return Err(AppError::new(ErrorCode::NotFound));
     };

@@ -55,10 +55,12 @@ fn products_fixture_opens_and_matches_its_golden_manifest() {
         common::ProductFixtureWrite::Insert,
     )
     .expect("install temporary failure trigger");
-    let forced_failure = connection.execute(
-        "INSERT INTO ProductBatch (id, productId, quantity) VALUES ('products-trigger-probe', 'products-a-001', 1)",
-        [],
-    );
+    let forced_failure = common::seed(&connection, |connection| {
+        connection.execute(
+            "INSERT INTO ProductBatch (id, productId, quantity) VALUES ('products-trigger-probe', 'products-a-001', 1)",
+            [],
+        )
+    });
     assert!(forced_failure.is_err());
 
     drop(connection);

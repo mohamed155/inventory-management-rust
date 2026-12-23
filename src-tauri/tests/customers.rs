@@ -21,6 +21,9 @@ use inventory_management::error::ErrorCode;
 
 mod common;
 
+/// The admin in the contacts fixture.
+const USER: &str = "contacts-fixture-user";
+
 fn params_from_golden(case: &common::ContactsGoldenCase) -> CustomerListParams {
     let filter = &case.params.filter;
     CustomerListParams {
@@ -61,11 +64,10 @@ fn customer_ids(customers: &[Customer]) -> Vec<&str> {
 fn paginated_customer_list_matches_current_page_examples() {
     let (_path, db) = common::contacts_fixture().unwrap();
     let connection = db.0.lock().unwrap();
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO Inventory (id, name, createdAt, updatedAt) VALUES ('page-example', 'Page example', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
             [],
-        )
+        ))
         .unwrap();
     for index in 0..15 {
         repo::create(
@@ -77,6 +79,7 @@ fn paginated_customer_list_matches_current_page_examples() {
                 Some(&format!("010{:08}", index)),
                 None,
             ),
+            USER,
         )
         .unwrap();
     }
@@ -211,12 +214,14 @@ fn create_stores_blank_phone_as_null_and_allows_multiple_phone_less_customers() 
         &connection,
         "default",
         &input("Blank", "One", Some("  "), None),
+        USER,
     )
     .unwrap();
     let second = repo::create(
         &connection,
         "default",
         &input("Blank", "Two", Some(""), None),
+        USER,
     )
     .unwrap();
     assert_eq!(first.phone, None);
@@ -239,6 +244,7 @@ fn create_and_update_enforce_trimmed_phone_uniqueness_per_inventory() {
             Some(&format!(" {existing_phone} ")),
             None,
         ),
+        USER,
     )
     .unwrap_err();
     assert_eq!(duplicate.code, ErrorCode::PhoneConflict);
@@ -257,6 +263,7 @@ fn create_and_update_enforce_trimmed_phone_uniqueness_per_inventory() {
         &connection,
         &existing_id,
         &input("Keep", "Name", Some(&other_phone), None),
+        USER,
     )
     .unwrap_err();
     assert_eq!(update_duplicate.code, ErrorCode::PhoneConflict);
@@ -264,6 +271,7 @@ fn create_and_update_enforce_trimmed_phone_uniqueness_per_inventory() {
         &connection,
         &existing_id,
         &input("Keep", "Name", Some(&format!(" {existing_phone} ")), None),
+        USER,
     )
     .unwrap();
     assert_eq!(keep_phone.phone.as_deref(), Some(existing_phone.as_str()));
@@ -272,15 +280,15 @@ fn create_and_update_enforce_trimmed_phone_uniqueness_per_inventory() {
         &connection,
         "contacts-inventory-b",
         &input("Other", "Inventory", Some(&other_phone), None),
+        USER,
     )
     .unwrap();
     assert_eq!(other_inventory.phone.as_deref(), Some(other_phone.as_str()));
     assert!(!other_id.is_empty());
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO Provider (id, name, phone, inventoryId, createdAt, updatedAt) VALUES ('same-phone-provider', 'Same phone', ?, 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
             [&existing_phone],
-        )
+        ))
         .unwrap();
 }
 
@@ -292,6 +300,7 @@ fn create_and_update_preserve_untrimmed_names_and_addresses_and_refresh_dates() 
         &connection,
         "default",
         &input(" A ", " B ", None, Some("  ")),
+        USER,
     )
     .unwrap();
     assert_eq!(created.firstname, " A ");
@@ -305,6 +314,7 @@ fn create_and_update_preserve_untrimmed_names_and_addresses_and_refresh_dates() 
         &connection,
         &created.id,
         &input("Changed", "Name", None, Some(" C ")),
+        USER,
     )
     .unwrap();
     assert_eq!(updated.address.as_deref(), Some(" C "));
@@ -321,6 +331,7 @@ fn create_and_update_store_long_names_and_addresses_unchanged() {
         &connection,
         "default",
         &input(&long_value, "Long", None, Some(&long_value)),
+        USER,
     )
     .unwrap();
     assert_eq!(created.firstname, long_value);
@@ -329,6 +340,7 @@ fn create_and_update_store_long_names_and_addresses_unchanged() {
         &connection,
         &created.id,
         &input("Long", "Updated", None, Some(&long_value)),
+        USER,
     )
     .unwrap();
     assert_eq!(updated.address.as_deref(), Some(long_value.as_str()));
@@ -342,7 +354,8 @@ fn update_missing_customer_and_create_missing_inventory_return_not_found() {
         repo::update(
             &connection,
             "missing-customer",
-            &input("X", "Y", None, None)
+            &input("X", "Y", None, None),
+            USER
         )
         .unwrap_err()
         .code,
@@ -352,7 +365,8 @@ fn update_missing_customer_and_create_missing_inventory_return_not_found() {
         repo::create(
             &connection,
             "missing-inventory",
-            &input("X", "Y", None, None)
+            &input("X", "Y", None, None),
+            USER
         )
         .unwrap_err()
         .code,
@@ -378,6 +392,7 @@ fn unique_index_guards_create_and_update_inside_the_write_transaction() {
         &connection,
         "default",
         &input("Trigger", "Create", Some("07111111111"), None),
+        USER,
     )
     .unwrap_err();
     assert_eq!(create_error.code, ErrorCode::PhoneConflict);
@@ -404,6 +419,7 @@ fn unique_index_guards_create_and_update_inside_the_write_transaction() {
         &connection,
         &target_id,
         &input("Trigger", "Update", Some("07111111112"), None),
+        USER,
     )
     .unwrap_err();
     assert_eq!(update_error.code, ErrorCode::PhoneConflict);
@@ -498,7 +514,7 @@ fn customer_with_a_sale_cannot_be_deleted_and_sale_is_preserved() {
     let (id, sale_count): (String, i64) = connection
         .query_row("SELECT Customer.id, count(Sale.id) FROM Customer JOIN Sale ON Sale.customerId = Customer.id GROUP BY Customer.id LIMIT 1", [], |row| Ok((row.get(0)?, row.get(1)?)))
         .unwrap();
-    let error = repo::delete(&connection, &id).unwrap_err();
+    let error = repo::delete(&connection, &id, USER).unwrap_err();
     assert_eq!(error.code, ErrorCode::CustomerHasSales, "{error:?}");
     let remaining: i64 = connection
         .query_row(
@@ -515,15 +531,20 @@ fn customer_with_a_sale_cannot_be_deleted_and_sale_is_preserved() {
 fn foreign_key_guard_rejects_a_sale_created_during_customer_delete() {
     let (_path, db) = common::contacts_fixture().unwrap();
     let connection = db.0.lock().unwrap();
-    let customer =
-        repo::create(&connection, "default", &input("Race", "Delete", None, None)).unwrap();
+    let customer = repo::create(
+        &connection,
+        "default",
+        &input("Race", "Delete", None, None),
+        USER,
+    )
+    .unwrap();
     connection.execute_batch(
         "CREATE TEMP TRIGGER customer_sale_before_delete BEFORE DELETE ON main.Customer BEGIN
            INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, date, payDueDate, createdAt, updatedAt)
            SELECT 'customer-delete-race-sale', userId, OLD.id, OLD.inventoryId, 0, date, payDueDate, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP FROM Sale LIMIT 1;
          END;",
     ).unwrap();
-    let error = repo::delete(&connection, &customer.id).unwrap_err();
+    let error = repo::delete(&connection, &customer.id, USER).unwrap_err();
     assert_eq!(error.code, ErrorCode::CustomerHasSales, "{error:?}");
     assert!(repo::get_by_id(&connection, &customer.id)
         .unwrap()
@@ -543,14 +564,22 @@ fn deleting_missing_customer_returns_not_found_and_success_returns_deleted_row()
     let (_path, db) = common::contacts_fixture().unwrap();
     let connection = db.0.lock().unwrap();
     assert_eq!(
-        repo::delete(&connection, "missing-customer")
+        repo::delete(&connection, "missing-customer", USER)
             .unwrap_err()
             .code,
         ErrorCode::NotFound
     );
-    let customer =
-        repo::create(&connection, "default", &input("Delete", "Me", None, None)).unwrap();
-    assert_eq!(repo::delete(&connection, &customer.id).unwrap(), customer);
+    let customer = repo::create(
+        &connection,
+        "default",
+        &input("Delete", "Me", None, None),
+        USER,
+    )
+    .unwrap();
+    assert_eq!(
+        repo::delete(&connection, &customer.id, USER).unwrap(),
+        customer
+    );
     assert_eq!(repo::get_by_id(&connection, &customer.id).unwrap(), None);
 }
 
@@ -558,15 +587,127 @@ fn deleting_missing_customer_returns_not_found_and_success_returns_deleted_row()
 fn deleting_an_inventory_still_cascades_to_its_customers() {
     let (_path, db) = common::contacts_fixture().unwrap();
     let connection = db.0.lock().unwrap();
-    connection.execute("INSERT INTO Inventory (id, name, createdAt, updatedAt) VALUES ('cascade-test', 'Cascade', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", []).unwrap();
+    common::seed(&connection, |connection| connection.execute("INSERT INTO Inventory (id, name, createdAt, updatedAt) VALUES ('cascade-test', 'Cascade', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)", [])).unwrap();
     let customer = repo::create(
         &connection,
         "cascade-test",
         &input("Cascade", "Me", None, None),
+        USER,
     )
     .unwrap();
-    connection
-        .execute("DELETE FROM Inventory WHERE id = 'cascade-test'", [])
-        .unwrap();
+    common::seed(&connection, |connection| {
+        connection.execute("DELETE FROM Inventory WHERE id = 'cascade-test'", [])
+    })
+    .unwrap();
     assert_eq!(repo::get_by_id(&connection, &customer.id).unwrap(), None);
+}
+
+#[test]
+fn a_successful_write_logs_one_change_and_a_failed_one_logs_none() {
+    let (_path, db) = common::contacts_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let count = || -> i64 {
+        connection
+            .query_row("SELECT count(*) FROM \"Change\"", [], |row| row.get(0))
+            .unwrap()
+    };
+    let assert_idle = || {
+        let idle: bool = connection
+            .query_row(
+                "SELECT mode = 'none' AND currentChange IS NULL AND NOT EXISTS (SELECT 1 FROM PendingOp) FROM SyncState",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(idle);
+    };
+    let assert_logged_by_user = || {
+        let user_id: String = connection
+            .query_row(
+                "SELECT userId FROM \"Change\" ORDER BY id DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(user_id, USER);
+    };
+
+    let before = count();
+    let first = repo::create(
+        &connection,
+        "default",
+        &input("Log", "One", Some("log-phone-1"), None),
+        USER,
+    )
+    .unwrap();
+    assert_eq!(count(), before + 1);
+    assert_logged_by_user();
+    repo::update(
+        &connection,
+        &first.id,
+        &input("Log", "Changed", Some("log-phone-1"), None),
+        USER,
+    )
+    .unwrap();
+    assert_eq!(count(), before + 2);
+    assert_logged_by_user();
+    assert_idle();
+
+    let second = repo::create(
+        &connection,
+        "default",
+        &input("Log", "Two", Some("log-phone-2"), None),
+        USER,
+    )
+    .unwrap();
+    let with_sales: String = connection
+        .query_row("SELECT customerId FROM Sale LIMIT 1", [], |row| row.get(0))
+        .unwrap();
+    let written = count();
+    let taken = input("Log", "Taken", Some("log-phone-1"), None);
+    let free = input("Log", "Free", None, None);
+    let failures = [
+        (
+            repo::create(&connection, "default", &taken, USER),
+            ErrorCode::PhoneConflict,
+        ),
+        (
+            repo::create(&connection, "missing-inventory", &free, USER),
+            ErrorCode::NotFound,
+        ),
+        (
+            repo::create(&connection, "default", &free, "nobody"),
+            ErrorCode::NotFound,
+        ),
+        (
+            repo::update(&connection, &second.id, &taken, USER),
+            ErrorCode::PhoneConflict,
+        ),
+        (
+            repo::update(&connection, &second.id, &free, "nobody"),
+            ErrorCode::NotFound,
+        ),
+        (
+            repo::delete(&connection, &with_sales, USER),
+            ErrorCode::CustomerHasSales,
+        ),
+        (
+            repo::delete(&connection, &second.id, "nobody"),
+            ErrorCode::NotFound,
+        ),
+    ];
+    for (result, code) in failures {
+        assert_eq!(result.unwrap_err().code, code);
+    }
+    assert_eq!(count(), written);
+    assert_eq!(
+        repo::get_by_id(&connection, &second.id).unwrap(),
+        Some(second.clone())
+    );
+    assert_idle();
+
+    repo::delete(&connection, &second.id, USER).unwrap();
+    assert_eq!(count(), written + 1);
+    assert_logged_by_user();
+    assert_idle();
 }

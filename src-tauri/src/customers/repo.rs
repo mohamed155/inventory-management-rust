@@ -1,6 +1,5 @@
 use rusqlite::{
     params, params_from_iter, types::Value, Connection, OptionalExtension, Row, Transaction,
-    TransactionBehavior,
 };
 
 use crate::contacts::{
@@ -8,6 +7,8 @@ use crate::contacts::{
     SortDirection,
 };
 use crate::error::{AppError, ErrorCode};
+use crate::sync::actor::acting_user;
+use crate::sync::transaction::LoggedTransaction;
 use crate::time;
 
 use super::{Customer, CustomerInput, CustomerListParams, CustomerPick, CustomerSort};
@@ -130,10 +131,12 @@ pub fn create(
     connection: &Connection,
     inventory_id: &str,
     input: &CustomerInput,
+    user_id: &str,
 ) -> Result<Customer, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
+    let actor = acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
     let customer = create_in_transaction(&transaction, inventory_id, input)?;
-    transaction.commit().map_err(map_create_error)?;
+    transaction.commit()?;
     Ok(customer)
 }
 
@@ -170,59 +173,42 @@ pub fn update(
     connection: &Connection,
     id: &str,
     input: &CustomerInput,
+    user_id: &str,
 ) -> Result<Customer, AppError> {
-    with_immediate_transaction(connection, map_write_error, || {
-        let existing = connection
-            .query_row(
-                "SELECT inventoryId FROM Customer WHERE id = ?",
-                [id],
-                |row| row.get::<_, String>(0),
-            )
-            .optional()?;
-        let inventory_id = existing.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
-        let phone = normalize_phone(input.phone.as_deref());
-        if let Some(phone) = phone.as_deref() {
-            let exists: bool = connection.query_row(
-                "SELECT EXISTS(SELECT 1 FROM Customer WHERE inventoryId = ? AND phone = ? AND id <> ?)",
-                (&inventory_id, phone, id),
-                |row| row.get(0),
-            )?;
-            if exists {
-                return Err(AppError::new(ErrorCode::PhoneConflict));
-            }
-        }
-
-        let now = time::current_db_time();
-        let result = connection.execute(
-            "UPDATE Customer SET firstname = ?, lastname = ?, phone = ?, address = ?, updatedAt = ? WHERE id = ?",
-            (&input.firstname, &input.lastname, phone, &input.address, &now, id),
-        );
-        if let Err(error) = result {
-            return Err(map_write_error(error));
-        }
-        fetch_by_id(connection, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))
-    })
-}
-
-fn with_immediate_transaction<T>(
-    connection: &Connection,
-    map_commit_error: fn(rusqlite::Error) -> AppError,
-    operation: impl FnOnce() -> Result<T, AppError>,
-) -> Result<T, AppError> {
-    connection.execute_batch("BEGIN IMMEDIATE")?;
-    match operation() {
-        Ok(value) => match connection.execute_batch("COMMIT") {
-            Ok(()) => Ok(value),
-            Err(error) => {
-                let _ = connection.execute_batch("ROLLBACK");
-                Err(map_commit_error(error))
-            }
-        },
-        Err(error) => {
-            let _ = connection.execute_batch("ROLLBACK");
-            Err(error)
+    let actor = acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let existing = transaction
+        .query_row(
+            "SELECT inventoryId FROM Customer WHERE id = ?",
+            [id],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()?;
+    let inventory_id = existing.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    let phone = normalize_phone(input.phone.as_deref());
+    if let Some(phone) = phone.as_deref() {
+        let exists: bool = transaction.query_row(
+            "SELECT EXISTS(SELECT 1 FROM Customer WHERE inventoryId = ? AND phone = ? AND id <> ?)",
+            (&inventory_id, phone, id),
+            |row| row.get(0),
+        )?;
+        if exists {
+            return Err(AppError::new(ErrorCode::PhoneConflict));
         }
     }
+
+    let now = time::current_db_time();
+    let result = transaction.execute(
+        "UPDATE Customer SET firstname = ?, lastname = ?, phone = ?, address = ?, updatedAt = ? WHERE id = ?",
+        (&input.firstname, &input.lastname, phone, &input.address, &now, id),
+    );
+    if let Err(error) = result {
+        return Err(map_write_error(error));
+    }
+    let customer =
+        fetch_by_id(&transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    transaction.commit()?;
+    Ok(customer)
 }
 
 fn map_create_error(error: rusqlite::Error) -> AppError {
@@ -244,29 +230,31 @@ fn map_write_error(error: rusqlite::Error) -> AppError {
     }
 }
 
-pub fn delete(connection: &Connection, id: &str) -> Result<Customer, AppError> {
-    with_immediate_transaction(connection, map_write_error, || {
-        if fetch_by_id(connection, id)?.is_none() {
-            return Err(AppError::new(ErrorCode::NotFound));
-        }
-        let has_sales: bool = connection.query_row(
-            "SELECT EXISTS (SELECT 1 FROM Sale WHERE customerId = ?)",
-            [id],
-            |row| row.get(0),
-        )?;
-        if has_sales {
-            return Err(AppError::new(ErrorCode::CustomerHasSales));
-        }
+pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Customer, AppError> {
+    let actor = acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    if fetch_by_id(&transaction, id)?.is_none() {
+        return Err(AppError::new(ErrorCode::NotFound));
+    }
+    let has_sales: bool = transaction.query_row(
+        "SELECT EXISTS (SELECT 1 FROM Sale WHERE customerId = ?)",
+        [id],
+        |row| row.get(0),
+    )?;
+    if has_sales {
+        return Err(AppError::new(ErrorCode::CustomerHasSales));
+    }
 
-        let deleted = connection.query_row(
+    let deleted = transaction
+        .query_row(
             "DELETE FROM Customer WHERE id = ? RETURNING id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt",
             [id],
             row_to_customer,
-        );
-        deleted
-            .map_err(map_write_error)
-            .and_then(parse_customer_dates)
-    })
+        )
+        .map_err(map_write_error)
+        .and_then(parse_customer_dates)?;
+    transaction.commit()?;
+    Ok(deleted)
 }
 
 #[cfg(test)]

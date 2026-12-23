@@ -82,13 +82,14 @@ pub fn run(db_path: &Path) -> Result<SmokeReport, SmokeError> {
                 password: "smoke-test-password".to_owned(),
                 role: Some("admin".to_owned()),
             },
+            None,
         ),
         "create_user",
     )?;
     steps.push("create_user".to_owned());
 
     let inventory = step(
-        inventories::repo::create(&connection, "Smoke inventory"),
+        inventories::repo::create(&connection, "Smoke inventory", &user.id),
         "create_inventory",
     )?;
     steps.push("create_inventory".to_owned());
@@ -101,6 +102,7 @@ pub fn run(db_path: &Path) -> Result<SmokeReport, SmokeError> {
                 phone: None,
                 address: None,
             },
+            &user.id,
         ),
         "create_provider",
     )?;
@@ -115,6 +117,7 @@ pub fn run(db_path: &Path) -> Result<SmokeReport, SmokeError> {
                 phone: None,
                 address: None,
             },
+            &user.id,
         ),
         "create_customer",
     )?;

@@ -1,10 +1,19 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useCurrentUserStore } from '@/store/user.store.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubBackend } from '../../setup/backend.ts';
 
 const ok = <T>(data: T) => ({ success: true as const, data });
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+beforeEach(() => {
+  useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
+});
+
+afterEach(() => {
+  useCurrentUserStore.setState({ currentUser: null });
 });
 
 describe('signIn service', () => {
@@ -35,8 +44,20 @@ describe('createUser service', () => {
     const result = await createUser(payload);
 
     expect(mock.createUser).toHaveBeenCalledOnce();
-    expect(mock.createUser).toHaveBeenCalledWith(payload);
+    expect(mock.createUser).toHaveBeenCalledWith(payload, 'user-1');
     expect(result).toEqual(newUser);
+  });
+});
+
+describe('createUser service before sign-in', () => {
+  it('sends a null acting user for the first account', async () => {
+    useCurrentUserStore.setState({ currentUser: null });
+    const mock = stubBackend({ createUser: vi.fn().mockResolvedValue(ok({})) });
+
+    const { createUser } = await import('../../../src/services/auth.ts');
+    await createUser({} as never);
+
+    expect(mock.createUser).toHaveBeenCalledWith({}, null);
   });
 });
 
@@ -121,9 +142,9 @@ describe('auth service dates', () => {
       }),
     ).toBe(true);
     expect(mock.getUsers).toHaveBeenCalledOnce();
-    expect(mock.createUser).toHaveBeenCalledWith({});
-    expect(mock.updateUser).toHaveBeenCalledWith('1', {});
-    expect(mock.deleteUser).toHaveBeenCalledWith('1');
+    expect(mock.createUser).toHaveBeenCalledWith({}, 'user-1');
+    expect(mock.updateUser).toHaveBeenCalledWith('1', {}, 'user-1');
+    expect(mock.deleteUser).toHaveBeenCalledWith('1', 'user-1');
     expect(mock.getUserByUsername).toHaveBeenCalledWith('test');
   });
 });

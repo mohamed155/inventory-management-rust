@@ -7,6 +7,8 @@ use std::time::{Duration, Instant};
 
 use bcrypt::verify as bcryptjs_compatible_verify;
 use inventory_management::error::ErrorCode;
+use inventory_management::startup::migrate;
+use inventory_management::sync::format::{Change, Operation};
 use inventory_management::users::password;
 use inventory_management::users::repo::{self, NewUser, UserUpdate};
 use rusqlite::Connection;
@@ -79,8 +81,8 @@ fn rust_password_hash_matches_bcryptjs_cost_and_truncation() {
 #[test]
 fn create_user_hashes_password_and_returns_a_safe_v4_user_with_admin_default() {
     let (directory, connection) = migrated_database();
-    let user =
-        repo::create(&connection, new_user("created-user", "correct horse")).expect("create user");
+    let user = repo::create(&connection, new_user("created-user", "correct horse"), None)
+        .expect("create user");
 
     assert_eq!(user.username, "created-user");
     assert_eq!(user.role, "admin");
@@ -127,11 +129,19 @@ fn create_user_hashes_password_and_returns_a_safe_v4_user_with_admin_default() {
 #[test]
 fn duplicate_username_returns_username_taken() {
     let (directory, connection) = migrated_database();
-    repo::create(&connection, new_user("duplicate-user", "first password"))
-        .expect("create first user");
+    let first = repo::create(
+        &connection,
+        new_user("duplicate-user", "first password"),
+        None,
+    )
+    .expect("create first user");
 
-    let error = repo::create(&connection, new_user("duplicate-user", "second password"))
-        .expect_err("duplicate username is rejected");
+    let error = repo::create(
+        &connection,
+        new_user("duplicate-user", "second password"),
+        Some(&first.id),
+    )
+    .expect_err("duplicate username is rejected");
     assert_eq!(error.code, ErrorCode::UsernameTaken);
 
     drop(connection);
@@ -142,8 +152,12 @@ fn duplicate_username_returns_username_taken() {
 fn sign_in_returns_safe_user_or_none_and_count_and_id_lookups_match_rows() {
     let (directory, connection) = migrated_database();
     assert_eq!(repo::count(&connection).expect("initial count"), 0);
-    let created =
-        repo::create(&connection, new_user("login-user", "correct password")).expect("create user");
+    let created = repo::create(
+        &connection,
+        new_user("login-user", "correct password"),
+        None,
+    )
+    .expect("create user");
     assert_eq!(repo::count(&connection).expect("count after create"), 1);
 
     assert_eq!(
@@ -218,14 +232,19 @@ fn sign_in_timing() {
 #[test]
 fn update_changes_only_given_fields_and_refreshes_updated_at() {
     let (directory, connection) = migrated_database();
-    let created = repo::create(&connection, new_user("partial-user", "unchanged password"))
-        .expect("create user");
-    connection
-        .execute(
+    let created = repo::create(
+        &connection,
+        new_user("partial-user", "unchanged password"),
+        None,
+    )
+    .expect("create user");
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE User SET updatedAt = '2020-01-01T00:00:00.000+00:00' WHERE id = ?1",
             [&created.id],
         )
-        .expect("set known old timestamp");
+    })
+    .expect("set known old timestamp");
 
     let updated = repo::update(
         &connection,
@@ -234,6 +253,7 @@ fn update_changes_only_given_fields_and_refreshes_updated_at() {
             firstname: Some("Changed".to_owned()),
             ..UserUpdate::default()
         },
+        &created.id,
     )
     .expect("partial update");
     assert_eq!(updated.firstname, "Changed");
@@ -255,8 +275,8 @@ fn update_changes_only_given_fields_and_refreshes_updated_at() {
 #[test]
 fn update_keeps_missing_or_empty_password_and_hashes_a_new_password() {
     let (directory, connection) = migrated_database();
-    let created =
-        repo::create(&connection, new_user("password-user", "old password")).expect("create user");
+    let created = repo::create(&connection, new_user("password-user", "old password"), None)
+        .expect("create user");
     let read_hash = || {
         connection
             .query_row(
@@ -268,7 +288,8 @@ fn update_keeps_missing_or_empty_password_and_hashes_a_new_password() {
     };
     let original_hash = read_hash();
 
-    repo::update(&connection, &created.id, UserUpdate::default()).expect("update without password");
+    repo::update(&connection, &created.id, UserUpdate::default(), &created.id)
+        .expect("update without password");
     assert_eq!(read_hash(), original_hash);
     repo::update(
         &connection,
@@ -277,6 +298,7 @@ fn update_keeps_missing_or_empty_password_and_hashes_a_new_password() {
             password: Some(String::new()),
             ..UserUpdate::default()
         },
+        &created.id,
     )
     .expect("update with empty password");
     assert_eq!(read_hash(), original_hash);
@@ -287,6 +309,7 @@ fn update_keeps_missing_or_empty_password_and_hashes_a_new_password() {
             password: Some("new password".to_owned()),
             ..UserUpdate::default()
         },
+        &created.id,
     )
     .expect("update with new password");
     let new_hash = read_hash();
@@ -301,11 +324,12 @@ fn update_keeps_missing_or_empty_password_and_hashes_a_new_password() {
 #[test]
 fn update_maps_duplicate_and_missing_user_errors_and_preserves_last_admin() {
     let (directory, connection) = migrated_database();
-    let only_admin = repo::create(&connection, new_user("only-admin", "admin password"))
+    let only_admin = repo::create(&connection, new_user("only-admin", "admin password"), None)
         .expect("create only admin");
     let mut duplicate_user = new_user("other-user", "other password");
     duplicate_user.role = Some("assistant".to_owned());
-    let duplicate_target = repo::create(&connection, duplicate_user).expect("create assistant");
+    let duplicate_target =
+        repo::create(&connection, duplicate_user, Some(&only_admin.id)).expect("create assistant");
 
     let duplicate_error = repo::update(
         &connection,
@@ -314,13 +338,19 @@ fn update_maps_duplicate_and_missing_user_errors_and_preserves_last_admin() {
             username: Some(only_admin.username.clone()),
             ..UserUpdate::default()
         },
+        &only_admin.id,
     )
     .expect_err("duplicate username is rejected");
     assert_eq!(duplicate_error.code, ErrorCode::UsernameTaken);
     assert_eq!(
-        repo::update(&connection, "missing-user", UserUpdate::default())
-            .expect_err("missing id is rejected")
-            .code,
+        repo::update(
+            &connection,
+            "missing-user",
+            UserUpdate::default(),
+            &only_admin.id
+        )
+        .expect_err("missing id is rejected")
+        .code,
         ErrorCode::NotFound
     );
 
@@ -331,6 +361,7 @@ fn update_maps_duplicate_and_missing_user_errors_and_preserves_last_admin() {
             role: Some("assistant".to_owned()),
             ..UserUpdate::default()
         },
+        &only_admin.id,
     )
     .expect_err("last admin cannot be demoted");
     assert_eq!(demotion_error.code, ErrorCode::LastAdminDemote);
@@ -342,8 +373,12 @@ fn update_maps_duplicate_and_missing_user_errors_and_preserves_last_admin() {
         "admin"
     );
 
-    let second_admin = repo::create(&connection, new_user("second-admin", "second password"))
-        .expect("create second admin");
+    let second_admin = repo::create(
+        &connection,
+        new_user("second-admin", "second password"),
+        Some(&only_admin.id),
+    )
+    .expect("create second admin");
     let demoted = repo::update(
         &connection,
         &only_admin.id,
@@ -351,6 +386,7 @@ fn update_maps_duplicate_and_missing_user_errors_and_preserves_last_admin() {
             role: Some("assistant".to_owned()),
             ..UserUpdate::default()
         },
+        &only_admin.id,
     )
     .expect("demote one of two admins");
     assert_eq!(demoted.role, "assistant");
@@ -369,11 +405,11 @@ fn update_maps_duplicate_and_missing_user_errors_and_preserves_last_admin() {
 #[test]
 fn delete_prevents_removing_the_only_admin() {
     let (directory, connection) = migrated_database();
-    let admin = repo::create(&connection, new_user("last-admin", "admin password"))
+    let admin = repo::create(&connection, new_user("last-admin", "admin password"), None)
         .expect("create last admin");
 
     assert_eq!(
-        repo::delete(&connection, &admin.id)
+        repo::delete(&connection, &admin.id, &admin.id)
             .expect_err("last admin cannot be deleted")
             .code,
         ErrorCode::LastAdminDelete
@@ -396,15 +432,24 @@ fn delete_rejects_fixture_assistant_with_records_without_changing_any_rows() {
         .find(|credential| credential.role == "assistant")
         .expect("assistant credential exists");
     let connection = Connection::open(&database).expect("open fixture database");
+    migrate::ensure_bookkeeping(&connection).expect("bookkeeping table");
+    migrate::apply_pending(&connection).expect("apply migrations");
     connection
         .pragma_update(None, "foreign_keys", "ON")
         .expect("enable foreign keys");
+    let admin_id: String = connection
+        .query_row(
+            "SELECT id FROM User WHERE role = 'admin' LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .expect("fixture admin exists");
     let assistant = repo::get_by_username(&connection, &assistant.username)
         .expect("look up assistant")
         .expect("assistant exists");
     let before = common::table_counts(&database).expect("initial table counts");
 
-    let delete_error = repo::delete(&connection, &assistant.id)
+    let delete_error = repo::delete(&connection, &assistant.id, &admin_id)
         .expect_err("user with purchase and sale records cannot be deleted");
     assert_eq!(
         delete_error.code,
@@ -431,7 +476,7 @@ fn delete_returns_safe_user_and_missing_id_is_not_found_and_list_is_safe() {
     let (directory, connection) = migrated_database();
     let mut deletable_user = new_user("to-delete", "temporary password");
     deletable_user.role = Some("assistant".to_owned());
-    let user = repo::create(&connection, deletable_user).expect("create assistant");
+    let user = repo::create(&connection, deletable_user, None).expect("create assistant");
     let serialized_users = serde_json::to_value(repo::get_all(&connection).expect("list users"))
         .expect("serialize users");
     assert!(serialized_users
@@ -441,19 +486,108 @@ fn delete_returns_safe_user_and_missing_id_is_not_found_and_list_is_safe() {
         .all(|user| user.get("password").is_none()));
 
     assert_eq!(
-        repo::delete(&connection, "missing-user")
+        repo::delete(&connection, "missing-user", &user.id)
             .expect_err("missing id is rejected")
             .code,
         ErrorCode::NotFound
     );
     assert_eq!(
-        repo::delete(&connection, &user.id).expect("delete user"),
+        repo::delete(&connection, &user.id, &user.id).expect("delete user"),
         user
     );
     assert_eq!(
         repo::get_by_id(&connection, &user.id).expect("read deleted user"),
         None
     );
+
+    drop(connection);
+    fs::remove_dir_all(directory).expect("remove temporary database");
+}
+
+fn change_count(connection: &Connection) -> i64 {
+    connection
+        .query_row("SELECT count(*) FROM \"Change\"", [], |row| row.get(0))
+        .expect("count changes")
+}
+
+/// The acting user's id and name, and the operations, of the newest change.
+fn last_change(connection: &Connection) -> (String, String, Vec<Operation>) {
+    let (id, name, payload): (String, String, Vec<u8>) = connection
+        .query_row(
+            "SELECT userId, userName, payload FROM \"Change\" ORDER BY id DESC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .expect("read the newest change");
+    let operations = Change::parse(&payload)
+        .expect("parse the change")
+        .operations()
+        .expect("read the change body");
+    (id, name, operations)
+}
+
+#[test]
+fn every_successful_write_logs_one_change_by_the_acting_user_and_a_failed_one_logs_none() {
+    let (directory, connection) = migrated_database();
+
+    let owner = repo::create(&connection, new_user("owner", "owner password"), None)
+        .expect("create the first user");
+    assert_eq!(change_count(&connection), 1);
+    let (user_id, user_name, operations) = last_change(&connection);
+    assert_eq!((user_id, user_name), (owner.id.clone(), "owner".to_owned()));
+    assert!(matches!(
+        operations.as_slice(),
+        [Operation::Create { record_type, id, .. }] if record_type == "User" && *id == owner.id
+    ));
+
+    let mut clerk = new_user("clerk", "clerk password");
+    clerk.role = Some("assistant".to_owned());
+    let clerk = repo::create(&connection, clerk, Some(&owner.id)).expect("create a second user");
+    assert_eq!(change_count(&connection), 2);
+    assert_eq!(last_change(&connection).0, owner.id);
+
+    repo::update(
+        &connection,
+        &clerk.id,
+        UserUpdate {
+            firstname: Some("Changed".to_owned()),
+            ..UserUpdate::default()
+        },
+        &owner.id,
+    )
+    .expect("update");
+    assert_eq!(change_count(&connection), 3);
+    repo::delete(&connection, &clerk.id, &owner.id).expect("delete");
+    assert_eq!(change_count(&connection), 4);
+    assert!(matches!(
+        last_change(&connection).2.as_slice(),
+        [Operation::Delete(_)]
+    ));
+
+    let failures = [
+        repo::create(&connection, new_user("nobody", "password"), None).map(drop),
+        repo::create(&connection, new_user("nobody", "password"), Some("missing")).map(drop),
+        repo::create(&connection, new_user("owner", "password"), Some(&owner.id)).map(drop),
+        repo::update(&connection, &owner.id, UserUpdate::default(), "missing").map(drop),
+        repo::update(&connection, "missing", UserUpdate::default(), &owner.id).map(drop),
+        repo::delete(&connection, &owner.id, "missing").map(drop),
+        repo::delete(&connection, &owner.id, &owner.id).map(drop),
+    ];
+    let codes = failures.map(|result| result.expect_err("the write is refused").code);
+    assert_eq!(
+        codes,
+        [
+            ErrorCode::NotFound,
+            ErrorCode::NotFound,
+            ErrorCode::UsernameTaken,
+            ErrorCode::NotFound,
+            ErrorCode::NotFound,
+            ErrorCode::NotFound,
+            ErrorCode::LastAdminDelete,
+        ]
+    );
+    assert_eq!(change_count(&connection), 4);
+    assert_eq!(repo::count(&connection).expect("count"), 1);
 
     drop(connection);
     fs::remove_dir_all(directory).expect("remove temporary database");

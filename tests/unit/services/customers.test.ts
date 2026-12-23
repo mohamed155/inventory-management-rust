@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useCurrentUserStore } from '@/store/user.store.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubBackend } from '../../setup/backend.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import type { DataParams } from '@/models/params.ts';
@@ -19,6 +20,14 @@ const wireCustomer = (id: string) => ({
 afterEach(() => {
   vi.unstubAllGlobals();
   useInventoryStore.setState({ activeInventoryId: null });
+});
+
+beforeEach(() => {
+  useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
+});
+
+afterEach(() => {
+  useCurrentUserStore.setState({ currentUser: null });
 });
 
 describe('customers service', () => {
@@ -107,13 +116,13 @@ describe('customers service', () => {
       lastname: 'Lovelace',
       phone: '0100',
       address: 'London',
-    });
+    }, 'user-1');
     expect(mock.updateCustomer).toHaveBeenCalledWith('c1', {
       firstname: 'Ada',
       lastname: 'Lovelace',
       phone: '0100',
       address: 'London',
-    });
+    }, 'user-1');
     expect(created.createdAt).toBeInstanceOf(Date);
     expect(updated.updatedAt).toBeInstanceOf(Date);
   });
@@ -157,7 +166,7 @@ describe('customers service', () => {
 
     const deleted = await deleteCustomer('c1');
 
-    expect(mock.deleteCustomer).toHaveBeenCalledWith('c1');
+    expect(mock.deleteCustomer).toHaveBeenCalledWith('c1', 'user-1');
     expect(deleted.createdAt).toBeInstanceOf(Date);
   });
 });

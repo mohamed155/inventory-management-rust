@@ -8,7 +8,11 @@ use std::path::PathBuf;
 
 use inventory_management::error::ErrorCode;
 use inventory_management::inventories::repo;
+use inventory_management::startup::migrate;
+use inventory_management::sync::format::{Change, Operation};
 use rusqlite::Connection;
+
+const ACTOR: &str = "actor";
 
 fn migrated_database() -> (PathBuf, Connection) {
     let directory = common::temp_dir().expect("create temporary directory");
@@ -22,7 +26,27 @@ fn migrated_database() -> (PathBuf, Connection) {
     connection
         .pragma_update(None, "foreign_keys", "ON")
         .expect("enable foreign keys");
+    common::seed_dashboard_user(&connection, ACTOR).expect("seed the acting user");
     (directory, connection)
+}
+
+/// Brings a copy of a fixture database up to the current schema, with foreign keys on.
+fn migrate_fixture(connection: &Connection) {
+    migrate::ensure_bookkeeping(connection).expect("bookkeeping table");
+    migrate::apply_pending(connection).expect("apply migrations");
+    connection
+        .pragma_update(None, "foreign_keys", "ON")
+        .expect("enable foreign keys");
+}
+
+fn admin_id(connection: &Connection) -> String {
+    connection
+        .query_row(
+            "SELECT id FROM User WHERE role = 'admin' LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .expect("fixture admin exists")
 }
 
 #[test]
@@ -80,7 +104,7 @@ fn get_all_uses_sql_text_order_and_converts_fixture_dates_to_bridge_values() {
 #[test]
 fn create_writes_prisma_dates_and_a_lowercase_v4_id() {
     let (directory, connection) = migrated_database();
-    let inventory = repo::create(&connection, "New inventory").expect("create inventory");
+    let inventory = repo::create(&connection, "New inventory", ACTOR).expect("create inventory");
 
     assert_eq!(inventory.name, "New inventory");
     assert_eq!(
@@ -110,7 +134,7 @@ fn create_writes_prisma_dates_and_a_lowercase_v4_id() {
 #[test]
 fn get_by_id_and_count_cover_existing_and_missing_inventories() {
     let (directory, connection) = migrated_database();
-    let created = repo::create(&connection, "Lookup inventory").expect("create inventory");
+    let created = repo::create(&connection, "Lookup inventory", ACTOR).expect("create inventory");
 
     assert_eq!(repo::count(&connection).expect("inventory count"), 2);
     assert_eq!(
@@ -129,15 +153,17 @@ fn get_by_id_and_count_cover_existing_and_missing_inventories() {
 #[test]
 fn update_renames_inventory_and_missing_id_returns_not_found() {
     let (directory, connection) = migrated_database();
-    let created = repo::create(&connection, "Before rename").expect("create inventory");
-    connection
-        .execute(
+    let created = repo::create(&connection, "Before rename", ACTOR).expect("create inventory");
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE Inventory SET updatedAt = '2020-01-01T00:00:00.000+00:00' WHERE id = ?1",
             [&created.id],
         )
-        .expect("set known old timestamp");
+    })
+    .expect("set known old timestamp");
 
-    let updated = repo::update(&connection, &created.id, "After rename").expect("rename inventory");
+    let updated =
+        repo::update(&connection, &created.id, "After rename", ACTOR).expect("rename inventory");
     assert_eq!(updated.name, "After rename");
     let raw_updated_at: String = connection
         .query_row(
@@ -148,7 +174,7 @@ fn update_renames_inventory_and_missing_id_returns_not_found() {
         .expect("read updated timestamp");
     assert_ne!(raw_updated_at, "2020-01-01T00:00:00.000+00:00");
     assert_eq!(
-        repo::update(&connection, "missing-id", "Does not exist")
+        repo::update(&connection, "missing-id", "Does not exist", ACTOR)
             .expect_err("missing inventory is not renamed")
             .code,
         ErrorCode::NotFound
@@ -161,22 +187,23 @@ fn update_renames_inventory_and_missing_id_returns_not_found() {
 #[test]
 fn delete_enforces_last_inventory_and_missing_id_rules() {
     let (directory, connection) = migrated_database();
-    let second_inventory = repo::create(&connection, "Second inventory").expect("create inventory");
+    let second_inventory =
+        repo::create(&connection, "Second inventory", ACTOR).expect("create inventory");
 
     assert_eq!(
-        repo::delete(&connection, "missing-id")
+        repo::delete(&connection, "missing-id", ACTOR)
             .expect_err("missing inventory is not deleted")
             .code,
         ErrorCode::NotFound
     );
     assert_eq!(repo::count(&connection).expect("count unchanged"), 2);
-    repo::delete(&connection, &second_inventory.id).expect("delete second inventory");
+    repo::delete(&connection, &second_inventory.id, ACTOR).expect("delete second inventory");
     assert_eq!(
         repo::count(&connection).expect("second inventory removed"),
         1
     );
     assert_eq!(
-        repo::delete(&connection, "default")
+        repo::delete(&connection, "default", ACTOR)
             .expect_err("last inventory cannot be deleted")
             .code,
         ErrorCode::LastInventory
@@ -221,9 +248,7 @@ fn total_rows(connection: &Connection, table: &str) -> i64 {
 fn deleting_fixture_inventory_cascades_only_its_domain_rows() {
     let database = common::copy_fixture("electron-latest.db").expect("copy latest fixture");
     let connection = Connection::open(&database).expect("open fixture database");
-    connection
-        .pragma_update(None, "foreign_keys", "ON")
-        .expect("enable foreign keys");
+    migrate_fixture(&connection);
     let inventories = repo::get_all(&connection).expect("read fixture inventories");
     let target_id = inventories
         .iter()
@@ -246,7 +271,18 @@ fn deleting_fixture_inventory_cascades_only_its_domain_rows() {
 
     let users_before = total_rows(&connection, "User");
 
-    repo::delete(&connection, &target_id).expect("delete target inventory");
+    let changes_before = change_count(&connection);
+    repo::delete(&connection, &target_id, &admin_id(&connection)).expect("delete target inventory");
+
+    assert_eq!(change_count(&connection), changes_before + 1);
+    let operations = last_operations(&connection);
+    assert!(
+        matches!(
+            operations.as_slice(),
+            [Operation::Delete(delete)] if delete.record_type == "Inventory" && delete.id == target_id
+        ),
+        "{operations:?}"
+    );
 
     assert_eq!(total_rows(&connection, "User"), users_before);
     let orphans: i64 = connection
@@ -276,9 +312,7 @@ fn deleting_fixture_inventory_cascades_only_its_domain_rows() {
 fn failed_delete_keeps_the_inventory_and_all_its_history() {
     let database = common::copy_fixture("electron-latest.db").expect("copy latest fixture");
     let connection = Connection::open(&database).expect("open fixture database");
-    connection
-        .pragma_update(None, "foreign_keys", "ON")
-        .expect("enable foreign keys");
+    migrate_fixture(&connection);
     connection
         .execute_batch(
             "CREATE TEMP TRIGGER refuse_delete BEFORE DELETE ON Inventory
@@ -288,7 +322,11 @@ fn failed_delete_keeps_the_inventory_and_all_its_history() {
     let before = scoped_counts(&connection, "default");
     assert!(before.values().all(|count| *count > 0));
 
-    repo::delete(&connection, "default").expect_err("delete fails");
+    let changes_before = change_count(&connection);
+
+    repo::delete(&connection, "default", &admin_id(&connection)).expect_err("delete fails");
+
+    assert_eq!(change_count(&connection), changes_before);
 
     assert_eq!(scoped_counts(&connection, "default"), before);
 
@@ -296,4 +334,63 @@ fn failed_delete_keeps_the_inventory_and_all_its_history() {
     if let Some(parent) = database.parent() {
         fs::remove_dir_all(parent).expect("remove fixture copy");
     }
+}
+
+fn change_count(connection: &Connection) -> i64 {
+    total_rows(connection, "Change")
+}
+
+fn last_operations(connection: &Connection) -> Vec<Operation> {
+    let payload: Vec<u8> = connection
+        .query_row(
+            "SELECT payload FROM \"Change\" ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .expect("read the newest change");
+    Change::parse(&payload)
+        .expect("parse the change")
+        .operations()
+        .expect("read the change body")
+}
+
+#[test]
+fn every_successful_write_logs_one_change_and_a_failed_one_logs_none() {
+    let (directory, connection) = migrated_database();
+    let start = change_count(&connection);
+
+    let created = repo::create(&connection, "Logged", ACTOR).expect("create");
+    assert_eq!(change_count(&connection), start + 1);
+    assert!(matches!(
+        last_operations(&connection).as_slice(),
+        [Operation::Create { record_type, id, .. }] if record_type == "Inventory" && *id == created.id
+    ));
+    repo::update(&connection, &created.id, "Renamed", ACTOR).expect("update");
+    assert_eq!(change_count(&connection), start + 2);
+    repo::delete(&connection, &created.id, ACTOR).expect("delete");
+    assert_eq!(change_count(&connection), start + 3);
+
+    let failures = [
+        repo::create(&connection, "Refused", "missing").map(drop),
+        repo::update(&connection, "default", "Refused", "missing").map(drop),
+        repo::update(&connection, "missing-id", "Refused", ACTOR).map(drop),
+        repo::delete(&connection, "default", "missing"),
+        repo::delete(&connection, "default", ACTOR),
+    ];
+    let codes = failures.map(|result| result.expect_err("the write is refused").code);
+    assert_eq!(
+        codes,
+        [
+            ErrorCode::NotFound,
+            ErrorCode::NotFound,
+            ErrorCode::NotFound,
+            ErrorCode::NotFound,
+            ErrorCode::LastInventory,
+        ]
+    );
+    assert_eq!(change_count(&connection), start + 3);
+    assert_eq!(repo::count(&connection).expect("count"), 1);
+
+    drop(connection);
+    fs::remove_dir_all(directory).expect("remove temporary database");
 }
