@@ -500,6 +500,18 @@ impl Summary {
     }
 }
 
+/// What replay reads to follow the money of starting data.
+fn follows_money(operation: &Operation) -> bool {
+    let money = |record_type: &str| record_type == "Sale" || record_type == "Purchase";
+    match operation {
+        Operation::Create { record_type, .. } | Operation::Set { record_type, .. } => {
+            money(record_type)
+        }
+        Operation::Items(_) | Operation::Payment(_) => true,
+        _ => false,
+    }
+}
+
 fn payment_target(payment: &PaymentOp) -> Check<Record> {
     match (&payment.sale_id, &payment.purchase_id) {
         (Some(id), None) => Ok(("Sale", id.clone())),
@@ -554,11 +566,33 @@ impl Validator {
         {
             return Ok((Status::NeedsUpdate, None));
         }
+        // Replay trusts `start` when it follows old money (FR-046), so after a device's starting data
+        // a received change that claims it may hold none. The app's own later `start` change, the
+        // currency handover, holds none.
+        if envelope.start && !self.holds_only_late_safe(connection, envelope)? {
+            let reason = "only starting data may hold money in a start change";
+            return Ok((Status::Rejected, Some(reason)));
+        }
         match self.check_body(connection, &past) {
             Ok(()) => Ok((Status::Ready, None)),
             Err(Failure::Rejected(reason)) => Ok((Status::Rejected, Some(reason))),
             Err(Failure::Database(error)) => Err(error),
         }
+    }
+
+    /// Whether a change claiming `start` is its device's starting data, or holds no money.
+    fn holds_only_late_safe(
+        &mut self,
+        connection: &Connection,
+        envelope: &Envelope,
+    ) -> Result<bool, AppError> {
+        if envelope.seen.is_empty() && self.leads(connection, &envelope.device, envelope.seq)? {
+            return Ok(true);
+        }
+        // A body that cannot be read is rejected by the body checks.
+        Ok(envelope
+            .operations()
+            .map_or(true, |operations| !operations.iter().any(follows_money)))
     }
 
     /// Rule 1 of research R3: the change had seen a change that is `needs_update` here and that it had
@@ -732,6 +766,14 @@ impl Validator {
         for operation in &operations {
             body.collect_creates(operation);
         }
+        // Replay opens a resolution only when it is the whole change.
+        ensure(
+            operations.len() == 1
+                || !operations
+                    .iter()
+                    .any(|operation| matches!(operation, Operation::Resolve(_))),
+            "a resolution with other operations",
+        )?;
         for operation in operations {
             body.check(operation, false)?;
         }

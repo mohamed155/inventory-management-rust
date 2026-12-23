@@ -1503,6 +1503,42 @@ mod checks {
         ]);
     }
 
+    /// Replay opens a resolution only when it is the whole change; a mixed one would fail its set.
+    #[test]
+    fn a_resolution_beside_other_operations_is_rejected() {
+        let resolution = json!({"op": "resolve", "conflictId": "d", "settles": [], "ops": []});
+        assert_rejected(vec![
+            (
+                "after another operation",
+                "a resolution with other operations",
+                rename(3).op(resolution.clone()),
+            ),
+            (
+                "two resolutions",
+                "a resolution with other operations",
+                resolve().op(resolution),
+            ),
+        ]);
+    }
+
+    /// Replay reads a claimed `start` when it follows old money, so a received one is refused.
+    #[test]
+    fn a_later_change_claiming_start_holds_no_money() {
+        for (name, made) in [("a payment", pay()), ("an edit of a sale", edit_sale())] {
+            let claimed = made.with(|e| {
+                e.start = true;
+                e.user = None;
+            });
+            let connection = shop();
+            let before = business(&connection);
+            let report = take(&connection, &[&claimed]);
+            assert_eq!((report.rejected, report.applied), (1, 0), "{name}");
+            assert_eq!(business(&connection), before, "{name}");
+            let next = take(&connection, &[&rename(4)]);
+            assert_eq!(next.applied, 1, "{name}: a later change still applies");
+        }
+    }
+
     #[test]
     fn touches_that_are_not_those_of_the_body_are_rejected() {
         assert_rejected(vec![

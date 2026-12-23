@@ -172,6 +172,11 @@ reuses one. This is a rule of replay, not a check: it depends on the whole log, 
 - A batch whose id was used twice does not start below 0, except as far as its own starting movements explain
   (R6).
 
+A change holding a `resolve` holds nothing else; one that does is rejected ("a resolution with other operations").
+
+A received `start` change after a device's starting data (the currency handover) holds no sale, purchase or payment
+operation ("only starting data may hold money in a start change").
+
 ## Summary
 
 ```json
