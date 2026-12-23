@@ -269,3 +269,15 @@ Setup ─▶ Foundational ─▶ US1 ─┬─▶ US2 ─▶ US3 ─▶ US4 ─�
 - [X] T094 Call `record_outside` when a backup is exported (`src-tauri/src/backup/export.rs`) per research R11, FR-062 (partial)
 - [X] T095 Check invariant 3 at startup, or correct data-model.md (`src-tauri/src/ledger/check.rs`) per data-model.md Invariants (partial)
 - [X] T096 Warn in the user form when a received change altered the password, and stop the currency handover from overwriting a later choice after restoring a pre-upgrade backup, or record why both are accepted per FR-006, FR-072, US6 (partial)
+
+---
+
+## Phase 11: Convergence
+
+- [X] T097 Bring `contracts/change-format.md`, `contracts/ipc-and-internal.md`, `plan.md` and `research.md` up to date with what version 1 and the commands now do per FR-050, FR-054, T060 (partial)
+- [X] T098 Do not lift a genuinely negative upgraded batch to 0 when a reused batch ID is left out, or record why it is accepted (`src-tauri/src/sync/replay/reuse.rs`) per FR-030 (partial)
+- [X] T099 Set `Change.resolves` from the parsed operations, so an escaped spelling in a received payload cannot miss it (`src-tauri/src/sync/format.rs`, `receive.rs`) per research R5 (partial)
+- [X] T100 Add tests: a paid amount taken below 0 by a merge, and hand-written resolutions carrying `items` and `delete` (`src-tauri/tests/sync_conflicts.rs`, `sync_resolve.rs`) per SC-002, FR-045 (partial)
+- [X] T101 Give the version 1 exemptions for starting data only to a device's real starting data, not to any change claiming `start: true`, with a test per exemption (`src-tauri/src/sync/validate.rs`), and update the contract per FR-050, FR-053, US5/AC1, Constitution V (partial)
+- [X] T102 Keep the startup check working for a negative batch whose product's inventory is missing (`src-tauri/src/ledger/check.rs`) per data-model.md invariant 3, FR-005 (partial)
+- [X] T103 Record in data-model.md that a device with orphan rows keeps records its peers deleted per FR-020 (partial)

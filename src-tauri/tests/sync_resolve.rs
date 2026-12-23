@@ -16,6 +16,7 @@ use inventory_management::sync::actor::acting_user;
 use inventory_management::sync::conflicts::{
     conflict, conflicts, resolve, Conflict, ConflictFilter, FieldChoice, Resolution,
 };
+use inventory_management::sync::format::Change;
 use inventory_management::users::repo as users;
 use serde_json::{json, Value};
 
@@ -498,5 +499,157 @@ fn an_unseen_edit_of_a_field_only_the_resolution_wrote_is_a_conflict() {
         let new = only_open(replica);
         assert_eq!(new.conflict_type, "field");
         assert_eq!(held(&new), [json!("0309")]);
+    }
+}
+
+/// JSON may spell any character as an escape, so the flag comes from the parsed operations and not
+/// from the text of the payload.
+#[test]
+fn a_received_resolution_spelt_with_an_escape_is_still_found() {
+    let ([a, b], shop, _, id) = address_conflict::<2>();
+    settle(&a, &shop.user, &id, &Resolution::default());
+    let before = b.lines();
+    let escaped: Vec<Vec<u8>> = a
+        .lines()
+        .into_iter()
+        .filter(|line| !before.contains(line))
+        .map(|line| {
+            let text = String::from_utf8(line).unwrap();
+            assert!(text.contains(r#""op":"resolve""#), "{text}");
+            text.replace(r#""op":"resolve""#, r#""op":"\u0072esolve""#)
+                .into_bytes()
+        })
+        .collect();
+
+    assert_eq!(b.receive_lines(&a, &escaped).applied, 1);
+
+    let flagged: i64 = b
+        .query_row(
+            "SELECT COUNT(*) FROM \"Change\" WHERE resolves = 1 AND status = 'ready'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(flagged, 1);
+    assert_eq!(state(&b, &id), "resolved");
+}
+
+/// The column is never updated, and a newer body may be readable by a later app: a body that cannot be
+/// read here counts as one that may resolve, which only costs a full replay.
+#[test]
+fn a_body_that_cannot_be_read_counts_as_one_that_may_resolve() {
+    let replica = Replica::new_install();
+    Shop::open(&replica, "owner");
+    let line = replica.lines().pop().unwrap();
+    let mut envelope: Value = serde_json::from_slice(&line).unwrap();
+    assert!(!Change::parse(&line).unwrap().may_resolve());
+
+    envelope["v"] = json!(2);
+    envelope["body"] = json!({"ops": [{"op": "something-newer"}]});
+    let newer = serde_json::to_vec(&envelope).unwrap();
+
+    assert!(Change::parse(&newer).unwrap().may_resolve());
+}
+
+// Resolutions written by hand: `resolve` writes fields only, and format version 1 also carries the
+// items of a sale and a delete (spec 12 offers them).
+
+/// What `maker`, a copy of a database, did after `before` of its own changes, as a resolution of
+/// `conflict`. An `items` in it replaces every write the conflict is about.
+fn as_resolution(maker: &Replica, before: usize, conflict: &Conflict) -> Vec<Vec<u8>> {
+    let settles: Vec<Value> = conflict
+        .parts
+        .iter()
+        .map(|part| json!([part.device_id, part.seq]))
+        .collect();
+    maker.own_lines()[before..]
+        .iter()
+        .map(|line| {
+            let mut change: Value = serde_json::from_slice(line).unwrap();
+            let mut ops = change["body"]["ops"].take();
+            for op in ops.as_array_mut().unwrap() {
+                if op["op"] == "items" {
+                    op["replaces"] = json!(settles);
+                }
+            }
+            change["body"]["ops"] = json!([{
+                "op": "resolve", "conflictId": conflict.id, "settles": settles, "ops": ops,
+            }]);
+            serde_json::to_vec(&change).unwrap()
+        })
+        .collect()
+}
+
+fn stock(replica: &Replica, shop: &Shop) -> i64 {
+    replica.value("ProductBatch", &shop.batch, "quantity")
+}
+
+/// Gives `resolution` to both and checks that it closed the conflict and that they agree.
+fn settle_both(a: &Replica, b: &Replica, maker: &Replica, resolution: &[Vec<u8>]) {
+    for replica in [a, b] {
+        let report = replica.receive_lines(maker, resolution);
+        assert_eq!((report.applied, report.rejected), (1, 0));
+        assert!(open(replica).is_empty(), "{:#?}", open(replica));
+    }
+    assert_converged(&[a, b]);
+}
+
+#[test]
+fn a_resolution_may_apply_the_held_items_of_a_sale() {
+    let ([a, b], shop, _) = shared::<2>();
+    let sale = a.sell(&shop, 3);
+    b.pull(&a);
+    tick();
+    sale_write::update_with_items(&a, INVENTORY, &sale, &sale_input(&shop, 1)).unwrap();
+    tick();
+    sale_write::update_with_items(&b, INVENTORY, &sale, &sale_input(&shop, 2)).unwrap();
+    merge(&[&a, &b]);
+    let conflict = only_open(&a);
+    assert_eq!(stock(&a, &shop), 99);
+
+    let maker = a.copy();
+    let before = maker.own_lines().len();
+    tick();
+    sale_write::update_with_items(&maker, INVENTORY, &sale, &sale_input(&shop, 2)).unwrap();
+    let resolution = as_resolution(&maker, before, &conflict);
+    settle_both(&a, &b, &maker, &resolution);
+
+    for replica in [&a, &b] {
+        assert_eq!(state(replica, &conflict.id), "resolved");
+        assert_eq!(stock(replica, &shop), 98);
+        let sold: i64 = replica
+            .query_row(
+                "SELECT quantity FROM SaleItem WHERE saleId = ?1",
+                [&sale],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(sold, 2);
+    }
+}
+
+#[test]
+fn a_resolution_may_apply_a_held_delete() {
+    let ([a, b], shop, _) = shared::<2>();
+    let sale = a.sell(&shop, 3);
+    b.pull(&a);
+    tick();
+    sale_write::update_with_items(&a, INVENTORY, &sale, &sale_input(&shop, 1)).unwrap();
+    tick();
+    b.delete_sale(&shop, &sale);
+    merge(&[&a, &b]);
+    let conflict = only_open(&a);
+    assert_eq!(stock(&a, &shop), 99);
+
+    let maker = a.copy();
+    let before = maker.own_lines().len();
+    tick();
+    maker.delete_sale(&shop, &sale);
+    let resolution = as_resolution(&maker, before, &conflict);
+    settle_both(&a, &b, &maker, &resolution);
+
+    for replica in [&a, &b] {
+        assert_eq!(replica.count("Sale"), 0);
+        assert_eq!(stock(replica, &shop), 100);
     }
 }

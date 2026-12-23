@@ -142,8 +142,8 @@ pub(super) fn select<'a>(
     connection: &Connection,
     touches: impl IntoIterator<Item = &'a Touch>,
 ) -> Result<Option<Scope>, AppError> {
-    // A resolution is judged against the whole log. Its text is how one is found; a value that happens
-    // to be that text only costs a full replay.
+    // A resolution is judged against the whole log. A payload is compressed, so the row says whether it
+    // may hold one.
     let whole: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM \"Change\"
              WHERE status = 'ready' AND resolves = 1)",

@@ -895,7 +895,7 @@ fn story_5_before_upgrade_payments_keep_their_kind_and_the_history_reads_the_sal
     // A row exactly as the upgrade backfill writes it: an older payment of 250.00, flagged.
     common::seed(&connection, |connection| connection.execute(
             "INSERT INTO Payment (id, saleId, purchaseId, amountCents, kind, createdAt, userId, userName)
-             VALUES ('pay-before-upgrade', ?1, NULL, 25000, 'before_upgrade', '2025-12-31T00:00:00.000+00:00', ?2, 'Olga Owner')",
+             VALUES ('5eed0000-0000-4000-8000-000000000003', ?1, NULL, 25000, 'before_upgrade', '2025-12-31T00:00:00.000+00:00', ?2, 'Olga Owner')",
             params![sale.id, OWNER],
         ))
         .expect("an upgrade-style payment");

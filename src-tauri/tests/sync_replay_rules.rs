@@ -6,12 +6,15 @@
 
 mod common;
 
-use common::sync::{assert_converged, converge, now_ms, Replica, Shop, INVENTORY, PRICE, STOCK};
-use inventory_management::customers::repo as customers;
+use common::sync::{
+    assert_converged, converge, now_ms, snapshot, Replica, Shop, INVENTORY, PRICE, STOCK,
+};
+use inventory_management::customers::{repo as customers, CustomerInput};
 use inventory_management::handover::preferences::CurrencyCode;
 use inventory_management::inventories::repo as inventories;
 use inventory_management::products::{repo as products, ProductBatchInput};
 use inventory_management::sales::{write as sale_write, SalePaymentInput};
+use inventory_management::sync::replay::rebuild_all;
 
 /// A shop on the first database that the others have received.
 fn shared<const N: usize>() -> ([Replica; N], Shop) {
@@ -350,6 +353,31 @@ fn the_handover_change_is_received_by_a_device_that_joined_before_it_and_by_a_ne
     assert_converged(&[&upgraded, &earlier, &later]);
 }
 
+#[test]
+fn the_handover_after_an_ordinary_save_is_received_too() {
+    let upgraded = Replica::upgraded(OLD_DATA);
+    let earlier = Replica::new_install();
+    earlier.pull(&upgraded);
+    customers::update(
+        &upgraded,
+        "cust-ali",
+        &CustomerInput {
+            firstname: "Aly".to_owned(),
+            lastname: "Hassan".to_owned(),
+            phone: None,
+            address: None,
+        },
+        "user-ada",
+    )
+    .unwrap();
+
+    inventories::adopt_device_currency(&upgraded, CurrencyCode::Sar).unwrap();
+    let report = earlier.pull(&upgraded);
+
+    assert_eq!((report.applied, report.rejected), (2, 0));
+    assert_converged(&[&upgraded, &earlier]);
+}
+
 // ---- reused ids (T082, T087) --------------------------------------------------------------------
 
 /// `lines` with every `from` replaced by `to`: the same changes, naming another record.
@@ -603,5 +631,51 @@ fn the_ids_of_a_deleted_sale_may_be_used_again() {
         assert!(has(replica, "Sale", &second));
         assert_eq!(replica.value::<f64>("Sale", &second, "paidAmount"), 1.0);
         assert_eq!(quantity(replica, &shop), i64::from(STOCK) - 5);
+    }
+}
+
+/// A batch ID used twice does not lift a batch that was really below zero at the upgrade: its starting
+/// records explain the quantity, so it keeps it (FR-030).
+#[test]
+fn a_reused_batch_id_leaves_a_batch_upgraded_below_zero_as_it_was() {
+    const BATCH: &str = "0b7e6b0a-2f57-4f4e-9d2a-6c1f3a9e4d11";
+    let at = "2026-01-01T00:00:00.000+00:00";
+    let a = Replica::upgraded(&format!(
+        "INSERT INTO Inventory (id, name, createdAt, updatedAt) VALUES ('inv-1', 'Main', '{at}', '{at}');
+         INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt)
+             VALUES ('user-ada', 'Ada', 'Admin', 'ada', 'x', 'admin', '{at}', '{at}');
+         INSERT INTO Product (id, name, description, unitPrice, inventoryId, createdAt, updatedAt)
+             VALUES ('prod-sugar', 'Sugar', NULL, 2, 'inv-1', '{at}', '{at}');
+         INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt)
+             VALUES ('{BATCH}', 'prod-sugar', NULL, NULL, -2, '{at}');"
+    ));
+    let stock = |replica: &Replica| replica.value::<i64>("ProductBatch", BATCH, "quantity");
+    assert_eq!(stock(&a), -2);
+
+    // A database that never saw that one names its own new batch with the same ID, later. Had it
+    // seen the batch, the checks would reject the change as a record created twice.
+    let b = Replica::new_install();
+    let shop = Shop::open(&b, "owner");
+    let forged = renamed(&b.own_lines(), &[(&shop.batch, BATCH)]);
+
+    let receivers = both_orders(&a, &a.lines(), &forged);
+    a.receive_lines(&a, &forged);
+
+    let [one, two] = &receivers;
+    assert_converged(&[&a, one, two]);
+    for replica in [&a, one, two] {
+        // The change must have been left out for the reuse, not rejected by a check.
+        let noted: i64 = replica
+            .query_row(
+                "SELECT COUNT(*) FROM SyncDiagnostic WHERE code = 'rejected: a reused id'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(noted >= 1, "the reused id was not reached");
+        assert_eq!(stock(replica), -2);
+        let kept = snapshot(replica);
+        rebuild_all(replica).unwrap();
+        assert_eq!(snapshot(replica), kept);
     }
 }

@@ -367,10 +367,17 @@ impl Change {
         compress(&self.bytes)
     }
 
-    /// The `resolves` column: whether the text `"resolve"` is in the payload, which a compressed
-    /// payload cannot be searched for. A value that happens to be that text counts too.
-    pub fn mentions_resolve(&self) -> bool {
-        self.bytes.windows(9).any(|window| window == b"\"resolve\"")
+    /// The `resolves` column: whether the change holds a resolution. It comes from the parsed
+    /// operations, since JSON may spell any text with escapes. A body that cannot be read here counts as
+    /// one that does: the column is never updated, a later app may read the body, and the only cost
+    /// is a full replay. A resolution is never inside another operation that passes the checks.
+    pub fn may_resolve(&self) -> bool {
+        match self.operations() {
+            Ok(operations) => operations
+                .iter()
+                .any(|operation| matches!(operation, Operation::Resolve(_))),
+            Err(_) => true,
+        }
     }
 
     /// Writes a change from its envelope; the payload bytes are the written JSON.

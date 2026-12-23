@@ -25,8 +25,9 @@ always show the same data:
 
 **Language/Version**: Rust stable (edition 2021) and TypeScript, as in specs 1–10.
 
-**Primary Dependencies**: no new runtime crates to download and no npm packages. `sha2` moves from dev-dependency
-to dependency (conflict IDs); `serde_json` gains its `float_roundtrip` feature (R2). New dev-dependency:
+**Primary Dependencies**: no npm packages. `flate2` becomes a direct dependency (stored payloads are
+compressed, R2; it was already in `Cargo.lock`); `sha2` moves from dev-dependency to dependency (conflict IDs);
+`serde_json` gains its `float_roundtrip` feature (R2). New dev-dependency:
 `proptest` 1.12 (R15).
 
 **Storage**: SQLite `app.db`: one migration with 16 new tables, capture triggers, one new column. A small
@@ -46,7 +47,7 @@ log ≤ 80 MB per typical year (R13). One-device speed is measured and reported,
 builds; no personal data in diagnostics; no `unwrap`/`expect` outside tests; no real database committed.
 
 **Scale/Scope**: up to a few hundred thousand changes; up to about 10 devices. 1 new and 12 changed commands (plus
-a new error from `sign_in`), 1 event, 2 error codes, 14 conflict types.
+a new error from `sign_in`), 1 event, 4 error codes, 14 conflict types.
 
 ## Constitution Check
 
@@ -61,7 +62,7 @@ a new error from `sign_in`), 1 event, 2 error codes, 14 conflict types.
 | **V. Transactional Integrity** (never negative: NON-NEGOTIABLE) | Change, movements and data in one transaction, enforced by the database. Batches already negative before spec 10 stay as they are, which constitution 2.1.0 allows | ✅ |
 | **VI. Test-First** (NON-NEGOTIABLE) | Several real databases, all orders, no networking. Changed tests are listed below | ✅ |
 | **VII. i18n and RTL** | New texts in `en` and `ar`; logical properties only | ✅ |
-| **VIII. Lightweight** | One dev-only crate. No speed limit was set for one-device use, but "sync must not noticeably slow the app" still applies, so the SC-008 numbers need a decision before release | ⚠️ open until measured |
+| **VIII. Lightweight** | One dev-only crate; one runtime crate that was already locked (`flate2`). No speed limit was set for one-device use, but "sync must not noticeably slow the app" still applies, so the SC-008 numbers need a decision before release | ⚠️ open until measured |
 | **IX. Local-First** | No networking; devices are equal; database files are never exchanged | ✅ |
 | **X. User Resolves Conflicts** (NON-NEGOTIABLE) | Anything without one correct result is held in full. Nothing reaches users before spec 12's popup | ✅ |
 | **XI. Trusted Devices** | Every received change is checked. Room for proof of origin. No personal data in diagnostics | ✅ |
@@ -117,7 +118,7 @@ specs/011-change-log-merge/
 ```text
 src-tauri/
 ├── migrations/20261222000000_change_log/migration.sql   # new; + CHECKSUMS entry
-├── Cargo.toml                    # sha2, float_roundtrip, proptest (dev), feature sync-testing
+├── Cargo.toml                    # sha2, flate2, float_roundtrip, proptest (dev), feature sync-testing
 ├── build.rs, capabilities/{main,mobile}.json            # + adopt_device_currency
 ├── examples/make_typical_year.rs # new, builds the measurement database
 ├── examples/exchange_changes.rs  # new, needs sync-testing

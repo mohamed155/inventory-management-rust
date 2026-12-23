@@ -4,7 +4,8 @@
 //! raised again while its stored and expected values stay the same. A movement or payment that
 //! applies only in part counts with its applied amount (spec 011, research R6). A batch below zero,
 //! and below the negative stock it was upgraded with, is listed as `negative_stock` (spec 011,
-//! data-model.md invariant 3).
+//! data-model.md invariant 3). A record whose inventory is missing, which only old data can hold, is
+//! not listed: an issue belongs to an inventory.
 
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 
@@ -23,6 +24,7 @@ pub fn run(connection: &Connection) -> Result<usize, AppError> {
         "SELECT b.id, p.inventoryId, CAST(b.quantity AS TEXT), CAST(COALESCE(SUM(COALESCE(a.applied, m.change)), 0) AS TEXT)
          FROM ProductBatch b
          JOIN Product p ON p.id = b.productId
+         JOIN Inventory i ON i.id = p.inventoryId
          LEFT JOIN StockMovement m ON m.batchId = b.id
          LEFT JOIN AppliedAmount a ON a.recordId = m.id
          GROUP BY b.id
@@ -51,6 +53,7 @@ pub fn run(connection: &Connection) -> Result<usize, AppError> {
         &transaction,
         "SELECT s.id, s.inventoryId, printf('%.2f', ROUND(s.paidAmount * 100) / 100.0), printf('%.2f', COALESCE(SUM(COALESCE(a.applied, p.amountCents)), 0) / 100.0)
          FROM Sale s
+         JOIN Inventory i ON i.id = s.inventoryId
          LEFT JOIN Payment p ON p.saleId = s.id
          LEFT JOIN AppliedAmount a ON a.recordId = p.id
          GROUP BY s.id
@@ -71,6 +74,7 @@ pub fn run(connection: &Connection) -> Result<usize, AppError> {
         &transaction,
         "SELECT pu.id, pu.inventoryId, printf('%.2f', ROUND(pu.paidAmount * 100) / 100.0), printf('%.2f', COALESCE(SUM(COALESCE(a.applied, p.amountCents)), 0) / 100.0)
          FROM Purchase pu
+         JOIN Inventory i ON i.id = pu.inventoryId
          LEFT JOIN Payment p ON p.purchaseId = pu.id
          LEFT JOIN AppliedAmount a ON a.recordId = p.id
          GROUP BY pu.id
@@ -98,6 +102,7 @@ fn below_floor(transaction: &Transaction<'_>) -> Result<Vec<(String, String)>, A
         "SELECT b.id, p.inventoryId
          FROM ProductBatch b
          JOIN Product p ON p.id = b.productId
+         JOIN Inventory i ON i.id = p.inventoryId
          LEFT JOIN BatchBaseline base ON base.batchId = b.id
          WHERE b.quantity < MIN(COALESCE(base.quantity, 0), 0)",
     )?;

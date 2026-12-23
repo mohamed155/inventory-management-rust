@@ -972,15 +972,15 @@ fn a_role_other_than_admin_or_assistant_is_refused_and_nothing_is_saved() {
 #[test]
 fn a_role_that_old_data_holds_is_kept_when_the_user_is_saved_again() {
     let (directory, connection) = migrated_database();
-    let admin =
-        repo::create(&connection, new_user("owner", "admin password"), None).expect("create admin");
+    // Old data comes first: only an upgrade's leading changes may hold another role.
     let seed = LoggedTransaction::begin_before_upgrade(&connection).expect("begin");
     seed.execute(
         "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt)
-         VALUES ('old', 'Old', 'Clerk', 'old', 'x', 'user', '2024-01-01T00:00:00.000+00:00', '2024-01-01T00:00:00.000+00:00')",
+         VALUES ('old', 'Old', 'Clerk', 'old', 'x', 'user', '2024-01-01T00:00:00.000+00:00', '2024-01-01T00:00:00.000+00:00'),
+                ('boss', 'Old', 'Owner', 'boss', 'x', 'admin', '2024-01-01T00:00:00.000+00:00', '2024-01-01T00:00:00.000+00:00')",
         [],
     )
-    .expect("an old user");
+    .expect("old users");
     seed.commit().expect("commit");
 
     let update = UserUpdate {
@@ -988,7 +988,7 @@ fn a_role_that_old_data_holds_is_kept_when_the_user_is_saved_again() {
         role: Some("user".to_owned()),
         ..UserUpdate::default()
     };
-    let saved = repo::update(&connection, "old", update, &admin.id).expect("saved again");
+    let saved = repo::update(&connection, "old", update, "boss").expect("saved again");
     assert_eq!(
         (saved.firstname.as_str(), saved.role.as_str()),
         ("Renamed", "user")

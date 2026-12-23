@@ -377,7 +377,7 @@ fn store(transaction: &Transaction<'_>, change: &Change) -> Result<Outcome, AppE
             user.map(|user| &user.id),
             user.map(|user| &user.name),
             envelope.at,
-            change.mentions_resolve(),
+            change.may_resolve(),
             change
                 .to_stored()
                 .map_err(|error| AppError::internal(error.to_string()))?,

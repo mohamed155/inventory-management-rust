@@ -162,7 +162,7 @@ impl<'a> Writer<'a> {
                 BODY_VERSION,
                 env!("CARGO_PKG_VERSION"),
                 at,
-                change.mentions_resolve(),
+                change.may_resolve(),
                 change
                     .to_stored()
                     .map_err(|error| AppError::internal(error.to_string()))?,

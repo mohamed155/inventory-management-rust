@@ -50,7 +50,7 @@ const CUSTOMER: &str = "cust-1";
 const PROVIDER: &str = "prov-1";
 const OWNER: &str = "owner";
 const CLERK: &str = "clerk";
-const TEMP_USER: &str = "temp";
+const TEMP_USER: &str = "5eed0000-0000-4000-8000-000000000001";
 const NOW: &str = "2026-01-02T03:04:05.000+00:00";
 const DATE: &str = "2026-06-10T20:30:00.000Z";
 const DUE_DATE: &str = "2026-12-31T00:00:00.000Z";
@@ -211,7 +211,7 @@ const CASES: &[Case] = &[
         command: "delete_user",
         user: OLGA,
         setup: |connection| {
-            insert_user(connection, TEMP_USER, "tina", "user");
+            insert_user(connection, TEMP_USER, "tina", "assistant");
             TEMP_USER.to_owned()
         },
         run: |connection, target, user| {
@@ -258,11 +258,17 @@ const CASES: &[Case] = &[
         user: OLGA,
         // The spare inventory has a product, a batch, a customer and a sale of it.
         setup: |connection| {
-            common::seed_dashboard_product(connection, "prod-spare", "Salt", SPARE_INVENTORY, 1.0)
-                .expect("spare product");
+            common::seed_dashboard_product(
+                connection,
+                "5eed0000-0000-4000-8000-00000000000a",
+                "Salt",
+                SPARE_INVENTORY,
+                1.0,
+            )
+            .expect("spare product");
             common::seed_dashboard_customer(
                 connection,
-                "cust-spare",
+                "5eed0000-0000-4000-8000-00000000000b",
                 SPARE_INVENTORY,
                 "Omar",
                 "Ali",
@@ -273,15 +279,21 @@ const CASES: &[Case] = &[
                 connection,
                 SPARE_INVENTORY,
                 &batch_input(
-                    "prod-spare",
+                    "5eed0000-0000-4000-8000-00000000000a",
                     Some("ba7c0000-0000-4000-8000-000000000008"),
                     3,
                     OWNER,
                 ),
             )
             .expect("spare batch");
-            let mut sale = sale_input(OWNER, "prod-spare", 1, 0.0, DUE_DATE);
-            sale.customer_id = Some("cust-spare".to_owned());
+            let mut sale = sale_input(
+                OWNER,
+                "5eed0000-0000-4000-8000-00000000000a",
+                1,
+                0.0,
+                DUE_DATE,
+            );
+            sale.customer_id = Some("5eed0000-0000-4000-8000-00000000000b".to_owned());
             sale_write::create(connection, SPARE_INVENTORY, &sale).expect("spare sale");
             SPARE_INVENTORY.to_owned()
         },

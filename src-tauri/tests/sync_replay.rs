@@ -246,7 +246,7 @@ fn purchase_input(user: &str, provider: &str, quantity: i32, paid: f64) -> Purch
         provider_phone: None,
         provider_address: None,
         products: vec![PurchaseLineInput {
-            id: Some("prod-rice".to_owned()),
+            id: Some("5eed0000-0000-4000-8000-000000000008".to_owned()),
             name: None,
             is_expirable: None,
             quantity,
@@ -294,12 +294,19 @@ fn used_database() -> Database {
     let provider = providers::create(&connection, "default", &provider_input("Nile"), "owner")
         .unwrap()
         .id;
-    common::seed_dashboard_product(&connection, "prod-rice", "Rice", "default", 2.0).unwrap();
+    common::seed_dashboard_product(
+        &connection,
+        "5eed0000-0000-4000-8000-000000000008",
+        "Rice",
+        "default",
+        2.0,
+    )
+    .unwrap();
     products::create(
         &connection,
         "default",
         &batch_input(
-            "prod-rice",
+            "5eed0000-0000-4000-8000-000000000008",
             "ba7c0000-0000-4000-8000-000000000001",
             10,
             "owner",
@@ -311,7 +318,13 @@ fn used_database() -> Database {
     let sale = sale_write::create(
         &connection,
         "default",
-        &sale_input("owner", &customer, "prod-rice", 4, 5.0),
+        &sale_input(
+            "owner",
+            &customer,
+            "5eed0000-0000-4000-8000-000000000008",
+            4,
+            5.0,
+        ),
     )
     .unwrap()
     .id;
@@ -319,7 +332,13 @@ fn used_database() -> Database {
         &connection,
         "default",
         &sale,
-        &sale_input("owner", &customer, "prod-rice", 3, 4.0),
+        &sale_input(
+            "owner",
+            &customer,
+            "5eed0000-0000-4000-8000-000000000008",
+            3,
+            4.0,
+        ),
     )
     .unwrap();
     sale_write::update_payment(
@@ -335,7 +354,13 @@ fn used_database() -> Database {
     let gone = sale_write::create(
         &connection,
         "default",
-        &sale_input("owner", &customer, "prod-rice", 2, 1.0),
+        &sale_input(
+            "owner",
+            &customer,
+            "5eed0000-0000-4000-8000-000000000008",
+            2,
+            1.0,
+        ),
     )
     .unwrap()
     .id;
@@ -380,7 +405,7 @@ fn used_database() -> Database {
         &connection,
         "ba7c0000-0000-4000-8000-000000000001",
         &batch_input(
-            "prod-rice",
+            "5eed0000-0000-4000-8000-000000000008",
             "ba7c0000-0000-4000-8000-000000000001",
             20,
             "owner",
@@ -391,7 +416,7 @@ fn used_database() -> Database {
         &connection,
         "default",
         &batch_input(
-            "prod-rice",
+            "5eed0000-0000-4000-8000-000000000008",
             "ba7c0000-0000-4000-8000-000000000002",
             1,
             "owner",
@@ -399,7 +424,14 @@ fn used_database() -> Database {
     )
     .unwrap();
     products::delete(&connection, "ba7c0000-0000-4000-8000-000000000002", "owner").unwrap();
-    common::seed_dashboard_product(&connection, "prod-salt", "Salt", &spare, 1.0).unwrap();
+    common::seed_dashboard_product(
+        &connection,
+        "5eed0000-0000-4000-8000-000000000009",
+        "Salt",
+        &spare,
+        1.0,
+    )
+    .unwrap();
     let other = customers::create(&connection, &spare, &customer_input("Omar", None), "owner")
         .unwrap()
         .id;
@@ -408,7 +440,7 @@ fn used_database() -> Database {
         &connection,
         &spare,
         &batch_input(
-            "prod-salt",
+            "5eed0000-0000-4000-8000-000000000009",
             "ba7c0000-0000-4000-8000-000000000006",
             3,
             "owner",
@@ -418,7 +450,13 @@ fn used_database() -> Database {
     sale_write::create(
         &connection,
         &spare,
-        &sale_input("owner", &other, "prod-salt", 1, 1.0),
+        &sale_input(
+            "owner",
+            &other,
+            "5eed0000-0000-4000-8000-000000000009",
+            1,
+            1.0,
+        ),
     )
     .unwrap();
     inventories::delete(&connection, &spare, "owner").unwrap();
@@ -446,14 +484,14 @@ INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, 
 INSERT INTO Customer (id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt) VALUES
     ('cust-ali', 'Ali', 'Hassan', NULL, NULL, 'inv-1', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
 INSERT INTO Product (id, name, description, unitPrice, inventoryId, createdAt, updatedAt) VALUES
-    ('prod-rice', 'Rice', NULL, 1.5, 'inv-1', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
+    ('5eed0000-0000-4000-8000-000000000008', 'Rice', NULL, 1.5, 'inv-1', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
 INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES
-    ('ba7c0000-0000-4000-8000-000000000004', 'prod-rice', NULL, NULL, 2, '2026-01-02T03:04:05.000+00:00'),
-    ('ba7c0000-0000-4000-8000-000000000005', 'prod-rice', NULL, NULL, -2, '2026-01-02T03:04:05.000+00:00');
+    ('ba7c0000-0000-4000-8000-000000000004', '5eed0000-0000-4000-8000-000000000008', NULL, NULL, 2, '2026-01-02T03:04:05.000+00:00'),
+    ('ba7c0000-0000-4000-8000-000000000005', '5eed0000-0000-4000-8000-000000000008', NULL, NULL, -2, '2026-01-02T03:04:05.000+00:00');
 INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, date, payDueDate, discount, createdAt, updatedAt) VALUES
     ('sale-sub', 'user-ada', 'cust-ali', 'inv-1', 33.333, '2026-06-09T21:00:00.000+00:00', '2026-06-09T21:00:00.000+00:00', 0, '2026-06-09T21:00:00.000+00:00', '2026-06-09T21:00:00.000+00:00');
 INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES
-    ('sale-sub-item', 'sale-sub', 'prod-rice', 'ba7c0000-0000-4000-8000-000000000004', 1, 43.333);
+    ('sale-sub-item', 'sale-sub', '5eed0000-0000-4000-8000-000000000008', 'ba7c0000-0000-4000-8000-000000000004', 1, 43.333);
 ";
 
 /// Written after spec 010: 1,200 corrections that add up to nothing, more than one change holds.
@@ -555,7 +593,13 @@ fn changes_made_after_the_upgrade_are_rebuilt_on_top_of_the_starting_ones() {
     let sale = sale_write::create(
         &connection,
         "inv-1",
-        &sale_input("user-ada", "cust-ali", "prod-rice", 2, 3.0),
+        &sale_input(
+            "user-ada",
+            "cust-ali",
+            "5eed0000-0000-4000-8000-000000000008",
+            2,
+            3.0,
+        ),
     )
     .unwrap()
     .id;
@@ -563,7 +607,13 @@ fn changes_made_after_the_upgrade_are_rebuilt_on_top_of_the_starting_ones() {
         &connection,
         "inv-1",
         &sale,
-        &sale_input("user-ada", "cust-ali", "prod-rice", 1, 1.0),
+        &sale_input(
+            "user-ada",
+            "cust-ali",
+            "5eed0000-0000-4000-8000-000000000008",
+            1,
+            1.0,
+        ),
     )
     .unwrap();
     sale_write::update_payment(

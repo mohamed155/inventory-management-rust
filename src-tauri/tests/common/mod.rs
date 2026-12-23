@@ -415,8 +415,9 @@ pub fn dashboard_date_value(instant: DateTime<Utc>, form: DashboardDateForm) -> 
 /// Runs a test's setup writes as one logged change (spec 011, research R15). An error from `write`
 /// rolls everything back and is returned unchanged.
 ///
-/// The change is a starting one, as for data from before the upgrade: tests set up records with
-/// readable ids and old date forms, which only a starting change may hold.
+/// The change is marked as a starting one, as for data from before the upgrade. Readable ids and old
+/// values pass only while the database holds no ordinary change (a leading starting change); a later
+/// seed needs UUIDs and current values.
 ///
 /// The connection must be idle, migrated and in capture mode `none`.
 pub fn seed<T>(

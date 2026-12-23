@@ -812,7 +812,7 @@ fn story_5_upgrade_rows_are_flagged_in_the_history_and_the_history_reads_the_bat
     // A row exactly as the upgrade backfill writes it: an older opening balance, flagged.
     common::seed(&connection, |connection| connection.execute(
             "INSERT INTO StockMovement (id, batchId, change, type, createdAt, userId, userName, note, saleId, purchaseId, reference, beforeUpgrade)
-             VALUES ('mov-before-upgrade', 'ba7c0000-0000-4000-8000-00000000000a', 3, 'opening_balance', '2025-12-31T00:00:00.000+00:00', NULL, NULL, NULL, NULL, NULL, NULL, 1)",
+             VALUES ('5eed0000-0000-4000-8000-000000000006', 'ba7c0000-0000-4000-8000-00000000000a', 3, 'opening_balance', '2025-12-31T00:00:00.000+00:00', NULL, NULL, NULL, NULL, NULL, NULL, 1)",
             [],
         ))
         .expect("an upgrade-style row");

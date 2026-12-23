@@ -13,6 +13,10 @@
 | `delete_inventory` | + `userId` |
 | `create/update/delete_customer`, `create/update/delete_provider` | + `userId` |
 | `sign_in` | can return `SIGN_IN_BLOCKED` |
+| `User` results (`SafeUser`) | + `signInBlocked: boolean`, true while an open conflict stops this user from signing in. An open session of such a user ends |
+| `create_user`, `update_user` | refuse a role other than `admin` and `assistant`. An update may keep another role that old data holds |
+| product, sale and purchase create and update | refuse a price below 0. An update may keep one already stored: a product's own price, or a line with the same product and price |
+| `get_batch_history` | `change` is what applied of each movement, and the order is the agreed order |
 | `Inventory` result | + `currency: CurrencyCode \| null` |
 
 ## New command
@@ -30,6 +34,8 @@ afterwards (R12). It needs entries in `collect_commands!`, `build.rs` and **both
 |---|---|
 | `SIGN_IN_BLOCKED` | a conflict about this user is open. The text says to ask an admin and does not mention sync |
 | `CHANGE_TOO_LARGE` | one save above 4 MiB |
+| `INVALID_ROLE` | `create_user` or `update_user` with an unknown role |
+| `PRICE_BELOW_ZERO` | a new price below 0 |
 
 ## Not exposed
 

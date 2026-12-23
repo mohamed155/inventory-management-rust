@@ -193,7 +193,7 @@ impl<'conn> LoggedTransaction<'conn> {
                 self.actor.as_ref().map(|actor| &actor.id),
                 self.actor.as_ref().map(|actor| &actor.user_name),
                 at,
-                change.mentions_resolve(),
+                change.may_resolve(),
                 change
                     .to_stored()
                     .map_err(|error| AppError::internal(error.to_string()))?,

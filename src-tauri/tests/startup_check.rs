@@ -318,11 +318,11 @@ fn partly_applied_movements_and_payments_are_no_mismatch() {
     let sale = b.sell(&shop, 1);
     common::seed(b, |connection| {
         connection.execute(
-            "INSERT INTO AppliedAmount (recordId, applied, held) VALUES ('held-payment', 0, 1)",
+            "INSERT INTO AppliedAmount (recordId, applied, held) VALUES ('5eed0000-0000-4000-8000-000000000005', 0, 1)",
             [],
         )?;
         connection.execute(
-            "INSERT INTO Payment (id, saleId, amountCents, kind, createdAt) VALUES ('held-payment', ?1, 100, 'payment', ?2)",
+            "INSERT INTO Payment (id, saleId, amountCents, kind, createdAt) VALUES ('5eed0000-0000-4000-8000-000000000005', ?1, 100, 'payment', ?2)",
             params![sale, NOW],
         )
     })
@@ -538,4 +538,45 @@ fn a_batch_upgraded_below_zero_is_only_wrong_once_it_is_below_that() {
     // The stored copy now also differs from the movements, and is still one record.
     assert_eq!(check::run(&replica).expect("check"), 1);
     assert_eq!(open_negative(&replica), ["batch-neg"]);
+}
+
+/// Old rows of an inventory that does not exist, beside one good batch. The upgrade leaves them out,
+/// so the negative batch has no baseline.
+const MISSING_INVENTORY: &str = "
+PRAGMA foreign_keys = OFF;
+INSERT INTO Product (id, name, description, unitPrice, inventoryId, createdAt, updatedAt) VALUES
+    ('prod-good', 'Rice', NULL, 1, 'default', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00'),
+    ('prod-lost', 'Lost', NULL, 1, 'gone', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
+INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES
+    ('batch-good', 'prod-good', NULL, NULL, 10, '2026-01-02T03:04:05.000+00:00'),
+    ('batch-lost', 'prod-lost', NULL, NULL, -2, '2026-01-02T03:04:05.000+00:00');
+INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, date, payDueDate, discount, createdAt, updatedAt) VALUES
+    ('sale-lost', 'user-lost', 'cust-lost', 'gone', 1, '2026-03-01T10:00:00.000+00:00', '2026-03-01T10:00:00.000+00:00', 0, '2026-03-01T10:00:00.000+00:00', '2026-03-01T10:00:00.000+00:00');
+INSERT INTO Purchase (id, userId, providerId, inventoryId, paidAmount, date, payDueDate, discount, createdAt, updatedAt) VALUES
+    ('purchase-lost', 'user-lost', 'prov-lost', 'gone', 1, '2026-03-01T10:00:00.000+00:00', '2026-03-01T10:00:00.000+00:00', 0, '2026-03-01T10:00:00.000+00:00', '2026-03-01T10:00:00.000+00:00');
+";
+
+/// Spec 011 T102: an issue cannot name a missing inventory. Such a record is not listed, and the rest
+/// of the check still is.
+#[test]
+fn records_of_a_missing_inventory_do_not_stop_the_check() {
+    let replica = Replica::upgraded(MISSING_INVENTORY);
+    let corrupt_good = "UPDATE ProductBatch SET quantity = 13 WHERE id = 'batch-good'";
+    common::seed(&replica, |connection| connection.execute(corrupt_good, [])).expect("corrupt");
+
+    assert_eq!(check::run(&replica).expect("a negative batch"), 1);
+
+    for corrupt in [
+        "UPDATE ProductBatch SET quantity = 7 WHERE id = 'batch-lost'",
+        "UPDATE Sale SET paidAmount = 5 WHERE id = 'sale-lost'",
+        "UPDATE Purchase SET paidAmount = 5 WHERE id = 'purchase-lost'",
+    ] {
+        common::seed(&replica, |connection| connection.execute(corrupt, [])).expect(corrupt);
+        assert_eq!(check::run(&replica).expect(corrupt), 1, "{corrupt}");
+    }
+    assert_eq!(
+        mismatch_targets(&replica),
+        vec![(Some("batch-good".to_owned()), None, None)]
+    );
+    assert_eq!(count_rows(&replica, "DataIssue"), 1);
 }

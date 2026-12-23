@@ -265,15 +265,26 @@ impl State {
         }
     }
 
-    /// Only a faulty or altered change uses a batch ID twice, and it may be the one that stays. Its
-    /// starting stock is then not trusted to be below zero (Constitution V).
+    /// Only a faulty or altered change uses a batch ID twice, and it may be the one that stays. A
+    /// starting stock that its starting movements do not explain is then not trusted to be below zero
+    /// (Constitution V). One they do explain is kept, as a batch that was below zero at the upgrade is
+    /// (FR-030): which of the two changes is genuine cannot be told from the log (spec 13).
     pub(super) fn floor_reused_stock(&mut self) {
         for (table, id) in self.reuse.ignored_creates.keys() {
-            if *table == "ProductBatch" {
-                if let Some(quantity) = self.baselines.get_mut(id) {
-                    *quantity = (*quantity).max(0);
-                }
+            if *table != "ProductBatch" {
+                continue;
             }
+            let Some(quantity) = self.baselines.get_mut(id) else {
+                continue;
+            };
+            let explained = self
+                .movements
+                .iter()
+                .filter(|moved| !moved.counted && moved.movement.batch_id == *id)
+                .fold(0_i64, |sum, moved| {
+                    sum.saturating_add(moved.movement.change)
+                });
+            *quantity = (*quantity).max(explained.min(0));
         }
     }
 

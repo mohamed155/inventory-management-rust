@@ -68,8 +68,18 @@ Otherwise changing a due date would count as an item edit and conflict.
 `float_roundtrip` feature. Measured on 2,000,000 amounts: without the feature 232,274 came back changed; with it,
 0. SQLite's `json_object` is not used for values: it writes 0.1 + 0.2 as 0.3.
 
-**Rejected.** A binary format: smaller, but a new dependency and hard to inspect. Compression: a new
-dependency, not needed for the size target (R13).
+**Stored compressed.** `Change.payload` holds the zlib deflate (`flate2`) of the exact bytes. Without it a
+typical year's log was 111 MB, over the R13 limit. Exchange, comparisons and size limits use the uncompressed
+bytes, so the format does not change. Reading inflates to at most 64 MiB and refuses trailing bytes.
+
+A compressed payload cannot be searched, so the row also has `resolves`, set when the change is stored, from
+its parsed operations (not the text, which JSON may spell with escapes). A body this app cannot read counts as
+one that may resolve: the column is never updated, and a later app may read the body. The cost of a wrong 1 is
+speed only, but it lasts: once such a change is `ready`, every later replay on that database reads the whole
+log, as it does after one real resolution.
+
+**Rejected.** A binary format: smaller, but a new dependency and hard to inspect. A preset compression
+dictionary: smaller still (38 MB), but it would have to ship unchanged in every version.
 
 ## R3. Agreed order and delivery
 
@@ -211,6 +221,14 @@ replay starts there, so old movements out of date order create no shortage (FR-0
 a batch that is at −2. The insert trigger gets one exemption: mode `apply` and a matching negative baseline.
 Merging writes each final quantity once, so no batch passes below 0 on the way (FR-030).
 
+**Reused batch ids** ([contracts/change-format.md](./contracts/change-format.md) "Reused ids"). Where two
+changes create one batch id, the earlier stays, and it may be the forged one. So its starting quantity is raised
+to `min(0, sum of its starting movements)` when it is below that. A batch that was below zero at the upgrade has
+the records that explain it and keeps its value (FR-030). A forged quantity with no records becomes 0. A forger
+that also writes matching records can still make such a batch negative, as it can with a new batch id; which
+change is genuine cannot be told from the log, because the sender sets the clock, `start` and `seen`. That needs
+proof of origin (spec 13).
+
 ## R7. Payments
 
 **Decision.** Paid = applied payments in cents, plus the sub-cent remainder from the starting change, stored
@@ -301,7 +319,7 @@ model used is recorded in quickstart §5.
 
 | Limit | Value |
 |---|---|
-| Log growth per typical year, with its indexes | ≤ 80 MB (estimate 50 MB) |
+| Log growth per typical year, with its indexes | ≤ 80 MB (measured 51.6 MB, 48.8 MB after `VACUUM`) |
 | One change | 4 MiB |
 | One change set | 500 changes and 16 MiB |
 | Applying one change set on the phone | ≤ 1 s, so 10,000 changes (20 sets) take about 20 s |

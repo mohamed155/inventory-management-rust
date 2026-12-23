@@ -109,7 +109,8 @@ prices therefore get a `field` conflict on its price. Both purchases apply in fu
 1. `quantity` = baseline (or 0) + applied amounts of movements after it. For starting movements: their sum equals the
    baseline.
 2. `round(paidAmount × 100)` = sum of applied payment cents.
-3. No batch is below 0, except one whose baseline was, and it is never below that baseline.
+3. No batch is below 0, except one whose baseline was, and it is never below that baseline. The startup check does
+   not list a record whose inventory is missing (only old data holds one), because an issue belongs to an inventory.
 4. Every device's `seq` has no gaps among non-waiting changes.
 5. Incremental state = `rebuild_all` state.
 6. No surviving record refers to a deleted one.
@@ -132,4 +133,7 @@ longer exists is removed and leaves a local note. An unseen branch arriving afte
   is `rejected: a reused id`.
 - Upgrade: a row with a missing reference, directly or through another such row, gets no starting change and stays
   only in its own database. The counts go to `SyncDiagnostic` and the log.
-
+- Accepted limit: an upgraded device keeps a record its peers deleted while one of its left-out rows refers to it
+  (for example the batch and customer of an orphan sale). The device has received the delete, so its business data
+  differs from its peers' there. Later saves to such a record still work and converge. Only received changes can
+  cause this.

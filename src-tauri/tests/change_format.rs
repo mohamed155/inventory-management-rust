@@ -1813,6 +1813,234 @@ mod checks {
         assert_eq!(business(&connection), applied);
     }
 
+    // Only real starting data is exempt, not a change that says it is (T101).
+
+    /// The change, claiming to be data from before the upgrade after PEER's ordinary changes.
+    fn claims_start(made: Made) -> Made {
+        made.with(|e| {
+            e.start = true;
+            e.user = None;
+        })
+    }
+
+    #[test]
+    fn a_claimed_start_keeps_no_id_that_is_not_a_uuid() {
+        assert_rejected(vec![(
+            "id",
+            "a new id that is not a UUID",
+            claims_start(
+                newcomer()
+                    .body("/ops/0/id", json!("c9"))
+                    .with(|e| e.touches[0].1 = "c9".to_owned()),
+            ),
+        )]);
+    }
+
+    #[test]
+    fn a_claimed_start_keeps_no_movement_or_payment_date_that_cannot_be_read() {
+        assert_rejected(vec![
+            (
+                "movement date",
+                "a date that cannot be read",
+                claims_start(count_stock().body("/ops/0/createdAt", json!("soon"))),
+            ),
+            (
+                "payment date",
+                "a date that cannot be read",
+                claims_start(pay().body("/ops/0/createdAt", json!("soon"))),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_claimed_start_keeps_no_record_date_text_that_cannot_be_read() {
+        assert_rejected(vec![(
+            "date text",
+            "a wrong value",
+            claims_start(sale_again().body("/ops/0/fields/date", json!("not a date"))),
+        )]);
+    }
+
+    #[test]
+    fn a_claimed_start_keeps_no_record_date_number_that_cannot_be_read() {
+        assert_rejected(vec![(
+            "date number",
+            "a wrong value",
+            claims_start(sale_again().body("/ops/0/fields/date", json!(i64::MAX))),
+        )]);
+    }
+
+    #[test]
+    fn a_claimed_start_keeps_no_unknown_role() {
+        assert_rejected(vec![(
+            "role",
+            "a wrong value",
+            claims_start(
+                newcomer()
+                    .body(
+                        "/ops/0",
+                        create(
+                            "User",
+                            NEW,
+                            json!({"firstname": "E", "lastname": "V", "username": "eve",
+                                "password": "x", "role": "owner", "createdAt": DATE,
+                                "updatedAt": DATE}),
+                        ),
+                    )
+                    .with(|e| {
+                        e.touches =
+                            vec![Touch("User".to_owned(), NEW.to_owned(), "write".to_owned())];
+                    }),
+            ),
+        )]);
+    }
+
+    #[test]
+    fn a_claimed_start_cannot_sell_to_a_customer_of_another_inventory() {
+        assert_rejected(vec![(
+            "customer",
+            "a record of another inventory",
+            claims_start(
+                sale_again()
+                    .body("/ops/0/fields/customerId", json!(CUSTOMER2))
+                    .with(|e| {
+                        for touch in &mut e.touches {
+                            if touch.1 == CUSTOMER {
+                                touch.1 = CUSTOMER2.to_owned();
+                            }
+                        }
+                    }),
+            ),
+        )]);
+    }
+
+    #[test]
+    fn a_claimed_start_cannot_sell_stock_of_another_inventory() {
+        let (sale, batch) = (NEW, NEW3);
+        let new_line = "aaaaaaaa-0000-4000-8000-0000000000f3";
+        let taken = "aaaaaaaa-0000-4000-8000-0000000000f4";
+        let mut out = sale_movement(taken, -1, "sale", sale);
+        out["batchId"] = json!(batch);
+        let made = Made::new(PEER, 3, LATER + 2)
+            .op(create(
+                "Product",
+                NEW2,
+                json!({"name": "Oil", "description": null, "unitPrice": 1,
+                    "inventoryId": SHOP2, "createdAt": DATE, "updatedAt": DATE,
+                    "isExpirable": 0}),
+            ))
+            .op(create(
+                "ProductBatch",
+                batch,
+                json!({"productId": NEW2, "productionDate": null, "expirationDate": null,
+                    "createdAt": DATE}),
+            ))
+            .op(create("Sale", sale, sale_fields(CUSTOMER, "default")))
+            .op(json!({"op": "items", "type": "Sale", "id": sale,
+                "lines": [{"id": new_line, "productId": NEW2, "batchId": batch,
+                    "quantity": 1, "unitPrice": 1}],
+                "movements": [out], "replaces": []}))
+            .touch("Product", NEW2, "write")
+            .touch("Product", NEW2, "child")
+            .touch("Product", NEW2, "refer")
+            .touch("ProductBatch", batch, "write")
+            .touch("ProductBatch", batch, "child")
+            .touch("ProductBatch", batch, "refer")
+            .touch("Inventory", SHOP2, "child")
+            .touch("Inventory", "default", "child")
+            .touch("Sale", sale, "write")
+            .touch("Customer", CUSTOMER, "refer")
+            .touch("User", USER, "refer");
+        assert_rejected(vec![(
+            "line",
+            "a record of another inventory",
+            claims_start(made),
+        )]);
+    }
+
+    #[test]
+    fn a_claimed_start_cannot_add_stock_by_selling_a_quantity_below_zero() {
+        assert_rejected(vec![
+            (
+                "below zero",
+                "a quantity out of range",
+                claims_start(
+                    sale_again()
+                        .body("/ops/1/lines/0/quantity", json!(-2))
+                        .body("/ops/1/movements/0/change", json!(2)),
+                ),
+            ),
+            (
+                "zero",
+                "a quantity out of range",
+                claims_start(
+                    sale_again()
+                        .body("/ops/1/lines/0/quantity", json!(0))
+                        .body("/ops/1/movements", json!([])),
+                ),
+            ),
+        ]);
+    }
+
+    #[test]
+    fn a_claimed_start_cannot_set_a_paid_remainder() {
+        assert_rejected(vec![(
+            "paid remainder",
+            "an unknown field",
+            claims_start(sale_again().body("/ops/0/fields/paidRemainder", json!(0.001))),
+        )]);
+    }
+
+    #[test]
+    fn a_first_change_that_had_seen_another_device_is_not_starting_data() {
+        let connection = shop();
+        let forged = claims_start(newcomer().body("/ops/0/id", json!("c9")).with(|e| {
+            e.device = OTHER.to_owned();
+            e.seq = 1;
+            e.touches[0].1 = "c9".to_owned();
+        }))
+        .seen(PEER, 2);
+
+        let report = take(&connection, &[&forged]);
+
+        assert_eq!((report.applied, report.rejected), (0, 1));
+    }
+
+    /// A later part of a split upgrade: a sale of old data whose customer and stock are of another
+    /// inventory.
+    #[test]
+    fn a_later_part_of_an_upgrade_keeps_references_to_another_inventory() {
+        let connection = memory();
+        let mut fields = sale_fields("old-c2", "old-shop2");
+        fields["userId"] = json!("old-user");
+        let part = claims_start(Made::new(PEER, 2, LATER + 1))
+            .op(create(
+                "Inventory",
+                "old-shop2",
+                json!({"name": "Old", "createdAt": DATE, "updatedAt": DATE, "currency": "EGP"}),
+            ))
+            .op(create("Customer", "old-c2", person("Far", "default")))
+            .op(create("Sale", "old-sale2", fields))
+            .op(
+                json!({"op": "items", "type": "Sale", "id": "old-sale2", "lines": [
+                {"id": "old-line2", "productId": "old-product", "batchId": "old-batch",
+                    "quantity": 1, "unitPrice": 2}], "movements": [], "replaces": []}),
+            )
+            .touch("Inventory", "old-shop2", "write")
+            .touch("Inventory", "old-shop2", "child")
+            .touch("Inventory", "default", "child")
+            .touch("Customer", "old-c2", "write")
+            .touch("Customer", "old-c2", "refer")
+            .touch("Sale", "old-sale2", "write")
+            .touch("User", "old-user", "refer")
+            .touch("Product", "old-product", "refer")
+            .touch("ProductBatch", "old-batch", "refer");
+
+        let report = take(&connection, &[&old_shop(), &part]);
+
+        assert_eq!((report.applied, report.rejected), (2, 0));
+    }
+
     // Version 1 checks of business rules (T085).
 
     /// PEER#3: a resolution that edits the sale of two down to `quantity`, giving back `back`.

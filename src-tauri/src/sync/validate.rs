@@ -708,9 +708,10 @@ impl Validator {
     fn check_body(&mut self, connection: &Connection, past: &Past<'_>) -> Check {
         let envelope = past.envelope;
         ensure(envelope.user.is_some() || envelope.start, "no user")?;
-        // `start` is only a claim, and the currency handover makes it later too (research R12). Stock
-        // without movements is for an upgrade's own changes: its device's first, which saw no other
-        // device, so they reach only what that device's starting data holds.
+        // `start` is only a claim, and the currency handover makes it later too (research R12), so it
+        // exempts no more than the missing user. The exemptions for old data are for an upgrade's own
+        // changes: its device's first, which saw no other device, so they reach only what that
+        // device's starting data holds.
         let starting = envelope.start
             && envelope.seen.is_empty()
             && self.leads(connection, &envelope.device, envelope.seq)?;
@@ -753,7 +754,7 @@ struct Body<'a, 'p> {
     validator: &'a mut Validator,
     connection: &'a Connection,
     past: &'a Past<'p>,
-    /// Whether this is one of its device's starting changes.
+    /// Whether this is one of its device's leading starting changes, the only ones exempt for old data.
     starting: bool,
     /// Every record the change creates. A field may refer to one that a later operation creates.
     own: Summary,
@@ -767,10 +768,6 @@ struct Body<'a, 'p> {
 }
 
 impl Body<'_, '_> {
-    fn start(&self) -> bool {
-        self.past.envelope.start
-    }
-
     fn collect_creates(&mut self, operation: &Operation) {
         if matches!(operation, Operation::Create { .. }) {
             self.own.add(operation.clone());
@@ -834,7 +831,7 @@ impl Body<'_, '_> {
     /// The id of a new record, movement, payment or line.
     fn new_id(&self, id: &str) -> Check {
         self.old_id(id)?;
-        ensure(self.start() || is_uuid(id), "a new id that is not a UUID")
+        ensure(self.starting || is_uuid(id), "a new id that is not a UUID")
     }
 
     fn old_id(&self, id: &str) -> Check {
@@ -844,13 +841,13 @@ impl Body<'_, '_> {
         )
     }
 
-    /// A date. A starting change keeps a date text of the old data that cannot be read.
+    /// A date. A leading starting change keeps a date text of the old data that cannot be read.
     fn date(&self, text: &str) -> Check {
-        ensure(self.start() || is_date(text), "a date that cannot be read")
+        ensure(self.starting || is_date(text), "a date that cannot be read")
     }
 
     fn value(&self, kind: Kind, nullable: bool, value: &Json) -> Check {
-        let start = self.start();
+        let start = self.starting;
         let valid = match (kind, value) {
             (_, Json::Null) => nullable,
             (Kind::Text | Kind::Ref(_), value) => value.is_string(),
@@ -878,7 +875,7 @@ impl Body<'_, '_> {
         self.old_id(id)?;
         let key = (target, id.clone());
         self.known(&key)?;
-        if matches!(target, "Customer" | "Provider") && !self.start() {
+        if matches!(target, "Customer" | "Provider") && !self.starting {
             if let Some(inventory) = inventory {
                 ensure(
                     self.inventory_of(key)? == inventory,
@@ -919,7 +916,10 @@ impl Body<'_, '_> {
                 self.returns(&key, &delete.movements)
             }
             Operation::Baseline(baseline) => {
-                ensure(self.start(), "a baseline outside a starting change")?;
+                ensure(
+                    self.past.envelope.start,
+                    "a baseline outside a starting change",
+                )?;
                 ensure(
                     self.past.envelope.seen.is_empty(),
                     "a starting change that had seen others",
@@ -1008,7 +1008,7 @@ impl Body<'_, '_> {
             if schema.iter().all(|field| field.0 != column) {
                 ensure(
                     column == PAID_REMAINDER
-                        && self.start()
+                        && self.starting
                         && matches!(kind, "Sale" | "Purchase")
                         && value.is_number(),
                     "an unknown field",
@@ -1283,11 +1283,11 @@ impl Body<'_, '_> {
             }
             ensure(
                 // A line of nothing can come from before the upgrade.
-                in_range(line.quantity) && (self.start() || line.quantity > 0),
+                in_range(line.quantity) && (self.starting || line.quantity > 0),
                 "a quantity out of range",
             )?;
             // Old lines may name what another inventory holds; new ones may not.
-            if !self.start() && !old_batches.contains(line.batch_id.as_str()) {
+            if !self.starting && !old_batches.contains(line.batch_id.as_str()) {
                 ensure(
                     self.inventory_of(product)? == inventory
                         && self.inventory_of(batch)? == inventory,

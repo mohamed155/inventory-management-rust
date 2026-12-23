@@ -286,7 +286,7 @@ fn create_and_update_enforce_trimmed_phone_uniqueness_per_inventory() {
     assert_eq!(other_inventory.phone.as_deref(), Some(other_phone.as_str()));
     assert!(!other_id.is_empty());
     common::seed(&connection, |connection| connection.execute(
-            "INSERT INTO Provider (id, name, phone, inventoryId, createdAt, updatedAt) VALUES ('same-phone-provider', 'Same phone', ?, 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
+            "INSERT INTO Provider (id, name, phone, inventoryId, createdAt, updatedAt) VALUES ('5eed0000-0000-4000-8000-000000000002', 'Same phone', ?, 'default', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)",
             [&existing_phone],
         ))
         .unwrap();

@@ -612,6 +612,66 @@ fn row_payments_above_the_total() {
         .all(|part| part.role != "held"));
 }
 
+/// Two amounts that each leave the sale paid at least 0, and together take it below (story 4). The
+/// app's own payments are above 0 and concurrent corrections fork, so the second amount is written by
+/// hand: a payment change of another device, made an old payment of -1.
+#[test]
+fn row_payments_below_zero() {
+    let ([a, b], shop, _) = shared::<2>();
+    let sale = shared_sale(&a, &b, &shop, 3);
+    let unpaid = SaleInput {
+        paid_amount: 0.0,
+        ..sale_input(&shop, 3)
+    };
+    save_sale(&a, &sale, unpaid);
+    tick();
+    let before = b.lines();
+    sale_write::update_payment(
+        &b,
+        &sale,
+        &SalePaymentInput {
+            user_id: shop.user.clone(),
+            amount: 1.0,
+            pay_due_date: DUE_DATE.to_owned(),
+        },
+    )
+    .unwrap();
+    let altered: Vec<Vec<u8>> = b
+        .lines()
+        .into_iter()
+        .filter(|line| !before.contains(line))
+        .map(|line| {
+            let mut change = envelope(&line);
+            let payment = change["body"]["ops"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|op| op["op"] == "payment")
+                .unwrap();
+            payment["cents"] = json!(-100);
+            payment["kind"] = json!("before_upgrade");
+            serde_json::to_vec(&change).unwrap()
+        })
+        .collect();
+    let c = Replica::new_install();
+    c.pull(&a);
+
+    assert_eq!(a.receive_lines(&b, &altered).applied, 1);
+    assert_eq!(c.receive_lines(&b, &altered).applied, 1);
+
+    assert_converged(&[&a, &c]);
+    for replica in [&a, &c] {
+        assert_eq!(replica.value::<f64>("Sale", &sale, "paidAmount"), -1.0);
+        assert_eq!(replica.count("Payment"), 3);
+    }
+    let id = the_conflict(&[&a, &c], "payment_range");
+    assert!(conflict(&a, &id)
+        .unwrap()
+        .parts
+        .iter()
+        .all(|part| part.role != "held"));
+}
+
 #[test]
 fn row_delete_and_addition() {
     let ([a, b], shop, _) = shared::<2>();
