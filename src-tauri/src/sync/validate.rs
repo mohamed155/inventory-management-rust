@@ -508,7 +508,9 @@ fn follows_money(operation: &Operation) -> bool {
             money(record_type)
         }
         Operation::Items(_) | Operation::Payment(_) => true,
-        _ => false,
+        // Replay opens a resolution and follows what it holds.
+        Operation::Resolve(resolve) => resolve.ops.iter().any(follows_money),
+        Operation::Movement(_) | Operation::Delete(_) | Operation::Baseline(_) => false,
     }
 }
 

@@ -1524,7 +1524,22 @@ mod checks {
     /// Replay reads a claimed `start` when it follows old money, so a received one is refused.
     #[test]
     fn a_later_change_claiming_start_holds_no_money() {
-        for (name, made) in [("a payment", pay()), ("an edit of a sale", edit_sale())] {
+        // Replay opens a resolution, so what it holds counts too.
+        let resolved = |made: Made| {
+            let operations = made.0.body["ops"].clone();
+            let mut wrapped = made.body(
+                "/ops",
+                json!([{"op": "resolve", "conflictId": "c", "settles": [], "ops": []}]),
+            );
+            wrapped.0.body["ops"][0]["ops"] = operations;
+            wrapped
+        };
+        for (name, made) in [
+            ("a payment", pay()),
+            ("an edit of a sale", edit_sale()),
+            ("a resolved payment", resolved(pay())),
+            ("a resolved edit of a sale", resolved(edit_sale())),
+        ] {
             let claimed = made.with(|e| {
                 e.start = true;
                 e.user = None;
