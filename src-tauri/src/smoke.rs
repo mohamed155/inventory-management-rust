@@ -82,13 +82,14 @@ pub fn run(db_path: &Path) -> Result<SmokeReport, SmokeError> {
                 password: "smoke-test-password".to_owned(),
                 role: Some("admin".to_owned()),
             },
+            None,
         ),
         "create_user",
     )?;
     steps.push("create_user".to_owned());
 
     let inventory = step(
-        inventories::repo::create(&connection, "Smoke inventory"),
+        inventories::repo::create(&connection, "Smoke inventory", None, &user.id),
         "create_inventory",
     )?;
     steps.push("create_inventory".to_owned());
@@ -101,6 +102,7 @@ pub fn run(db_path: &Path) -> Result<SmokeReport, SmokeError> {
                 phone: None,
                 address: None,
             },
+            &user.id,
         ),
         "create_provider",
     )?;
@@ -115,6 +117,7 @@ pub fn run(db_path: &Path) -> Result<SmokeReport, SmokeError> {
                 phone: None,
                 address: None,
             },
+            &user.id,
         ),
         "create_customer",
     )?;
@@ -319,6 +322,279 @@ pub fn run(db_path: &Path) -> Result<SmokeReport, SmokeError> {
     })
 }
 
+/// Spec 011 SC-005: how long a phone takes to apply many received changes, one set at a time, and
+/// whether a read command answers between the sets. Never in release builds.
+#[cfg(feature = "sync-testing")]
+pub mod benchmark {
+    use std::fs;
+    use std::path::Path;
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use chrono::{SecondsFormat, Utc};
+    use rusqlite::Connection;
+
+    use super::{database, fail, step, SmokeError};
+    use crate::customers::{self, CustomerInput};
+    use crate::db::Db;
+    use crate::inventories;
+    use crate::providers::{self, ProviderInput};
+    use crate::purchases::{self, PurchaseInput, PurchaseLineInput};
+    use crate::sales::{self, SaleInput, SaleLineInput, SalePaymentInput};
+    use crate::sync::receive::{missing_for, receive, Summary};
+    use crate::users;
+    use crate::users::repo::NewUser;
+
+    /// The sales are spread over this many products, as a shop's are.
+    const PRODUCTS: usize = 100;
+
+    /// Longer than any read should wait; past it the benchmark gives up.
+    const READ_LIMIT: Duration = Duration::from_secs(60);
+
+    #[derive(Clone, Debug)]
+    pub struct BenchmarkReport {
+        pub changes: usize,
+        pub sets: usize,
+        pub total: Duration,
+        pub longest_set: Duration,
+        /// From asking while a set was being applied to the answer.
+        pub longest_read: Duration,
+        pub reads: usize,
+    }
+
+    fn changes_in(connection: &Connection) -> Result<usize, SmokeError> {
+        let count = step(
+            connection.query_row("SELECT count(*) FROM \"Change\"", [], |row| {
+                row.get::<_, i64>(0)
+            }),
+            "count_changes",
+        )?;
+        step(usize::try_from(count), "count_changes")
+    }
+
+    /// Makes `changes` changes with the app's own save functions: a sale, a payment on it and a new
+    /// customer in turn, which is the mix that costs a receiver the most per change.
+    fn make_changes(connection: &Connection, changes: usize) -> Result<(), SmokeError> {
+        let timestamp = Utc::now().to_rfc3339_opts(SecondsFormat::Millis, true);
+        let user = step(
+            users::repo::create(
+                connection,
+                NewUser {
+                    firstname: "Benchmark".to_owned(),
+                    lastname: "Run".to_owned(),
+                    username: "benchmark".to_owned(),
+                    password: "benchmark-password".to_owned(),
+                    role: Some("admin".to_owned()),
+                },
+                None,
+            ),
+            "create_user",
+        )?;
+        let inventory = step(
+            inventories::repo::create(connection, "Benchmark", None, &user.id),
+            "create_inventory",
+        )?;
+        let provider = step(
+            providers::repo::create(
+                connection,
+                &inventory.id,
+                &ProviderInput {
+                    name: "Benchmark".to_owned(),
+                    phone: None,
+                    address: None,
+                },
+                &user.id,
+            ),
+            "create_provider",
+        )?;
+        let purchase = step(
+            purchases::write::create(
+                connection,
+                &inventory.id,
+                &PurchaseInput {
+                    user_id: user.id.clone(),
+                    paid_amount: 0.0,
+                    discount: Some(0.0),
+                    date: timestamp.clone(),
+                    pay_due_date: timestamp.clone(),
+                    provider_id: Some(provider.id),
+                    provider_name: None,
+                    provider_phone: None,
+                    provider_address: None,
+                    products: (0..PRODUCTS)
+                        .map(|number| PurchaseLineInput {
+                            id: None,
+                            name: Some(format!("Benchmark {number}")),
+                            is_expirable: Some(false),
+                            quantity: 10_000,
+                            unit_price: 1.0,
+                            production_date: None,
+                            expiration_date: None,
+                        })
+                        .collect(),
+                },
+            ),
+            "create_purchase",
+        )?;
+        let product_ids = step(
+            connection
+                .prepare("SELECT productId FROM PurchaseItem WHERE purchaseId = ?1 ORDER BY rowid")
+                .and_then(|mut statement| {
+                    statement
+                        .query_map([&purchase.id], |row| row.get::<_, String>(0))?
+                        .collect::<rusqlite::Result<Vec<_>>>()
+                }),
+            "find_product",
+        )?;
+        let mut products = product_ids.iter().cycle();
+
+        let mut made = changes_in(connection)?;
+        let mut customer_id: Option<String> = None;
+        let mut sale_id: Option<String> = None;
+        while made < changes {
+            if let Some(sale) = sale_id.take() {
+                step(
+                    sales::write::update_payment(
+                        connection,
+                        &sale,
+                        &SalePaymentInput {
+                            user_id: user.id.clone(),
+                            amount: 1.0,
+                            pay_due_date: timestamp.clone(),
+                        },
+                    ),
+                    "record_payment",
+                )?;
+            } else if let Some(customer) = customer_id.take() {
+                let product_id = products.next().ok_or_else(|| fail("find_product"))?;
+                let sale = step(
+                    sales::write::create(
+                        connection,
+                        &inventory.id,
+                        &SaleInput {
+                            user_id: user.id.clone(),
+                            paid_amount: 0.0,
+                            discount: Some(0.0),
+                            date: timestamp.clone(),
+                            pay_due_date: timestamp.clone(),
+                            customer_id: Some(customer),
+                            customer_firstname: None,
+                            customer_lastname: None,
+                            customer_phone: None,
+                            customer_address: None,
+                            products: vec![SaleLineInput {
+                                id: product_id.clone(),
+                                quantity: 1,
+                                unit_price: 2.0,
+                            }],
+                        },
+                    ),
+                    "create_sale",
+                )?;
+                sale_id = Some(sale.id);
+            } else {
+                let customer = step(
+                    customers::repo::create(
+                        connection,
+                        &inventory.id,
+                        &CustomerInput {
+                            firstname: "Benchmark".to_owned(),
+                            lastname: made.to_string(),
+                            phone: None,
+                            address: None,
+                        },
+                        &user.id,
+                    ),
+                    "create_customer",
+                )?;
+                customer_id = Some(customer.id);
+            }
+            made += 1;
+        }
+        Ok(())
+    }
+
+    /// Makes `changes` changes in one new database in `directory`, then receives them all into another.
+    /// A second thread asks for a read while each set is being applied, and the next set starts only
+    /// after its answer.
+    pub fn run(directory: &Path, changes: usize) -> Result<BenchmarkReport, SmokeError> {
+        step(fs::create_dir_all(directory), "create_database")?;
+        for name in ["source.db", "target.db"] {
+            for suffix in ["", "-wal", "-shm"] {
+                match fs::remove_file(directory.join(format!("{name}{suffix}"))) {
+                    Ok(()) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(_) => return Err(fail("prepare_scratch_database")),
+                }
+            }
+        }
+        let (made, sets) = {
+            let source = database(&directory.join("source.db"))?;
+            let connection = source.0.lock().map_err(|_| fail("lock_database"))?;
+            make_changes(&connection, changes)?;
+            (
+                changes_in(&connection)?,
+                step(
+                    missing_for(&connection, &Summary::default()),
+                    "collect_changes",
+                )?,
+            )
+        };
+        let target = database(&directory.join("target.db"))?;
+        apply(&target, made, &sets)
+    }
+
+    fn apply(target: &Db, changes: usize, sets: &[Vec<u8>]) -> Result<BenchmarkReport, SmokeError> {
+        let mut report = BenchmarkReport {
+            changes,
+            sets: sets.len(),
+            total: Duration::ZERO,
+            longest_set: Duration::ZERO,
+            longest_read: Duration::ZERO,
+            reads: 0,
+        };
+        let (ask, asked) = mpsc::channel::<Instant>();
+        let (answer, answered) = mpsc::channel::<Option<Duration>>();
+        thread::scope(|scope| {
+            scope.spawn(move || {
+                for since in asked {
+                    // What a screen does: wait for the connection, then read.
+                    let read = target
+                        .0
+                        .lock()
+                        .ok()
+                        .and_then(|connection| inventories::repo::get_all(&connection).ok());
+                    if answer.send(read.map(|_| since.elapsed())).is_err() {
+                        break;
+                    }
+                }
+            });
+            // Moved in, so the reader stops when this closure returns.
+            let ask = ask;
+            let started = Instant::now();
+            for set in sets {
+                let set_started = Instant::now();
+                {
+                    let connection = target.0.lock().map_err(|_| fail("lock_database"))?;
+                    step(ask.send(Instant::now()), "read_between_sets")?;
+                    let applied = step(receive(&connection, set), "receive_changes")?;
+                    if applied.rejected + applied.waiting + applied.needs_update > 0 {
+                        return Err(fail("receive_changes"));
+                    }
+                }
+                report.longest_set = report.longest_set.max(set_started.elapsed());
+                let read = step(answered.recv_timeout(READ_LIMIT), "read_between_sets")?
+                    .ok_or_else(|| fail("read_between_sets"))?;
+                report.longest_read = report.longest_read.max(read);
+                report.reads += 1;
+            }
+            report.total = started.elapsed();
+            Ok(report)
+        })
+    }
+}
+
 fn format_offset(offset_seconds: i32) -> String {
     let sign = if offset_seconds < 0 { '-' } else { '+' };
     let absolute_minutes = offset_seconds.unsigned_abs() / 60;
@@ -329,9 +605,41 @@ fn format_offset(offset_seconds: i32) -> String {
     )
 }
 
+/// Spec 011 SC-005: with `mobile-smoke` and `sync-testing`, also applies 10,000 received changes, on a
+/// thread of its own so the app starts meanwhile, and writes the times to `sync-benchmark.log`.
+#[cfg(all(mobile, feature = "mobile-smoke", feature = "sync-testing"))]
+fn run_benchmark_on_startup(app: &tauri::AppHandle) {
+    let Ok(cache) = app.path().app_cache_dir() else {
+        eprintln!("SYNC BENCH FAIL cache_directory");
+        return;
+    };
+    let spawned = std::thread::Builder::new()
+        .name("sync-benchmark".to_owned())
+        .spawn(move || {
+            let line = match benchmark::run(&cache.join("sync-benchmark"), 10_000) {
+                Ok(report) => format!(
+                    "SYNC BENCH DONE changes={} sets={} total_ms={} longest_set_ms={} longest_read_ms={}",
+                    report.changes,
+                    report.sets,
+                    report.total.as_millis(),
+                    report.longest_set.as_millis(),
+                    report.longest_read.as_millis(),
+                ),
+                Err(error) => format!("SYNC BENCH FAIL {}", error.step),
+            };
+            eprintln!("{line}");
+            let _ = fs::write(cache.join("sync-benchmark.log"), line);
+        });
+    if spawned.is_err() {
+        eprintln!("SYNC BENCH FAIL thread");
+    }
+}
+
 /// Runs the mobile-only startup smoke scenario against a cache-local scratch database.
 #[cfg(all(mobile, feature = "mobile-smoke"))]
 pub fn run_on_startup(app: &tauri::AppHandle) {
+    #[cfg(feature = "sync-testing")]
+    run_benchmark_on_startup(app);
     let outcome = (|| {
         let cache = app
             .path()
@@ -376,3 +684,23 @@ pub fn run_on_startup(app: &tauri::AppHandle) {
 
 #[cfg(not(all(mobile, feature = "mobile-smoke")))]
 pub fn run_on_startup(_app: &tauri::AppHandle) {}
+
+#[cfg(all(test, feature = "sync-testing"))]
+mod tests {
+    #[test]
+    fn received_changes_apply_set_by_set_with_a_read_answered_after_each() -> Result<(), String> {
+        let directory =
+            std::env::temp_dir().join(format!("im-benchmark-test-{}", uuid::Uuid::new_v4()));
+
+        let report = super::benchmark::run(&directory, 600);
+        let removed = std::fs::remove_dir_all(&directory);
+
+        let report = report.map_err(|error| error.to_string())?;
+        removed.map_err(|error| error.to_string())?;
+        assert_eq!(report.changes, 600);
+        // 500 changes fill one set.
+        assert_eq!(report.sets, 2);
+        assert_eq!(report.reads, report.sets);
+        Ok(())
+    }
+}

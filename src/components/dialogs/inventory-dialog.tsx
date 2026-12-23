@@ -28,10 +28,12 @@ import {
   FieldLabel,
 } from '@/components/ui/field.tsx';
 import { ArithmeticInput } from '@/components/ui/arithmetic-input.tsx';
+import { RecordChangedNotice } from '@/components/record-changed-notice.tsx';
+import { mergeIntoForm, useRecordChanged } from '@/hooks/use-record-changed.ts';
 import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
 import { Input } from '@/components/ui/input.tsx';
 import { useConfirm } from '@/context/confirm-context.tsx';
-import { getAllProducts } from '@/services/products.ts';
+import { getAllProductBatches, getAllProducts } from '@/services/products.ts';
 import type {
   Product,
   ProductBatch,
@@ -39,6 +41,18 @@ import type {
 
 const nextTenYears = new Date();
 nextTenYears.setFullYear(nextTenYears.getFullYear() + 10);
+
+const toValues = (status: 'new' | 'add', product?: Partial<Product & ProductBatch>) => ({
+  productId: product ? product.productId : status === 'add' ? '' : undefined,
+  name: product ? product.name : status === 'new' ? '' : undefined,
+  description: product ? product.description || undefined : status === 'new' ? '' : undefined,
+  unitPrice: product ? (product.unitPrice ?? 0) : 0,
+  quantity: product ? product.quantity : 0,
+  isExpirable: product ? (product.isExpirable ?? true) : true,
+  productionDate: product ? (product.productionDate ?? undefined) : undefined,
+  expirationDate: product ? (product.expirationDate ?? undefined) : undefined,
+  note: '',
+});
 
 function InventoryDialog({
   product,
@@ -126,56 +140,54 @@ function InventoryDialog({
     } else {
       form.unregister(['name', 'description']);
     }
-    form.reset({
-      productId: product
-        ? product.productId
-        : status === 'add'
-          ? ''
-          : undefined,
-      name: product ? product.name : status === 'new' ? '' : undefined,
-      description: product
-        ? product.description || undefined
-        : status === 'new'
-          ? ''
-          : undefined,
-      unitPrice: product ? (product.unitPrice ?? 0) : 0,
-      quantity: product ? product.quantity : 0,
-      isExpirable: product ? (product.isExpirable ?? true) : true,
-      productionDate: product ? product.productionDate ?? undefined : undefined,
-      expirationDate: product ? product.expirationDate ?? undefined : undefined,
-      note: '',
-    });
+    form.reset(toValues(status, product));
   }, [status, form, product]);
+
+  const record = useRecordChanged<Partial<Product & ProductBatch>>({
+    records:
+      open && product?.id
+        ? [
+            { type: 'ProductBatch', id: product.id },
+            { type: 'Product', id: product.productId ?? '' },
+          ]
+        : null,
+    load: async () => {
+      const batches = await getAllProductBatches();
+      const batch = batches.find((one) => one.id === product?.id) as
+        | (ProductBatch & { product: Product })
+        | undefined;
+      if (!batch) return null;
+      const { name, description, unitPrice, isExpirable } = batch.product;
+      return { ...batch, name, description, unitPrice, isExpirable };
+    },
+    apply: (fresh) => mergeIntoForm(form, toValues(status, fresh)),
+  });
 
   const isExpirable = form.watch('isExpirable');
   // The note is asked for only when an existing batch's quantity is changed (story 1, AC6).
   const quantity = form.watch('quantity');
-  const quantityChanged = !!product && quantity !== product.quantity;
+  const quantityChanged = !!product && quantity !== form.formState.defaultValues?.quantity;
 
   const onSubmit = async () => {
-    if (onClose) {
-      const values = form.getValues();
-      const payload = {
-        ...values,
-        ...(values.isExpirable
-          ? {}
-          : { productionDate: undefined, expirationDate: undefined }),
-      };
-      if (product) {
-        const editConfirm = await confirm(
-          t('Are you sure to edit this record?'),
-        );
-        if (editConfirm) {
-          onClose({
-            ...payload,
-            productId: product?.productId,
-            id: product.id,
-          } as Partial<Product & ProductBatch>);
-        }
-      } else {
-        onClose(payload as Partial<Product & ProductBatch>);
-      }
+    if (!onClose) return;
+    if (product) {
+      if (!(await confirm(t('Are you sure to edit this record?')))) return;
+      // Asked after that confirmation, so a change that arrived meanwhile is not saved over.
+      if (!(await record.canSave()) || !(await form.trigger())) return;
     }
+    // Read last, after everything that could wait for a refresh.
+    const values = form.getValues();
+    const payload = {
+      ...values,
+      ...(values.isExpirable
+        ? {}
+        : { productionDate: undefined, expirationDate: undefined }),
+    };
+    onClose(
+      (product
+        ? { ...payload, productId: product.productId, id: product.id }
+        : payload) as Partial<Product & ProductBatch>,
+    );
   };
 
   const openChange = useUnsavedGuard(form, () => onClose?.());
@@ -202,6 +214,7 @@ function InventoryDialog({
               </TabsList>
             </Tabs>
           </Activity>
+          <RecordChangedNotice notice={record.notice} />
           <FieldGroup>
             <Activity mode={status === 'new' ? 'visible' : 'hidden'}>
               <Controller

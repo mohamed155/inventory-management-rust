@@ -19,7 +19,7 @@ use rusqlite::{params, Connection};
 
 const INVENTORY: &str = "inv-1";
 const PRODUCT: &str = "prod-1";
-const BATCH: &str = "batch-a";
+const BATCH: &str = "ba7c0000-0000-4000-8000-000000000001";
 const OWNER: &str = "owner";
 const CLERK: &str = "clerk";
 const NOW: &str = "2026-01-02T03:04:05.000+00:00";
@@ -43,11 +43,10 @@ fn database() -> (TempDirGuard, Connection) {
         .pragma_update(None, "foreign_keys", "ON")
         .expect("enable foreign keys");
     common::seed_dashboard_inventory(&connection, INVENTORY, "Main").expect("inventory");
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES (?1, 'Olga', 'Owner', ?1, 'fixture-only', 'admin', ?3, ?3), (?2, 'Carl', 'Clerk', ?2, 'fixture-only', 'user', ?3, ?3)",
             params![OWNER, CLERK, NOW],
-        )
+        ))
         .expect("users");
     common::seed_dashboard_product(&connection, PRODUCT, "Rice", INVENTORY, 2.0).expect("product");
     products::create(
@@ -242,7 +241,7 @@ fn story_4_has_issue_on_batch_rows_marks_only_the_batch_with_an_open_issue() {
         &connection,
         INVENTORY,
         &ProductBatchInput {
-            id: Some("batch-b".to_owned()),
+            id: Some("ba7c0000-0000-4000-8000-000000000002".to_owned()),
             product_id: Some(PRODUCT.to_owned()),
             name: None,
             description: None,

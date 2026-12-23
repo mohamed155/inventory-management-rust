@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Plus, Users, Truck } from 'lucide-react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
+import { useCurrency } from '@/hooks/use-currency.ts';
 import { Button } from '@/components/ui/button.tsx';
 import {
   Alert,
@@ -26,7 +27,7 @@ function Dashboard() {
   const navigate = useNavigate();
   const expiryWarningDays = useCurrentSettings((s) => s.expiryWarningDays);
   const lowStockThreshold = useCurrentSettings((s) => s.lowStockThreshold);
-  const currency = useCurrentSettings((s) => s.currency);
+  const currency = useCurrency();
   const dateFormat = useCurrentSettings((s) => s.dateFormat);
   // The days-left counts below are computed from the clock during render. Subscribing to the local day makes
   // the page render again when the phone resumes on a new day (FR-023), even if a refetch returns equal rows.

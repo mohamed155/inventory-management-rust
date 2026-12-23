@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 
-//! Spec 010 SC-001 on real databases. Ignored by default; the databases stay outside the repository
+//! Spec 010 SC-001 and spec 011 SC-007 on real databases. Ignored by default; the databases stay outside the repository
 //! (research R11). Run with:
 //!
 //!     IM_REAL_DB_DIR=~/im-real-dbs cargo test --manifest-path src-tauri/Cargo.toml \
@@ -10,6 +10,8 @@
 //! temporary folder; the folder itself is never opened or written.
 
 mod common;
+#[path = "common/rebuild.rs"]
+mod rebuild_check;
 
 use std::env;
 use std::fs;
@@ -70,6 +72,47 @@ fn table_count(connection: &Connection, table: &str) -> i64 {
         .expect("count rows")
 }
 
+/// Foreign-key violations as `(table, parent table, rows)`: names and counts only.
+fn orphan_counts(connection: &Connection) -> rusqlite::Result<Vec<(String, String, i64)>> {
+    connection
+        .prepare(
+            "SELECT \"table\", parent, COUNT(*) FROM pragma_foreign_key_check
+             GROUP BY \"table\", parent ORDER BY \"table\", parent",
+        )?
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)))?
+        .collect()
+}
+
+#[test]
+fn orphan_rows_are_counted_by_table_and_parent() {
+    let connection = Connection::open_in_memory().expect("database");
+    connection
+        .execute_batch(
+            "PRAGMA foreign_keys = OFF;
+             CREATE TABLE Parent (id TEXT PRIMARY KEY);
+             CREATE TABLE Child (id TEXT PRIMARY KEY, parentId TEXT REFERENCES Parent(id));
+             INSERT INTO Parent VALUES ('p');
+             INSERT INTO Child VALUES ('kept', 'p'), ('one', 'gone'), ('two', 'gone'), ('none', NULL);",
+        )
+        .expect("rows");
+
+    assert_eq!(
+        orphan_counts(&connection).expect("check"),
+        [("Child".to_owned(), "Parent".to_owned(), 2)]
+    );
+}
+
+/// A copy of a real database, removed however the test leaves it.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        if let Err(error) = fs::remove_dir_all(&self.0) {
+            eprintln!("could not remove {}: {error}", self.0.display());
+        }
+    }
+}
+
 #[test]
 #[ignore = "reads real databases from IM_REAL_DB_DIR; run with --ignored --nocapture"]
 fn real_databases_keep_every_figure_through_the_upgrade() {
@@ -95,14 +138,29 @@ fn real_databases_keep_every_figure_through_the_upgrade() {
             .to_string_lossy()
             .into_owned();
         println!("== {name}");
-        let directory = common::temp_dir().expect("temporary directory");
-        let path = copy_with_sidecars(&source, &directory);
+        // Declared before the connection, so it is removed after the database is closed.
+        let directory = Folder(common::temp_dir().expect("temporary directory"));
+        let path = copy_with_sidecars(&source, &directory.0);
         let connection = Connection::open(&path).expect("copy opens");
 
         let (prepared, prepare_time) = timed(|| {
             common::migrate_to_before_upgrade(&connection)
                 .and_then(|()| common::upgrade_figures(&connection))
         });
+        // Rows whose parent is gone. The upgrade keeps them, and the starting changes that hold
+        // them fail the checks a receiving device makes.
+        match orphan_counts(&connection) {
+            Ok(orphans) => {
+                println!(
+                    "  orphan rows: {}",
+                    orphans.iter().map(|row| row.2).sum::<i64>()
+                );
+                for (table, parent, count) in orphans {
+                    println!("    {table} without its {parent}: {count}");
+                }
+            }
+            Err(error) => println!("  orphan rows: {error}"),
+        }
         let before = match prepared {
             Ok(figures) => figures,
             Err(error) => {
@@ -144,13 +202,32 @@ fn real_databases_keep_every_figure_through_the_upgrade() {
         );
         println!("  open issues by kind: {:?}", count_by_kind(&connection));
 
+        // Spec 011 SC-007: a new install that receives every change ends with the same data.
+        let rebuild_directory = common::temp_dir().expect("temporary directory");
+        let (rebuilt, rebuild_time) =
+            timed(|| rebuild_check::rebuild_from_log(&connection, &rebuild_directory));
+        fs::remove_dir_all(rebuild_directory).expect("remove temporary directory");
+        println!("  rebuild from the log: {rebuild_time:?}");
+        let rebuilt_differs = match rebuilt {
+            Ok(lines) => {
+                println!("  rebuild differences: {}", lines.len());
+                for line in lines.iter().take(MAX_PRINTED_DIFFERENCES) {
+                    println!("    {line}");
+                }
+                !lines.is_empty()
+            }
+            Err(error) => {
+                println!("  rebuild from the log: {error}");
+                true
+            }
+        };
+
         common::assert_ledger_consistent(&connection)
             .unwrap_or_else(|error| panic!("{name}: ledger after upgrade: {error}"));
-        if !differences.is_empty() {
+        if !differences.is_empty() || rebuilt_differs {
             failed.push(name);
         }
         drop(connection);
-        fs::remove_dir_all(directory).expect("remove temporary directory");
     }
     assert!(
         failed.is_empty(),

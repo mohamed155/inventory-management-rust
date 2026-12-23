@@ -2,6 +2,7 @@
 import { QueryClientProvider } from '@tanstack/react-query';
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { inventoryKeys } from '@/services/inventory.ts';
 import InvoiceDialog from '@/components/dialogs/invoice-dialog.tsx';
 import { createAppQueryClient } from '@/lib/query-client.ts';
 import { stubBackend } from '../../setup/backend.ts';
@@ -41,6 +42,7 @@ describe('invoice status', () => {
   it('shows purchase totals and uses the returned paid status', async () => {
     stubBackend({ getAllPurchaseItems: vi.fn().mockResolvedValue({ success: true, data: [] }) });
     const queryClient = createAppQueryClient();
+    queryClient.setQueryData(inventoryKeys.all, []);
     const data = {
       id: 'purchase-1', type: 'purchase', ...dates, userId: 'user-1', providerId: 'provider-1',
       inventoryId: 'inventory-1', createdAt: dates.date, updatedAt: dates.date,
@@ -64,6 +66,7 @@ describe('invoice status', () => {
   it('shows sales totals and follows the returned status', async () => {
     stubBackend({ getAllSaleItems: vi.fn().mockResolvedValue({ success: true, data: [] }) });
     const queryClient = createAppQueryClient();
+    queryClient.setQueryData(inventoryKeys.all, []);
     const data = {
       id: 'sale-1', type: 'sale', ...dates, paidAmount: 9.999, remainingCost: 0.001,
       discount: 5, gross: 100, totalCost: 90, customerName: 'Customer',

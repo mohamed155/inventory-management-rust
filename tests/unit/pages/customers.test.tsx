@@ -21,6 +21,7 @@ import { BackendError, type BackendErrorCode } from '@/lib/backend-errors.ts';
 import type { Customer } from '../../../generated/prisma/browser.ts';
 import i18n from 'i18next';
 import '@/i18n/i18n.ts';
+import { useCurrentUserStore } from '@/store/user.store.ts';
 
 const customer = {
   id: 'customer-1',
@@ -34,8 +35,12 @@ const customer = {
 } as Customer;
 
 afterEach(cleanup);
+afterEach(() => {
+  useCurrentUserStore.setState({ currentUser: null });
+});
 beforeEach(async () => {
   vi.clearAllMocks();
+  useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
   await i18n.changeLanguage('en');
 });
 
@@ -71,7 +76,7 @@ describe('Customers delete handling', () => {
       () => Promise.reject(new BackendError(code)),
     );
 
-    await waitFor(() => expect(backend.deleteCustomer).toHaveBeenCalledWith(customer.id));
+    await waitFor(() => expect(backend.deleteCustomer).toHaveBeenCalledWith(customer.id, 'user-1'));
     await waitFor(() => expect(backend.getAllCustomersPaginated).toHaveBeenCalledTimes(2));
     expect(toast.error).toHaveBeenCalledWith(message);
     queryClient.clear();
@@ -82,7 +87,7 @@ describe('Customers delete handling', () => {
       () => Promise.resolve({ success: true, data: customer }),
     );
 
-    await waitFor(() => expect(backend.deleteCustomer).toHaveBeenCalledWith(customer.id));
+    await waitFor(() => expect(backend.deleteCustomer).toHaveBeenCalledWith(customer.id, 'user-1'));
     await waitFor(() => expect(backend.getAllCustomersPaginated).toHaveBeenCalledTimes(2));
     expect(toast.error).not.toHaveBeenCalled();
     queryClient.clear();

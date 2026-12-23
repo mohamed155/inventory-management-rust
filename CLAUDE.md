@@ -26,7 +26,14 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
   Only this module writes `StockMovement`, `Payment` and `DataIssue`, and no code sets
   `ProductBatch.quantity` or a paid amount directly: the database triggers keep those as sums of the
   records. `src-tauri/tests/single_writer.rs` fails if any other file breaks this rule, so new stock or
-  payment writes go through the ledger.
+  payment writes go through the ledger. The one exception is `src-tauri/src/sync/`, whose replay
+  stores the results of logged changes.
+- `src-tauri/src/sync/`: change log, merging and conflicts (spec 011). `transaction.rs`
+  (`LoggedTransaction`), `capture.rs` and `compose.rs` (captured rows to one change), `format.rs` and
+  `validate.rs` (change format and its checks), `clock.rs`, `actor.rs`, `identity.rs` (device and dataset
+  IDs), `start.rs` (starting changes of an upgraded database), `receive.rs` (exchange), `replay/`
+  (business data from the log), `conflicts.rs` (listing and resolving) and `diagnostics.rs`. No release
+  build can receive or resolve changes (`src-tauri/tests/sync_not_exposed.rs`).
 - `src-tauri/src/dashboard/`: read-only dashboard and report figures (`sql.rs` shared expressions,
   `figures.rs` SQL figures, `dates.rs` local-date figures, `commands.rs` IPC).
 - `src-tauri/src/reporting.rs` (Sentry, allowlist `before_send`), `updater.rs` (update state machine),
@@ -77,6 +84,34 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
   Never edit, switch or stash anything in `/Volumes/external/inventory-management` itself. Never push.
   In the worktree run `DATABASE_URL=file:<scratch>.db bun run db:generate` once before `bun run test`.
   `bun run lint` there is already broken at v2.2.1 (typescript-eslint does not support TS 7).
+
+## Change log and merging (spec 011)
+
+Formats and tables: `specs/011-change-log-merge/contracts/change-format.md` and `data-model.md`.
+
+- **`sync::LoggedTransaction` is the only way to write business data**: `begin(connection, actor)`,
+  write, `commit()`. One user action is one change. A write outside it fails with `UNLOGGED_WRITE`
+  (capture triggers), and `single_writer.rs` lists every place that may start a transaction.
+- **Later migrations**: the capture triggers also fire while migrations run. A migration that changes
+  business data must log it through a Rust step (it sets `SyncState.mode` to `apply` for those
+  statements, or startup fails with `DB_MIGRATION_FAILED`). One that rebuilds a table must create its
+  capture triggers again.
+- **Change format version 1 is frozen.** Stored and exchanged payloads are kept byte for byte, and every
+  device must reach the same result from them. A new or changed check, operation or field needs a new
+  body version `v`; never edit what version 1 accepts. The field lists, enum values and limits are
+  written out in `sync/validate.rs`, not read from the tables.
+- **`Change.payload` is stored compressed** (zlib). Read it with `Change::from_stored` or
+  `sync::format::stored_bytes` (both bounded), and set `resolves` on every insert. Exchange, comparisons
+  and size limits use the uncompressed bytes.
+- **`sync-testing`** (Cargo feature, never in a release build) gates the exchange example
+  `cargo run --manifest-path src-tauri/Cargo.toml --features sync-testing --example exchange_changes -- a.db b.db`,
+  the `DataChanged` sender (`receive_and_notify`) and the phone benchmark (which also needs
+  `mobile-smoke`). No other feature, workflow, `package.json` script or `tauri*.json` may enable it.
+- **Currency belongs to the inventory** (`Inventory.currency`), not to the device. Pages read it through
+  `useCurrency()`; "Reset settings" does not change it. An upgraded database takes the device's old
+  setting once, through `adopt_device_currency`.
+- A dialog that edits a stored record uses `src/hooks/use-record-changed.ts` and calls `canSave()`
+  before saving, so a received change is not overwritten without a warning.
 
 Only `src/lib/backend.ts` may import `@tauri-apps/api` or `src/lib/bindings.ts`.
 Treat `/Volumes/external/inventory-management` as read-only reference code and data.

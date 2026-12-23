@@ -45,7 +45,9 @@ use inventory_management::error::ErrorCode;
 use inventory_management::purchases::{
     self, PurchaseInput, PurchaseLineInput, PurchasePaymentInput,
 };
+use inventory_management::sync::format::stored_bytes;
 use rusqlite::{params, Connection, OptionalExtension};
+use serde_json::{json, Value};
 use std::sync::mpsc;
 use std::time::Duration;
 
@@ -319,12 +321,13 @@ fn create_inline_provider_normalizes_phone_and_inserts_purchase() {
 fn create_rejects_inline_provider_phone_conflict_without_mutations() {
     let (_path, db) = common::purchases_fixture().unwrap();
     let connection = db.0.lock().unwrap();
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE Provider SET phone = '01266666666' WHERE id = ?1",
             [PROVIDER_A],
         )
-        .unwrap();
+    })
+    .unwrap();
     let before = common::purchases_snapshot(&connection).unwrap();
     let error = purchases::write::create(
         &connection,
@@ -515,12 +518,13 @@ fn create_updates_existing_product_price_and_expirable_flag_when_sent() {
 fn create_leaves_existing_product_expirable_flag_unchanged_when_absent() {
     let (_path, db) = common::purchases_fixture().unwrap();
     let connection = db.0.lock().unwrap();
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE Product SET isExpirable = 0 WHERE id = ?1",
             [PRODUCT_MAIN],
         )
-        .unwrap();
+    })
+    .unwrap();
     purchases::write::create(
         &connection,
         INVENTORY_A,
@@ -981,12 +985,13 @@ fn update_allows_a_reduction_to_the_already_sold_floor() {
         Some(TEST_PRODUCTION_DATE),
         Some(TEST_EXPIRATION_DATE),
     );
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE ProductBatch SET quantity = 3 WHERE productId=?1 AND productionDate=?2 AND expirationDate=?3",
             params![PRODUCT_MAIN, TEST_PRODUCTION_STORAGE, TEST_EXPIRATION_STORAGE],
         )
-        .unwrap();
+    })
+    .unwrap();
     purchases::write::update_with_items(
         &connection,
         INVENTORY_A,
@@ -1030,12 +1035,13 @@ fn update_rejects_reduction_below_sold_floor_with_detail_and_rolls_back() {
         Some(TEST_PRODUCTION_DATE),
         Some(TEST_EXPIRATION_DATE),
     );
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE ProductBatch SET quantity = 3 WHERE productId=?1 AND productionDate=?2 AND expirationDate=?3",
             params![PRODUCT_MAIN, TEST_PRODUCTION_STORAGE, TEST_EXPIRATION_STORAGE],
         )
-        .unwrap();
+    })
+    .unwrap();
     let before = common::purchases_snapshot(&connection).unwrap();
     let error = purchases::write::update_with_items(
         &connection,
@@ -1074,12 +1080,13 @@ fn update_reports_the_reduction_floor_not_remaining_stock() {
         Some(TEST_PRODUCTION_DATE),
         Some(TEST_EXPIRATION_DATE),
     );
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE ProductBatch SET quantity = 30 WHERE productId=?1 AND productionDate=?2 AND expirationDate=?3",
             params![PRODUCT_MAIN, TEST_PRODUCTION_STORAGE, TEST_EXPIRATION_STORAGE],
         )
-        .unwrap();
+    })
+    .unwrap();
     let before = common::purchases_snapshot(&connection).unwrap();
     let error = purchases::write::update_with_items(
         &connection,
@@ -1118,12 +1125,13 @@ fn update_reduction_to_eight_leaves_one_unit_after_seven_were_sold() {
         Some(TEST_PRODUCTION_DATE),
         Some(TEST_EXPIRATION_DATE),
     );
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE ProductBatch SET quantity = 3 WHERE productId=?1 AND productionDate=?2 AND expirationDate=?3",
             params![PRODUCT_MAIN, TEST_PRODUCTION_STORAGE, TEST_EXPIRATION_STORAGE],
         )
-        .unwrap();
+    })
+    .unwrap();
     purchases::write::update_with_items(
         &connection,
         INVENTORY_A,
@@ -1393,12 +1401,13 @@ fn update_inline_provider_phone_conflict_rolls_back_everything() {
     let (_path, db) = common::purchases_fixture().unwrap();
     let connection = db.0.lock().unwrap();
     let purchase = seed_purchase(&connection, PRODUCT_MAIN, 10, None, None);
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE Provider SET phone='01266666666' WHERE id=?1",
             [PROVIDER_A],
         )
-        .unwrap();
+    })
+    .unwrap();
     let before = common::purchases_snapshot(&connection).unwrap();
     let error = purchases::write::update_with_items(
         &connection,
@@ -1438,20 +1447,15 @@ fn update_waits_for_concurrent_sale_and_checks_the_committed_batch_quantity() {
         sale_connection
             .busy_timeout(Duration::from_secs(5))
             .unwrap();
-        let transaction = rusqlite::Transaction::new_unchecked(
-            &sale_connection,
-            rusqlite::TransactionBehavior::Immediate,
-        )
-        .unwrap();
-        locked_tx.send(()).unwrap();
-        std::thread::sleep(Duration::from_millis(100));
-        transaction
-            .execute(
+        common::seed(&sale_connection, |transaction| {
+            locked_tx.send(()).unwrap();
+            std::thread::sleep(Duration::from_millis(100));
+            transaction.execute(
                 "UPDATE ProductBatch SET quantity=3 WHERE productId=?1 AND productionDate=?2 AND expirationDate=?3",
                 params![product_id, production_date, expiration_date],
             )
-            .unwrap();
-        transaction.commit().unwrap();
+        })
+        .unwrap();
     });
     locked_rx.recv().unwrap();
     purchases::write::update_with_items(
@@ -1488,7 +1492,7 @@ fn update_waits_for_concurrent_sale_and_checks_the_committed_batch_quantity() {
 }
 
 #[test]
-fn update_legacy_batch_key_creates_a_zero_quantity_text_match_batch_for_negative_delta() {
+fn update_legacy_batch_key_lowers_the_batch_the_line_already_uses() {
     let (_path, db) = common::purchases_fixture().unwrap();
     let connection = db.0.lock().unwrap();
     let before_count: i64 = connection
@@ -1501,6 +1505,14 @@ fn update_legacy_batch_key_creates_a_zero_quantity_text_match_batch_for_negative
             |row| row.get(0),
         )
         .unwrap();
+    let old_line_quantity: i32 = connection
+        .query_row(
+            "SELECT quantity FROM PurchaseItem WHERE purchaseId='purchases-a-028'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(old_line_quantity > 2, "the edit lowers the line");
     purchases::write::update_with_items(
         &connection,
         INVENTORY_A,
@@ -1532,7 +1544,7 @@ fn update_legacy_batch_key_creates_a_zero_quantity_text_match_batch_for_negative
         .unwrap();
     let new_quantity: i32 = connection
         .query_row(
-            "SELECT quantity FROM ProductBatch WHERE productId='purchases-product-legacy' AND productionDate='2026-06-10T23:00:00.000+00:00' AND expirationDate='2026-06-11T23:00:00.000+00:00'",
+            "SELECT quantity FROM ProductBatch WHERE id='purchases-batch-legacy'",
             [],
             |row| row.get(0),
         )
@@ -1544,10 +1556,12 @@ fn update_legacy_batch_key_creates_a_zero_quantity_text_match_batch_for_negative
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(after_count, before_count + 1);
+    // The batch's dates are stored as other text than the app writes. A new batch here would leave
+    // the units on the old one, with no movement for the lines' change (spec 011).
+    assert_eq!(after_count, before_count);
     assert_eq!(existing_quantity, 4);
-    assert_eq!(new_quantity, 0);
-    assert_ne!(item_batch, "purchases-batch-legacy");
+    assert_eq!(new_quantity, existing_quantity - (old_line_quantity - 2));
+    assert_eq!(item_batch, "purchases-batch-legacy");
 }
 
 // Spec 010 changed this test. It used to delete a batch that a purchase line still used (with
@@ -1572,9 +1586,10 @@ fn update_skips_a_removed_line_when_its_old_batch_no_longer_exists() {
             |row| row.get(0),
         )
         .unwrap();
-    let refused = connection
-        .execute("DELETE FROM ProductBatch WHERE id=?1", [&batch_id])
-        .unwrap_err();
+    let refused = common::seed(&connection, |connection| {
+        connection.execute("DELETE FROM ProductBatch WHERE id=?1", [&batch_id])
+    })
+    .unwrap_err();
     assert!(
         refused.to_string().contains("BATCH_IN_USE"),
         "the database refuses to delete a used batch: {refused}"
@@ -1988,12 +2003,13 @@ fn delete_rejects_when_shared_batch_stock_is_less_than_purchase_lines() {
             |row| row.get(0),
         )
         .unwrap();
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE ProductBatch SET quantity=8 WHERE id=?1",
             [&batch_id],
         )
-        .unwrap();
+    })
+    .unwrap();
     let before = common::purchases_snapshot(&connection).unwrap();
 
     let error = purchases::write::delete(&connection, &purchase.id, USER_A).unwrap_err();
@@ -2092,4 +2108,339 @@ fn delete_replays_golden_operation_delete_steps() {
             case.operation.purchase_ref
         );
     }
+}
+
+fn change_count(connection: &Connection) -> i64 {
+    connection
+        .query_row("SELECT count(*) FROM \"Change\"", [], |row| row.get(0))
+        .unwrap()
+}
+
+/// The user and operations of the newest change.
+fn last_change(connection: &Connection) -> (String, Vec<Value>) {
+    let payload: Vec<u8> = connection
+        .query_row(
+            "SELECT payload FROM \"Change\" ORDER BY id DESC LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let change: Value = serde_json::from_slice(&stored_bytes(&payload).unwrap()).unwrap();
+    (
+        change["user"]["id"].as_str().unwrap().to_owned(),
+        change["body"]["ops"].as_array().unwrap().clone(),
+    )
+}
+
+fn ops_named<'a>(ops: &'a [Value], name: &str) -> Vec<&'a Value> {
+    ops.iter().filter(|op| op["op"] == name).collect()
+}
+
+fn item_ids(connection: &Connection, purchase_id: &str) -> Vec<String> {
+    connection
+        .prepare("SELECT id FROM PurchaseItem WHERE purchaseId = ?1 ORDER BY id")
+        .unwrap()
+        .query_map([purchase_id], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .unwrap()
+}
+
+fn assert_nothing_pending(connection: &Connection) {
+    let clean: bool = connection
+        .query_row(
+            "SELECT mode = 'none' AND currentChange IS NULL AND NOT EXISTS(SELECT 1 FROM PendingOp) FROM SyncState",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(clean);
+}
+
+/// Two lines of the main product in different batches, 100.0 in total with 50.0 paid.
+fn logged_lines() -> Vec<PurchaseLineInput> {
+    vec![
+        line(
+            Some(PRODUCT_MAIN),
+            None,
+            None,
+            6,
+            10.0,
+            Some(TEST_PRODUCTION_DATE),
+            Some(TEST_EXPIRATION_DATE),
+        ),
+        line(Some(PRODUCT_MAIN), None, None, 4, 10.0, None, None),
+    ]
+}
+
+fn logged_input(paid_amount: f64, products: Vec<PurchaseLineInput>) -> PurchaseInput {
+    purchase_input(
+        Some(PROVIDER_A),
+        None,
+        None,
+        None,
+        paid_amount,
+        Some(0.0),
+        products,
+    )
+}
+
+#[test]
+fn every_purchase_write_is_one_change() {
+    let (_path, db) = common::purchases_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let start = change_count(&connection);
+
+    let input = purchase_input(
+        None,
+        Some("Logged provider"),
+        Some("01555555555"),
+        None,
+        0.0,
+        None,
+        vec![line(
+            None,
+            Some("Logged product"),
+            None,
+            3,
+            10.0,
+            None,
+            None,
+        )],
+    );
+    let created = purchases::write::create(&connection, INVENTORY_A, &input).unwrap();
+    assert_eq!(change_count(&connection), start + 1);
+    let (user, ops) = last_change(&connection);
+    assert_eq!(user, USER_A);
+    let items = ops_named(&ops, "items");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0]["replaces"], json!([]));
+
+    purchases::write::update_payment(
+        &connection,
+        &created.id,
+        &PurchasePaymentInput {
+            user_id: USER_A.to_owned(),
+            amount: 5.0,
+            pay_due_date: "2027-01-01T00:00:00.000Z".to_owned(),
+        },
+    )
+    .unwrap();
+    assert_eq!(change_count(&connection), start + 2);
+    let (user, ops) = last_change(&connection);
+    assert_eq!(user, USER_A);
+    assert_eq!(ops_named(&ops, "payment").len(), 1);
+    assert!(ops_named(&ops, "items").is_empty());
+
+    purchases::write::delete(&connection, &created.id, USER_A).unwrap();
+    assert_eq!(change_count(&connection), start + 3);
+    let (user, ops) = last_change(&connection);
+    assert_eq!(user, USER_A);
+    let deletes = ops_named(&ops, "delete");
+    assert_eq!(deletes.len(), 1);
+    assert_eq!(deletes[0]["type"], "Purchase");
+    assert_eq!(deletes[0]["movements"].as_array().unwrap().len(), 1);
+    assert_nothing_pending(&connection);
+}
+
+#[test]
+fn an_edit_of_only_the_due_date_logs_no_items() {
+    let (_path, db) = common::purchases_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let mut input = logged_input(50.0, logged_lines());
+    let created = purchases::write::create(&connection, INVENTORY_A, &input).unwrap();
+    let ids = item_ids(&connection, &created.id);
+    let start = change_count(&connection);
+
+    input.pay_due_date = "2027-03-31T00:00:00.000Z".to_owned();
+    purchases::write::update_with_items(&connection, INVENTORY_A, &created.id, &input).unwrap();
+
+    assert_eq!(change_count(&connection), start + 1);
+    let (_, ops) = last_change(&connection);
+    assert!(ops_named(&ops, "items").is_empty(), "{ops:?}");
+    let purchase = ops
+        .iter()
+        .find(|op| op["op"] == "set" && op["type"] == "Purchase")
+        .unwrap();
+    assert!(purchase["fields"].get("payDueDate").is_some());
+    assert!(purchase["fields"].get("date").is_none());
+    assert_eq!(item_ids(&connection, &created.id), ids);
+}
+
+#[test]
+fn a_paid_edit_with_unchanged_lines_is_a_payment_without_items() {
+    let (_path, db) = common::purchases_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let mut input = logged_input(50.0, logged_lines());
+    let created = purchases::write::create(&connection, INVENTORY_A, &input).unwrap();
+
+    input.paid_amount = 80.0;
+    purchases::write::update_with_items(&connection, INVENTORY_A, &created.id, &input).unwrap();
+
+    let (_, ops) = last_change(&connection);
+    assert!(ops_named(&ops, "items").is_empty(), "{ops:?}");
+    let payments = ops_named(&ops, "payment");
+    assert_eq!(payments.len(), 1);
+    assert!(payments[0].get("replaces").is_some());
+}
+
+#[test]
+fn an_edit_that_only_reorders_the_lines_is_saved_as_one_items_unit() {
+    let (_path, db) = common::purchases_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let mut input = logged_input(0.0, logged_lines());
+    let created = purchases::write::create(&connection, INVENTORY_A, &input).unwrap();
+    let start = change_count(&connection);
+    let quantities = || -> Vec<i64> {
+        connection
+            .prepare("SELECT quantity FROM PurchaseItem WHERE purchaseId = ?1 ORDER BY rowid")
+            .unwrap()
+            .query_map([&created.id], |row| row.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap()
+    };
+    assert_eq!(quantities(), vec![6, 4]);
+
+    input.products.reverse();
+    purchases::write::update_with_items(&connection, INVENTORY_A, &created.id, &input).unwrap();
+
+    assert_eq!(quantities(), vec![4, 6]);
+    assert_eq!(change_count(&connection), start + 1);
+    let (_, ops) = last_change(&connection);
+    let items = ops_named(&ops, "items");
+    assert_eq!(items.len(), 1, "{ops:?}");
+    // Reordering moves no stock.
+    assert_eq!(items[0]["movements"], json!([]));
+}
+
+#[test]
+fn an_edit_of_a_line_logs_one_items_unit() {
+    for (quantity, unit_price) in [(7, 10.0), (6, 11.0)] {
+        let (_path, db) = common::purchases_fixture().unwrap();
+        let connection = db.0.lock().unwrap();
+        let mut input = logged_input(0.0, logged_lines());
+        let created = purchases::write::create(&connection, INVENTORY_A, &input).unwrap();
+        let ids = item_ids(&connection, &created.id);
+        let start = change_count(&connection);
+
+        input.products[0].quantity = quantity;
+        input.products[0].unit_price = unit_price;
+        purchases::write::update_with_items(&connection, INVENTORY_A, &created.id, &input).unwrap();
+
+        assert_eq!(change_count(&connection), start + 1);
+        let (_, ops) = last_change(&connection);
+        assert_eq!(ops_named(&ops, "items").len(), 1);
+        assert_ne!(item_ids(&connection, &created.id), ids);
+    }
+}
+
+#[test]
+fn an_edit_of_only_a_batch_date_logs_one_items_unit() {
+    let (_path, db) = common::purchases_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let mut input = logged_input(0.0, logged_lines());
+    let created = purchases::write::create(&connection, INVENTORY_A, &input).unwrap();
+    let ids = item_ids(&connection, &created.id);
+
+    input.products[0].expiration_date = Some("2032-01-01T00:00:00.000Z".to_owned());
+    purchases::write::update_with_items(&connection, INVENTORY_A, &created.id, &input).unwrap();
+
+    let (_, ops) = last_change(&connection);
+    let items = ops_named(&ops, "items");
+    assert_eq!(items.len(), 1);
+    // Out of the old batch and into the new one.
+    assert_eq!(items[0]["movements"].as_array().unwrap().len(), 2);
+    assert_ne!(item_ids(&connection, &created.id), ids);
+}
+
+#[test]
+fn a_refused_purchase_write_logs_nothing() {
+    let (_path, db) = common::purchases_fixture().unwrap();
+    let connection = db.0.lock().unwrap();
+    let mut input = logged_input(0.0, logged_lines());
+    let created = purchases::write::create(&connection, INVENTORY_A, &input).unwrap();
+    let start = change_count(&connection);
+
+    input.paid_amount = 1000.0;
+    let error = purchases::write::update_with_items(&connection, INVENTORY_A, &created.id, &input)
+        .unwrap_err();
+
+    assert_eq!(error.code, ErrorCode::PaidExceedsTotal);
+    assert_eq!(change_count(&connection), start);
+    assert_nothing_pending(&connection);
+}
+
+/// The fixture upgraded with one record whose line has the negative price that old data may hold.
+fn database_with_an_old_negative_price() -> inventory_management::db::Db {
+    let path = common::copy_fixture("electron-purchases.db").unwrap();
+    let connection = Connection::open(&path).unwrap();
+    common::migrate_to_before_upgrade(&connection).unwrap();
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO Product (id, name, unitPrice, isExpirable, inventoryId, createdAt, updatedAt)
+                 VALUES ('old-price-product', 'Old price', 10, 0, '{INVENTORY_A}', '{TEST_PRODUCTION_STORAGE}', '{TEST_PRODUCTION_STORAGE}');
+             INSERT INTO ProductBatch (id, productId, quantity, createdAt)
+                 VALUES ('old-price-batch', 'old-price-product', 5, '{TEST_PRODUCTION_STORAGE}');
+             INSERT INTO Purchase (id, userId, providerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt)
+                 VALUES ('old-price-purchase', '{USER_A}', '{PROVIDER_A}', '{INVENTORY_A}', 0, -500, '{TEST_PRODUCTION_STORAGE}', '{TEST_PRODUCTION_STORAGE}', '{TEST_PRODUCTION_STORAGE}', '{TEST_PRODUCTION_STORAGE}');
+             INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice)
+                 VALUES ('old-price-line', 'old-price-purchase', 'old-price-product', 'old-price-batch', 5, -2);"
+        ))
+        .unwrap();
+    inventory_management::startup::migrate::apply_pending(&connection).unwrap();
+    drop(connection);
+    inventory_management::db::Db::open_existing(&path).unwrap()
+}
+
+#[test]
+fn a_negative_price_is_refused_and_an_unchanged_old_line_is_kept() {
+    let db = database_with_an_old_negative_price();
+    let connection = db.0.lock().unwrap();
+    let new_line = |id: Option<&str>, quantity, price| {
+        line(id, Some("New item"), None, quantity, price, None, None)
+    };
+    let error = purchases::write::create(
+        &connection,
+        INVENTORY_A,
+        &purchase_input(
+            Some(PROVIDER_A),
+            None,
+            None,
+            None,
+            0.0,
+            Some(0.0),
+            vec![new_line(Some(PRODUCT_MAIN), 1, -1.0)],
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PriceBelowZero);
+
+    let save = |lines: Vec<PurchaseLineInput>| {
+        purchases::write::update_with_items(
+            &connection,
+            INVENTORY_A,
+            "old-price-purchase",
+            &purchase_input(Some(PROVIDER_A), None, None, None, 0.0, Some(-500.0), lines),
+        )
+    };
+    let error = save(vec![new_line(Some("old-price-product"), 5, -1.0)]).unwrap_err();
+    assert_eq!(error.code, ErrorCode::PriceBelowZero);
+    // A new product starts with no old price, whatever the other lines hold.
+    let error = save(vec![
+        new_line(Some("old-price-product"), 5, -2.0),
+        new_line(None, 1, -2.0),
+    ])
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PriceBelowZero);
+    // The product has a later, valid price: the old line must not write its own over it.
+    save(vec![new_line(Some("old-price-product"), 6, -2.0)]).unwrap();
+    let price: f64 = connection
+        .query_row(
+            "SELECT unitPrice FROM Product WHERE id = 'old-price-product'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(price, 10.0);
 }

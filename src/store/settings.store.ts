@@ -53,7 +53,8 @@ export const useCurrentSettings = create<SettingsState>()(
       setPurchaseSaleEditMode: (purchaseSaleEditMode) =>
         set({ purchaseSaleEditMode }),
       setLockMinutes: (lockMinutes) => set({ lockMinutes }),
-      resetSettings: () => set(defaults),
+      // The currency is only what the handover gives to inventories without one, so it stays.
+      resetSettings: () => set(({ currency }) => ({ ...defaults, currency })),
     }),
     {
       name: 'app-settings',

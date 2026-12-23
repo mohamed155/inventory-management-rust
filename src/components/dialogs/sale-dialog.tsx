@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery } from '@tanstack/react-query';
+import { QueryClientContext, useQuery } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
-import { Activity, useCallback, useEffect, useMemo, useState } from 'react';
+import { Activity, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -35,6 +35,11 @@ import { getAllCustomers } from '@/services/customers.ts';
 import { getAllProductBatches, getAllProducts } from '@/services/products.ts';
 import { getExpiredUnitsToBeSold } from '@/util/expired-stock.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
+import { RecordChangedNotice } from '@/components/record-changed-notice.tsx';
+import { mergeIntoForm, useRecordChanged } from '@/hooks/use-record-changed.ts';
+import { findListedRow } from '@/util/listed-row.ts';
+import { toSaleEditData, type SaleEditSource } from '@/util/sale-edit-data.ts';
+import { getAllSaleItems } from '@/services/sales.ts';
 import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
 
 const buildDefaultValues = (
@@ -101,16 +106,27 @@ function SaleDialog({
     queryFn: () => getAllProductBatches(),
   });
 
+  // The sale read again after it changed, kept for the sale it was opened with (spec 011 FR-006).
+  const [reloaded, setReloaded] = useState<{ of: SaleEditData; data: SaleEditData }>();
+  const reloadedRef = useRef(reloaded);
+  const latestData = useCallback(
+    () =>
+      initialData && reloadedRef.current?.of === initialData ? reloadedRef.current.data : initialData,
+    [initialData],
+  );
+  const queries = useContext(QueryClientContext);
+  const held = reloaded && reloaded.of === initialData ? reloaded.data : initialData;
+
   const editQuantities = useMemo(() => {
     const quantities = new Map<string, number>();
-    for (const product of initialData?.products ?? []) {
+    for (const product of held?.products ?? []) {
       quantities.set(
         product.id,
         (quantities.get(product.id) ?? 0) + product.quantity,
       );
     }
     return quantities;
-  }, [initialData]);
+  }, [held]);
 
   const getProductStock = useCallback(
     (productId: string) => {
@@ -192,6 +208,24 @@ function SaleDialog({
     name: 'products',
   });
 
+  const record = useRecordChanged<SaleEditData>({
+    records: open && initialData ? [{ type: 'Sale', id: initialData.id }] : null,
+    load: async () => {
+      if (!initialData) return undefined;
+      const items = await getAllSaleItems(initialData.id);
+      const row = await findListedRow<SaleEditSource>(queries, 'sales', initialData.id);
+      // Deleted only if it is in no list and has no lines: a record may be saved without any.
+      if (!row) return items.length === 0 ? null : undefined;
+      return toSaleEditData(row, items);
+    },
+    apply: (data) => {
+      if (!initialData) return false;
+      reloadedRef.current = { of: initialData, data };
+      setReloaded(reloadedRef.current);
+      return mergeIntoForm(form, buildDefaultValues(customerStatus, data));
+    },
+  });
+
   useEffect(() => {
     if (initialData) {
       setCustomerStatus('exist');
@@ -242,14 +276,14 @@ function SaleDialog({
         'customerAddress',
       ]);
     }
-    form.reset(buildDefaultValues(customerStatus, initialData));
-  }, [customerStatus, form, initialData]);
+    form.reset(buildDefaultValues(customerStatus, latestData()));
+  }, [customerStatus, form, initialData, latestData]);
 
   const watchedProducts = form.watch('products');
   const expiredUnits = getExpiredUnitsToBeSold(
     watchedProducts.map(({ id, quantity }) => ({ id, quantity })),
     productBatches ?? [],
-    initialData?.held ?? [],
+    held?.held ?? [],
   );
   const watchedDiscount = form.watch('discount');
   const subtotal = watchedProducts.reduce(
@@ -261,6 +295,8 @@ function SaleDialog({
   const onSubmit = async () => {
     if (onClose) {
       if (!currentUser) return;
+      // The merged values are checked again, as the refresh came after the first validation.
+      if (!(await record.canSave()) || !(await form.trigger())) return;
       const values = form.getValues();
       const totalCost =
         values.products.reduce((sum, p) => sum + p.unitPrice * p.quantity, 0) -
@@ -318,6 +354,7 @@ function SaleDialog({
                 <TabsTrigger value="add">{t('New customer')}</TabsTrigger>
               </TabsList>
             </Tabs>
+            <RecordChangedNotice notice={record.notice} />
             <FieldGroup>
               <Activity mode={customerStatus === 'add' ? 'visible' : 'hidden'}>
                 <Controller

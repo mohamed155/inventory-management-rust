@@ -19,6 +19,9 @@
 
 mod common;
 
+/// The admin in the contacts fixture.
+const USER: &str = "contacts-fixture-user";
+
 use std::path::PathBuf;
 
 use inventory_management::contacts::{Page, SortDirection};
@@ -63,12 +66,11 @@ fn insert_provider(
     phone: Option<&str>,
     address: Option<&str>,
 ) {
-    connection
-        .execute(
+    common::seed(connection, |connection| connection.execute(
             "INSERT INTO Provider (id, name, phone, address, inventoryId, createdAt, updatedAt) \
              VALUES (?1, ?2, ?3, ?4, ?5, '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00')",
             params![id, name, phone, address, inventory_id],
-        )
+        ))
         .expect("insert test provider");
 }
 
@@ -106,12 +108,13 @@ fn ids(rows: &[Provider]) -> Vec<String> {
 fn paginated_provider_list_returns_ten_rows_and_total_across_two_pages() {
     let (_path, db) = contacts_db();
     let connection = db.0.lock().expect("database lock");
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "DELETE FROM Provider WHERE inventoryId = ?1",
             ["contacts-inventory-b"],
         )
-        .expect("clear inventory B providers");
+    })
+    .expect("clear inventory B providers");
     for index in 0..15 {
         insert_provider(
             &connection,
@@ -145,12 +148,13 @@ fn paginated_provider_list_returns_ten_rows_and_total_across_two_pages() {
 fn provider_name_sort_is_ascending() {
     let (_path, db) = contacts_db();
     let connection = db.0.lock().expect("database lock");
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "DELETE FROM Provider WHERE inventoryId = ?1",
             ["contacts-inventory-b"],
         )
-        .expect("clear inventory B providers");
+    })
+    .expect("clear inventory B providers");
     for (id, name, phone) in [
         ("sort-zeta", "Zeta Corp", "70000000001"),
         ("sort-alpha", "Alpha Co", "70000000002"),
@@ -234,12 +238,14 @@ fn create_normalizes_blank_phones_and_allows_multiple_null_phones() {
         &connection,
         "contacts-inventory-b",
         &input("No phone one", Some(""), Some("")),
+        USER,
     )
     .expect("create with blank phone");
     let second = repo::create(
         &connection,
         "contacts-inventory-b",
         &input("No phone two", Some("   "), None),
+        USER,
     )
     .expect("create with whitespace phone");
     assert_eq!(first.phone, None);
@@ -263,6 +269,7 @@ fn create_rejects_duplicate_and_padded_phone() {
             &connection,
             "default",
             &input("Duplicate phone", Some(phone), None),
+            USER,
         )
         .expect_err("duplicate phone should fail");
         assert_eq!(error.code, ErrorCode::PhoneConflict);
@@ -277,23 +284,24 @@ fn create_maps_missing_inventory_and_allows_phone_used_by_customer() {
         &connection,
         "missing-inventory",
         &input("Missing inventory", None, None),
+        USER,
     )
     .expect_err("missing inventory should fail");
     assert_eq!(error.code, ErrorCode::NotFound);
 
     let customer_phone = "customer-only-provider-shared";
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO Customer (id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt) \
              VALUES ('customer-only-phone', 'Phone', 'Owner', ?1, NULL, 'default', \
                      '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00')",
             [customer_phone],
-        )
+        ))
         .expect("insert customer with cross-domain phone");
     let created = repo::create(
         &connection,
         "default",
         &input("Cross-domain phone", Some(customer_phone), None),
+        USER,
     )
     .expect("same phone across customer and provider is allowed");
     assert_eq!(created.phone.as_deref(), Some(customer_phone));
@@ -302,6 +310,7 @@ fn create_maps_missing_inventory_and_allows_phone_used_by_customer() {
         &connection,
         "contacts-inventory-b",
         &input("Other inventory phone", Some(provider_phone), None),
+        USER,
     )
     .expect("same provider phone in another inventory is allowed");
     assert_eq!(
@@ -321,6 +330,7 @@ fn update_rejects_duplicate_phone_but_allows_its_own() {
         &connection,
         "default",
         &input("Second owner", Some("own-phone-test"), None),
+        USER,
     )
     .expect("create second owner");
     let own_phone = second.phone.clone();
@@ -332,6 +342,7 @@ fn update_rejects_duplicate_phone_but_allows_its_own() {
             own_phone.as_deref(),
             Some("own address"),
         ),
+        USER,
     )
     .expect("updating with its own phone is allowed");
     assert_eq!(own_update.phone, own_phone);
@@ -340,6 +351,7 @@ fn update_rejects_duplicate_phone_but_allows_its_own() {
         &connection,
         &second.id,
         &input("Second owner", first.phone.as_deref(), None),
+        USER,
     )
     .expect_err("phone owned by another provider should fail");
     assert_eq!(error.code, ErrorCode::PhoneConflict);
@@ -360,6 +372,7 @@ fn provider_create_and_update_preserve_exact_values_and_format_dates() {
         &connection,
         "default",
         &input(" A ", Some(" 0100 "), Some("  ")),
+        USER,
     )
     .expect("create exact values");
     assert_eq!(created.name, " A ");
@@ -373,6 +386,7 @@ fn provider_create_and_update_preserve_exact_values_and_format_dates() {
         &connection,
         &created.id,
         &input(" Updated ", Some("0100"), Some(" address ")),
+        USER,
     )
     .expect("update exact values");
     assert_eq!(updated.name, " Updated ");
@@ -390,6 +404,7 @@ fn provider_name_and_address_have_no_length_limit() {
         &connection,
         "default",
         &input(&long_value, None, Some(&long_value)),
+        USER,
     )
     .expect("create long provider");
     assert_eq!(created.name, long_value);
@@ -415,6 +430,7 @@ fn provider_create_unique_index_guard_rolls_back_trigger_insert() {
         &connection,
         "default",
         &input("trigger create", Some("trigger-create-phone"), None),
+        USER,
     )
     .expect_err("unique index remains the final guard");
     assert_eq!(error.code, ErrorCode::PhoneConflict);
@@ -455,6 +471,7 @@ fn provider_update_unique_index_guard_rolls_back_trigger_insert() {
         &connection,
         "trigger-update-target",
         &input("Update target", Some("new-update-phone"), None),
+        USER,
     )
     .expect_err("unique index remains the final guard");
     assert_eq!(error.code, ErrorCode::PhoneConflict);
@@ -480,6 +497,7 @@ fn updating_missing_provider_returns_not_found() {
         &connection,
         "missing-provider-id",
         &input("Missing", None, None),
+        USER,
     )
     .expect_err("missing provider should fail");
     assert_eq!(error.code, ErrorCode::NotFound);
@@ -583,8 +601,8 @@ fn deleting_provider_with_purchase_is_rejected_without_changes() {
         .expect("purchase count before delete");
     assert!(purchase_count_before > 0);
 
-    let error =
-        repo::delete(&connection, provider_id).expect_err("linked provider delete should fail");
+    let error = repo::delete(&connection, provider_id, USER)
+        .expect_err("linked provider delete should fail");
     assert_eq!(error.code, ErrorCode::ProviderHasPurchases);
     assert_eq!(
         connection
@@ -627,7 +645,7 @@ fn provider_delete_foreign_key_guard_rolls_back_trigger_purchase() {
         .expect("create before-delete trigger");
 
     let error =
-        repo::delete(&connection, provider_id).expect_err("foreign key remains final guard");
+        repo::delete(&connection, provider_id, USER).expect_err("foreign key remains final guard");
     assert_eq!(error.code, ErrorCode::ProviderHasPurchases);
     assert!(repo::get_by_id(&connection, provider_id)
         .expect("lookup provider")
@@ -646,7 +664,7 @@ fn provider_delete_foreign_key_guard_rolls_back_trigger_purchase() {
 fn deleting_missing_provider_returns_not_found() {
     let (_path, db) = contacts_db();
     let connection = db.0.lock().expect("database lock");
-    let error = repo::delete(&connection, "missing-provider-id")
+    let error = repo::delete(&connection, "missing-provider-id", USER)
         .expect_err("missing provider delete should fail");
     assert_eq!(error.code, ErrorCode::NotFound);
 }
@@ -656,16 +674,17 @@ fn delete_returns_provider_and_inventory_delete_cascades_providers() {
     let (_path, db) = contacts_db();
     let connection = db.0.lock().expect("database lock");
     let deleted =
-        repo::delete(&connection, "contacts-provider-b-1").expect("delete unlinked provider");
+        repo::delete(&connection, "contacts-provider-b-1", USER).expect("delete unlinked provider");
     assert_eq!(deleted.id, "contacts-provider-b-1");
     assert_eq!(deleted.name, "Provider 35");
 
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "DELETE FROM Inventory WHERE id = ?1",
             ["contacts-inventory-b"],
         )
-        .expect("delete inventory B");
+    })
+    .expect("delete inventory B");
     let remaining: i64 = connection
         .query_row(
             "SELECT count(*) FROM Provider WHERE inventoryId = ?1",
@@ -674,4 +693,111 @@ fn delete_returns_provider_and_inventory_delete_cascades_providers() {
         )
         .expect("count cascaded providers");
     assert_eq!(remaining, 0);
+}
+
+#[test]
+fn a_successful_write_logs_one_change_and_a_failed_one_logs_none() {
+    let (_path, db) = contacts_db();
+    let connection = db.0.lock().expect("database lock");
+    let count = || -> i64 {
+        connection
+            .query_row("SELECT count(*) FROM \"Change\"", [], |row| row.get(0))
+            .expect("count changes")
+    };
+    let assert_idle = || {
+        let idle: bool = connection
+            .query_row(
+                "SELECT mode = 'none' AND currentChange IS NULL AND NOT EXISTS (SELECT 1 FROM PendingOp) FROM SyncState",
+                [],
+                |row| row.get(0),
+            )
+            .expect("sync state");
+        assert!(idle);
+    };
+    let assert_logged_by_user = || {
+        let user_id: String = connection
+            .query_row(
+                "SELECT userId FROM \"Change\" ORDER BY id DESC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .expect("newest change");
+        assert_eq!(user_id, USER);
+    };
+
+    let before = count();
+    let first = repo::create(
+        &connection,
+        "default",
+        &input("Log one", Some("log-phone-1"), None),
+        USER,
+    )
+    .expect("create");
+    assert_eq!(count(), before + 1);
+    assert_logged_by_user();
+    repo::update(
+        &connection,
+        &first.id,
+        &input("Log changed", Some("log-phone-1"), None),
+        USER,
+    )
+    .expect("update");
+    assert_eq!(count(), before + 2);
+    assert_logged_by_user();
+    assert_idle();
+
+    let second = repo::create(
+        &connection,
+        "default",
+        &input("Log two", Some("log-phone-2"), None),
+        USER,
+    )
+    .expect("create second");
+    let written = count();
+    let taken = input("Log taken", Some("log-phone-1"), None);
+    let free = input("Log free", None, None);
+    let failures = [
+        (
+            repo::create(&connection, "default", &taken, USER),
+            ErrorCode::PhoneConflict,
+        ),
+        (
+            repo::create(&connection, "missing-inventory", &free, USER),
+            ErrorCode::NotFound,
+        ),
+        (
+            repo::create(&connection, "default", &free, "nobody"),
+            ErrorCode::NotFound,
+        ),
+        (
+            repo::update(&connection, &second.id, &taken, USER),
+            ErrorCode::PhoneConflict,
+        ),
+        (
+            repo::update(&connection, &second.id, &free, "nobody"),
+            ErrorCode::NotFound,
+        ),
+        (
+            repo::delete(&connection, "contacts-provider-a-001", USER),
+            ErrorCode::ProviderHasPurchases,
+        ),
+        (
+            repo::delete(&connection, &second.id, "nobody"),
+            ErrorCode::NotFound,
+        ),
+    ];
+    for (result, code) in failures {
+        assert_eq!(result.expect_err("write should fail").code, code);
+    }
+    assert_eq!(count(), written);
+    assert_eq!(
+        repo::get_by_id(&connection, &second.id).expect("lookup"),
+        Some(second.clone())
+    );
+    assert_idle();
+
+    repo::delete(&connection, &second.id, USER).expect("delete");
+    assert_eq!(count(), written + 1);
+    assert_logged_by_user();
+    assert_idle();
 }

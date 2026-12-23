@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode};
 use crate::ledger::{Actor, PaymentKind};
+use crate::sync::format::PaymentOp;
 use crate::time;
 
 /// Largest cent value that `f64` holds exactly (2^53). Beyond it the amount cannot be trusted.
@@ -91,6 +92,28 @@ pub fn record_payment(
     Ok(())
 }
 
+/// Writes back a payment exactly as a logged change holds it (spec 011, replay). Only for capture mode
+/// `apply`: the payment triggers are silent there, and replay sets the paid amount itself.
+pub(crate) fn restore(
+    connection: &rusqlite::Connection,
+    payment: &PaymentOp,
+) -> Result<(), AppError> {
+    connection.execute(
+        "INSERT INTO Payment (id, saleId, purchaseId, amountCents, kind, createdAt, userId, userName) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![
+            payment.id,
+            payment.sale_id,
+            payment.purchase_id,
+            payment.cents,
+            payment.kind,
+            payment.created_at,
+            payment.user_id,
+            payment.user_name,
+        ],
+    )?;
+    Ok(())
+}
+
 fn ensure_exists(transaction: &Transaction<'_>, query: &str, id: &str) -> Result<(), AppError> {
     let exists: bool = transaction.query_row(query, [id], |row| row.get(0))?;
     if exists {
@@ -116,6 +139,7 @@ pub fn purchase_payments(
     payments_of(connection, "purchaseId", purchase_id)
 }
 
+/// Payments a merge holds are left out, and the amounts are the applied ones.
 /// `column` is one of two fixed column names above, never a value from a caller.
 fn payments_of(
     connection: &rusqlite::Connection,
@@ -123,7 +147,10 @@ fn payments_of(
     id: &str,
 ) -> Result<Vec<crate::ledger::PaymentRecord>, AppError> {
     let mut statement = connection.prepare(&format!(
-        "SELECT id, createdAt, amountCents, kind, userName FROM Payment WHERE {column} = ?1 ORDER BY createdAt DESC, rowid DESC"
+        "SELECT p.id, p.createdAt, COALESCE(a.applied, p.amountCents), p.kind, p.userName FROM Payment p
+         LEFT JOIN AppliedAmount a ON a.recordId = p.id
+         WHERE p.{column} = ?1 AND COALESCE(a.held, 0) = 0
+         ORDER BY p.createdAt DESC, p.rowid DESC"
     ))?;
     let rows = statement
         .query_map([id], |row| {

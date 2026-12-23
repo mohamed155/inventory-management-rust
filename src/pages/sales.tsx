@@ -11,6 +11,7 @@ import { Activity, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 import { toast } from 'sonner';
+import { useCurrency } from '@/hooks/use-currency.ts';
 import DataTable from '@/components/data-table.tsx';
 import InvoiceDialog from '@/components/dialogs/invoice-dialog.tsx';
 import SaleDialog from '@/components/dialogs/sale-dialog.tsx';
@@ -41,7 +42,7 @@ import type { Sale } from '../../generated/prisma/browser.ts';
 
 function Sales() {
   const { t } = useTranslation();
-  const currency = useCurrentSettings((s) => s.currency);
+  const currency = useCurrency();
   const dateFormat = useCurrentSettings((s) => s.dateFormat);
   const editMode = useCurrentSettings((s) => s.purchaseSaleEditMode);
   const { confirm } = useConfirm();

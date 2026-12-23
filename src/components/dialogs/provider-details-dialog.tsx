@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { useCurrency } from '@/hooks/use-currency.ts';
 import { Badge } from '@/components/ui/badge.tsx';
 import {
   Dialog,
@@ -39,7 +40,7 @@ function ProviderDetailsDialog({
   close,
 }: ProviderDetailsDialogProps) {
   const { t } = useTranslation();
-  const currency = useCurrentSettings((s) => s.currency);
+  const currency = useCurrency();
   const dateFormat = useCurrentSettings((s) => s.dateFormat);
 
   const { data: purchases, error } = useQuery<PurchaseHistoryItem[]>({

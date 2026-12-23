@@ -355,8 +355,7 @@ fn expiring_products_reject_quantities_that_do_not_fit_the_bridge_integer() {
         "Large quantity",
         INVENTORY_A,
     );
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt)
              VALUES (?1, ?2, NULL, ?3, ?4, ?3)",
             rusqlite::params![
@@ -365,7 +364,7 @@ fn expiring_products_reject_quantities_that_do_not_fit_the_bridge_integer() {
                 "2026-12-10T12:00:00.000+00:00",
                 i64::from(i32::MAX) + 1,
             ],
-        )
+        ))
         .unwrap();
 
     let error = dates::expiring_products(&connection, INVENTORY_A, 0.0, &clock(2)).unwrap_err();

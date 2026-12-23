@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from 'node:fs';
+import { join, sep } from 'node:path';
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 
@@ -85,7 +87,33 @@ describe('settings store', () => {
 
     const state = useCurrentSettings.getState();
     expect(state.primaryColor).toBe('violet');
-    expect(state.currency).toBe('EGP');
+    expect(state.currency).toBe('EUR');
     expect(state.dateFormat).toBe('dd/MM/yyyy');
+  });
+});
+
+// Spec 011 research R12: the currency belongs to the inventory. The stored device value is only what
+// the handover gives to inventories that have none.
+describe('device currency', () => {
+  it('survives a reset', () => {
+    useCurrentSettings.getState().setCurrency('SAR');
+    useCurrentSettings.getState().resetSettings();
+    expect(useCurrentSettings.getState().currency).toBe('SAR');
+  });
+
+  it('is read by no file but the handover', () => {
+    const reads = [
+      /useCurrentSettings\(\s*\(?\s*\w+\s*\)?\s*=>\s*\w+\.currency\b/,
+      /useCurrentSettings\.getState\(\)\.currency\b/,
+      /\{[^{}]*\bcurrency\b[^{}]*\}\s*=\s*useCurrentSettings\b/,
+    ];
+    const readers = readdirSync('src', { recursive: true, encoding: 'utf8' })
+      .filter((path) => /\.tsx?$/.test(path))
+      .filter((path) => {
+        const source = readFileSync(join('src', path), 'utf8');
+        return reads.some((read) => read.test(source));
+      })
+      .map((path) => path.split(sep).join('/'));
+    expect(readers).toEqual(['lib/currency-handover.ts']);
   });
 });

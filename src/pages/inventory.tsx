@@ -11,6 +11,7 @@ import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
+import { useCurrency } from '@/hooks/use-currency.ts';
 import DataTable from '@/components/data-table.tsx';
 import BatchHistoryDialog from '@/components/dialogs/batch-history-dialog.tsx';
 import InventoryDialog from '@/components/dialogs/inventory-dialog.tsx';
@@ -39,7 +40,7 @@ const notifyMutationError = (error: unknown) => {
 function Inventory() {
   const { t } = useTranslation();
   const dateFormat = useCurrentSettings((s) => s.dateFormat);
-  const currency = useCurrentSettings((s) => s.currency);
+  const currency = useCurrency();
   const lowStockThreshold = useCurrentSettings((s) => s.lowStockThreshold);
   const { confirm } = useConfirm();
   const navigate = useNavigate();

@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import { useCurrency } from '@/hooks/use-currency.ts';
 import {
   Dialog,
   DialogContent,
@@ -19,7 +20,7 @@ type PaymentHistoryDialogProps = {
 /** Newest first, as the rows are given. A narrow screen wraps each row; nothing scrolls sideways. */
 function PaymentHistoryDialog({ open, payments, onClose }: PaymentHistoryDialogProps) {
   const { t } = useTranslation();
-  const currency = useCurrentSettings((s) => s.currency);
+  const currency = useCurrency();
   const dateFormat = useCurrentSettings((s) => s.dateFormat);
 
   return (

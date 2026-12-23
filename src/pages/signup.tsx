@@ -13,6 +13,7 @@ import {
 } from '@/components/ui/field.tsx';
 import { Input } from '@/components/ui/input.tsx';
 import { BackendError } from '@/lib/backend-errors.ts';
+import { handOverCurrency } from '@/lib/currency-handover.ts';
 import { queryClient } from '@/lib/query-client.ts';
 import { createUser, getUsersCount } from '@/services/auth.ts';
 import { restoreBackup } from '@/services/backup.ts';
@@ -106,6 +107,8 @@ function Signup() {
     try {
       const result = await restoreBackup(null, backupPassword);
       if (result.status === 'restored') {
+        // A restore can bring in a database from before the upgrade.
+        await handOverCurrency();
         useCurrentUserStore.setState({ currentUser: null });
         localStorage.removeItem('user');
         useInventoryStore.getState().clear();

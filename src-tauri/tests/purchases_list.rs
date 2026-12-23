@@ -441,22 +441,22 @@ fn purchase_list_applies_filters_zero_cent_tolerance_and_inventory_scope() {
 fn purchase_money_filters_use_cent_tolerance_for_sql_sums_and_paid_amount() {
     let (_path, db, golden) = fixture();
     let connection = db.0.lock().unwrap();
-    connection.execute(
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO Purchase (id, userId, providerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES ('purchases-cent-tolerance', 'purchases-user-a', 'purchases-provider-a-001', 'default', ?1, 0, '2026-06-10T12:00:00.000+00:00', '2026-06-30T00:00:00.000+00:00', '2026-01-02T03:04:05.000+00:00', '2026-01-02T03:04:05.000+00:00')",
         [0.1_f64 + 0.2_f64],
-    ).unwrap();
-    connection.execute(
+    )).unwrap();
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice) VALUES ('purchases-cent-item', 'purchases-cent-tolerance', 'purchases-product-main', 'purchases-batch-main-null', 3, 0.1)",
         [],
-    ).unwrap();
-    connection.execute(
+    )).unwrap();
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO Purchase (id, userId, providerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES ('purchases-cent-remaining', 'purchases-user-a', 'purchases-provider-a-001', 'default', 0, 0, '2026-06-10T12:00:00.000+00:00', '2026-06-30T00:00:00.000+00:00', '2026-01-02T03:04:05.000+00:00', '2026-01-02T03:04:05.000+00:00')",
         [],
-    ).unwrap();
-    connection.execute(
+    )).unwrap();
+    common::seed(&connection, |connection| connection.execute(
         "INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice) VALUES ('purchases-cent-remaining-item', 'purchases-cent-remaining', 'purchases-product-main', 'purchases-batch-main-null', 3, 0.1)",
         [],
-    ).unwrap();
+    )).unwrap();
     let inventory_id = &golden.inventories[0].id;
     for filter in [
         PurchaseFilter {
@@ -767,14 +767,14 @@ fn float_noise_is_reported_as_nothing_remaining() {
         ("purchases-noise-under", 0.7_f64, 2.1_f64),
         ("purchases-noise-over", 0.1_f64, 0.3_f64),
     ] {
-        connection.execute(
+        common::seed(&connection, |connection| connection.execute(
             "INSERT INTO Purchase (id, userId, providerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES (?1, 'purchases-user-a', 'purchases-provider-a-001', 'default', ?2, 0, '2026-06-10T12:00:00.000+00:00', '2026-06-30T00:00:00.000+00:00', '2026-01-02T03:04:05.000+00:00', '2026-01-02T03:04:05.000+00:00')",
             rusqlite::params![purchase_id, paid],
-        ).unwrap();
-        connection.execute(
+        )).unwrap();
+        common::seed(&connection, |connection| connection.execute(
             "INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice) VALUES (?1 || '-item', ?1, 'purchases-product-main', 'purchases-batch-main-null', 3, ?2)",
             rusqlite::params![purchase_id, unit_price],
-        ).unwrap();
+        )).unwrap();
     }
 
     let inventory_id = &golden.inventories[0].id;

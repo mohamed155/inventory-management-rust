@@ -34,7 +34,7 @@ const bridgeMethods = [
   'onWindowMaximized',
   'onUpdateAvailable',
   'onUpdateDownloaded',
-  'onUpdateError',
+  'onUpdateError', 'onDataChanged',
   'downloadUpdate',
   'installUpdate',
   'takePreferencesImport',
@@ -55,6 +55,7 @@ const bridgeMethods = [
   'getInventoriesCount',
   'createInventory',
   'updateInventory',
+  'adoptDeviceCurrency',
   'deleteInventory',
   'createUser',
   'getUsers',
@@ -238,7 +239,7 @@ describe('backend adapter', () => {
         lastname: 'B',
         username: 'ada',
         password: 'secret',
-      }),
+      }, null),
     ).rejects.toMatchObject({
       code: 'USERNAME_TAKEN',
       message: new BackendError('USERNAME_TAKEN').message,
@@ -283,6 +284,18 @@ describe('backend adapter', () => {
     ['updateProvider', 'update_provider', ['provider-1', { name: 'Supplier', phone: '0100', address: 'Cairo' }], { id: 'provider-1', input: { name: 'Supplier', phone: '0100', address: 'Cairo' } }],
     ['deleteProvider', 'delete_provider', ['provider-1'], { id: 'provider-1' }],
     ['createPurchase', 'create_purchase', ['inventory-1', { userId: 'u1', paidAmount: 0, date: '2026-01-01T00:00:00.000Z', payDueDate: '2026-01-02T00:00:00.000Z', products: [] }], { inventoryId: 'inventory-1', input: { userId: 'u1', paidAmount: 0, date: '2026-01-01T00:00:00.000Z', payDueDate: '2026-01-02T00:00:00.000Z', products: [] } }],
+    ['createInventory', 'create_inventory', ['Main', 'SAR', 'u1'], { name: 'Main', currency: 'SAR', userId: 'u1' }],
+    ['updateInventory', 'update_inventory', ['inventory-1', 'Main', null, 'u1'], { id: 'inventory-1', name: 'Main', currency: null, userId: 'u1' }],
+    ['createUser', 'create_user', [{ username: 'ada' }, null], { user: { username: 'ada' }, userId: null }],
+    ['createUser', 'create_user', [{ username: 'ada' }, 'u1'], { user: { username: 'ada' }, userId: 'u1' }],
+    ['updateUser', 'update_user', ['user-1', { firstname: 'Ada' }, 'u1'], { id: 'user-1', data: { firstname: 'Ada' }, userId: 'u1' }],
+    ['deleteUser', 'delete_user', ['user-1', 'u1'], { id: 'user-1', userId: 'u1' }],
+    ['createCustomer', 'create_customer', ['inventory-1', { phone: '0100' }, 'u1'], { inventoryId: 'inventory-1', input: { phone: '0100' }, userId: 'u1' }],
+    ['updateCustomer', 'update_customer', ['customer-1', { phone: '0100' }, 'u1'], { id: 'customer-1', input: { phone: '0100' }, userId: 'u1' }],
+    ['deleteCustomer', 'delete_customer', ['customer-1', 'u1'], { id: 'customer-1', userId: 'u1' }],
+    ['createProvider', 'create_provider', ['inventory-1', { phone: '0100' }, 'u1'], { inventoryId: 'inventory-1', input: { phone: '0100' }, userId: 'u1' }],
+    ['updateProvider', 'update_provider', ['provider-1', { phone: '0100' }, 'u1'], { id: 'provider-1', input: { phone: '0100' }, userId: 'u1' }],
+    ['deleteProvider', 'delete_provider', ['provider-1', 'u1'], { id: 'provider-1', userId: 'u1' }],
   ] as const)(
     '%s invokes %s with the contract arguments',
     async (method, command, args, payload) => {
@@ -297,6 +310,26 @@ describe('backend adapter', () => {
     },
   );
 
+  it('sends the device currency with adopt_device_currency', async () => {
+    tauri.invoke.mockResolvedValueOnce(null);
+
+    await backend.adoptDeviceCurrency('SAR');
+
+    expect(tauri.invoke).toHaveBeenCalledWith('adopt_device_currency', { currency: 'SAR' }, undefined);
+  });
+
+  it('sends the acting user with delete_inventory', async () => {
+    tauri.invoke.mockResolvedValueOnce(null);
+
+    await backend.deleteInventory('inventory-1', 'u1');
+
+    expect(tauri.invoke).toHaveBeenCalledWith(
+      'delete_inventory',
+      { id: 'inventory-1', userId: 'u1' },
+      undefined,
+    );
+  });
+
   it('maps PHONE_CONFLICT from customer and provider commands to BackendError', async () => {
     tauri.invoke.mockRejectedValueOnce({ code: 'PHONE_CONFLICT', detail: null });
 
@@ -304,7 +337,7 @@ describe('backend adapter', () => {
       backend.createCustomer('inventory-1', {
         firstname: 'Ada',
         lastname: 'Lovelace',
-      }),
+      }, 'u1'),
     ).rejects.toMatchObject({
       code: 'PHONE_CONFLICT',
       message: new BackendError('PHONE_CONFLICT').message,

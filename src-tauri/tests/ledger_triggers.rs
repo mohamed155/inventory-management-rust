@@ -2,6 +2,7 @@
 
 mod common;
 
+use std::collections::BTreeSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -52,13 +53,17 @@ fn seed(connection: &Connection) {
         .expect("purchase");
 }
 
-/// Every embedded migration except the last, recorded as applied, with the seed rows in place.
-/// This is the state a pre-spec-010 database is in just before the new migration runs.
+/// Every embedded migration before the spec 010 ledger migration, recorded as applied, with the seed
+/// rows in place. This is the state a pre-spec-010 database is in just before the ledger migration runs.
+/// The cut is by name, so later migrations do not move it.
 fn database_before_ledger_migration() -> (TempDirGuard, Connection) {
     let (guard, path) = new_database_path();
     let connection = Connection::open(&path).expect("new database");
     migrate::ensure_bookkeeping(&connection).expect("bookkeeping table");
-    for (name, sql) in &MIGRATIONS[..MIGRATIONS.len() - 1] {
+    let earlier = MIGRATIONS
+        .iter()
+        .take_while(|(name, _)| *name != common::STOCK_PAYMENT_MIGRATION);
+    for (name, sql) in earlier {
         connection
             .pragma_update(None, "foreign_keys", "OFF")
             .expect("disable foreign keys");
@@ -112,6 +117,35 @@ fn payment(
     )
 }
 
+/// [`movement`] as a logged change, for writes made while no capture mode is set.
+fn seed_movement(
+    connection: &Connection,
+    id: &str,
+    batch: &str,
+    change: i64,
+    kind: &str,
+    sale: Option<&str>,
+    purchase: Option<&str>,
+) -> rusqlite::Result<usize> {
+    common::seed(connection, |connection| {
+        movement(connection, id, batch, change, kind, sale, purchase)
+    })
+}
+
+/// [`payment`] as a logged change, for writes made while no capture mode is set.
+fn seed_payment(
+    connection: &Connection,
+    id: &str,
+    sale: Option<&str>,
+    purchase: Option<&str>,
+    cents: i64,
+    kind: &str,
+) -> rusqlite::Result<usize> {
+    common::seed(connection, |connection| {
+        payment(connection, id, sale, purchase, cents, kind)
+    })
+}
+
 fn quantity(connection: &Connection, batch: &str) -> i64 {
     connection
         .query_row(
@@ -156,7 +190,7 @@ fn assert_refused<T: std::fmt::Debug>(result: rusqlite::Result<T>, message: &str
 #[test]
 fn movement_insert_adjusts_batch_quantity() {
     let (_guard, connection) = migrated_database();
-    movement(
+    seed_movement(
         &connection,
         "m1",
         "batch-1",
@@ -168,7 +202,7 @@ fn movement_insert_adjusts_batch_quantity() {
     .expect("starting movement");
     assert_eq!(quantity(&connection, "batch-1"), 5);
 
-    movement(
+    seed_movement(
         &connection,
         "m2",
         "batch-1",
@@ -185,27 +219,36 @@ fn movement_insert_adjusts_batch_quantity() {
 fn payment_insert_recomputes_paid_amount_from_cents() {
     let (_guard, connection) = migrated_database();
     // A stale stored value must be replaced by the sum, not incremented from it.
-    connection
-        .execute("UPDATE Sale SET paidAmount = 99.0 WHERE id = 'sale-1'", [])
-        .expect("stale paid amount");
+    common::seed(&connection, |connection| {
+        connection.execute("UPDATE Sale SET paidAmount = 99.0 WHERE id = 'sale-1'", [])
+    })
+    .expect("stale paid amount");
 
-    payment(&connection, "p1", Some("sale-1"), None, 1050, "payment").expect("first payment");
+    seed_payment(&connection, "p1", Some("sale-1"), None, 1050, "payment").expect("first payment");
     assert_close(paid(&connection, "Sale", "sale-1"), 10.5);
 
-    payment(&connection, "p2", Some("sale-1"), None, 250, "payment").expect("second payment");
+    seed_payment(&connection, "p2", Some("sale-1"), None, 250, "payment").expect("second payment");
     assert_close(paid(&connection, "Sale", "sale-1"), 13.0);
 }
 
 #[test]
 fn payment_insert_keeps_sub_cent_remainder_from_before_upgrade() {
     let (_guard, connection) = migrated_database();
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE Sale SET paidAmount = 33.333 WHERE id = 'sale-1'",
             [],
         )
-        .expect("pre-upgrade paid amount");
-    payment(
+    })
+    .expect("pre-upgrade paid amount");
+    // The starting change stores the remainder once (research R7); this test stands in for that step.
+    connection
+        .execute(
+            "INSERT INTO PaidRemainder (recordId, amount) VALUES ('sale-1', 0.003)",
+            [],
+        )
+        .expect("stored remainder");
+    seed_payment(
         &connection,
         "p1",
         Some("sale-1"),
@@ -217,28 +260,29 @@ fn payment_insert_keeps_sub_cent_remainder_from_before_upgrade() {
     // 33.33 from the cents plus the 0.003 remainder that was stored before the upgrade.
     assert_close(paid(&connection, "Sale", "sale-1"), 33.333);
 
-    payment(&connection, "p2", Some("sale-1"), None, 1000, "payment").expect("new payment");
+    seed_payment(&connection, "p2", Some("sale-1"), None, 1000, "payment").expect("new payment");
     assert_close(paid(&connection, "Sale", "sale-1"), 43.333);
 }
 
 #[test]
 fn purchase_payment_recomputes_paid_amount_from_cents() {
     let (_guard, connection) = migrated_database();
-    connection
-        .execute(
+    common::seed(&connection, |connection| {
+        connection.execute(
             "UPDATE Purchase SET paidAmount = 99.0 WHERE id = 'purchase-1'",
             [],
         )
-        .expect("stale paid amount");
+    })
+    .expect("stale paid amount");
 
-    payment(&connection, "p1", None, Some("purchase-1"), 4000, "payment").expect("payment");
+    seed_payment(&connection, "p1", None, Some("purchase-1"), 4000, "payment").expect("payment");
     assert_close(paid(&connection, "Purchase", "purchase-1"), 40.0);
 }
 
 #[test]
 fn movements_and_payments_cannot_be_updated_or_deleted_while_parent_exists() {
     let (_guard, connection) = migrated_database();
-    movement(
+    seed_movement(
         &connection,
         "m1",
         "batch-1",
@@ -248,22 +292,30 @@ fn movements_and_payments_cannot_be_updated_or_deleted_while_parent_exists() {
         None,
     )
     .expect("movement");
-    payment(&connection, "p1", Some("sale-1"), None, 1000, "payment").expect("payment");
+    seed_payment(&connection, "p1", Some("sale-1"), None, 1000, "payment").expect("payment");
 
     assert_refused(
-        connection.execute("UPDATE StockMovement SET change = 6 WHERE id = 'm1'", []),
+        common::seed(&connection, |connection| {
+            connection.execute("UPDATE StockMovement SET change = 6 WHERE id = 'm1'", [])
+        }),
         "IMMUTABLE",
     );
     assert_refused(
-        connection.execute("DELETE FROM StockMovement WHERE id = 'm1'", []),
+        common::seed(&connection, |connection| {
+            connection.execute("DELETE FROM StockMovement WHERE id = 'm1'", [])
+        }),
         "IMMUTABLE",
     );
     assert_refused(
-        connection.execute("UPDATE Payment SET amountCents = 1 WHERE id = 'p1'", []),
+        common::seed(&connection, |connection| {
+            connection.execute("UPDATE Payment SET amountCents = 1 WHERE id = 'p1'", [])
+        }),
         "IMMUTABLE",
     );
     assert_refused(
-        connection.execute("DELETE FROM Payment WHERE id = 'p1'", []),
+        common::seed(&connection, |connection| {
+            connection.execute("DELETE FROM Payment WHERE id = 'p1'", [])
+        }),
         "IMMUTABLE",
     );
 
@@ -276,10 +328,12 @@ fn movements_and_payments_cannot_be_updated_or_deleted_while_parent_exists() {
 fn batch_cannot_be_inserted_below_zero() {
     let (_guard, connection) = migrated_database();
     assert_refused(
-        connection.execute(
+        common::seed(&connection, |connection| {
+            connection.execute(
             "INSERT INTO ProductBatch (id, productId, quantity, createdAt) VALUES ('batch-neg', 'prod-1', -1, ?1)",
             [NOW],
-        ),
+        )
+        }),
         "NEGATIVE_STOCK",
     );
 }
@@ -288,7 +342,7 @@ fn batch_cannot_be_inserted_below_zero() {
 fn batch_cannot_be_lowered_below_zero() {
     let (_guard, connection) = migrated_database();
     assert_refused(
-        movement(
+        seed_movement(
             &connection,
             "m1",
             "batch-1",
@@ -300,10 +354,12 @@ fn batch_cannot_be_lowered_below_zero() {
         "NEGATIVE_STOCK",
     );
     assert_refused(
-        connection.execute(
-            "UPDATE ProductBatch SET quantity = -1 WHERE id = 'batch-1'",
-            [],
-        ),
+        common::seed(&connection, |connection| {
+            connection.execute(
+                "UPDATE ProductBatch SET quantity = -1 WHERE id = 'batch-1'",
+                [],
+            )
+        }),
         "NEGATIVE_STOCK",
     );
     assert_eq!(quantity(&connection, "batch-1"), 0);
@@ -323,7 +379,7 @@ fn batch_below_zero_from_before_upgrade_may_rise_but_not_fall() {
         .pragma_update(None, "foreign_keys", "ON")
         .expect("enable foreign keys");
 
-    movement(
+    seed_movement(
         &connection,
         "m1",
         "batch-1",
@@ -334,7 +390,7 @@ fn batch_below_zero_from_before_upgrade_may_rise_but_not_fall() {
     )
     .expect("rise to -1");
     assert_eq!(quantity(&connection, "batch-1"), -1);
-    movement(
+    seed_movement(
         &connection,
         "m2",
         "batch-1",
@@ -346,7 +402,7 @@ fn batch_below_zero_from_before_upgrade_may_rise_but_not_fall() {
     .expect("rise to 4");
     assert_eq!(quantity(&connection, "batch-1"), 4);
     assert_refused(
-        movement(
+        seed_movement(
             &connection,
             "m3",
             "batch-1",
@@ -363,7 +419,7 @@ fn batch_below_zero_from_before_upgrade_may_rise_but_not_fall() {
 #[test]
 fn deleting_unused_batch_removes_its_movements() {
     let (_guard, connection) = migrated_database();
-    movement(
+    seed_movement(
         &connection,
         "m1",
         "batch-1",
@@ -374,9 +430,10 @@ fn deleting_unused_batch_removes_its_movements() {
     )
     .expect("movement");
 
-    connection
-        .execute("DELETE FROM ProductBatch WHERE id = 'batch-1'", [])
-        .expect("delete unused batch");
+    common::seed(&connection, |connection| {
+        connection.execute("DELETE FROM ProductBatch WHERE id = 'batch-1'", [])
+    })
+    .expect("delete unused batch");
     assert_eq!(
         count(
             &connection,
@@ -389,25 +446,27 @@ fn deleting_unused_batch_removes_its_movements() {
 #[test]
 fn deleting_batch_used_by_an_item_is_refused() {
     let (_guard, connection) = migrated_database();
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES ('item-1', 'sale-1', 'prod-1', 'batch-1', 1, 2.0)",
             [],
-        )
+        ))
         .expect("sale item");
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice) VALUES ('pitem-1', 'purchase-1', 'prod-1', 'batch-2', 1, 2.0)",
             [],
-        )
+        ))
         .expect("purchase item");
 
     assert_refused(
-        connection.execute("DELETE FROM ProductBatch WHERE id = 'batch-1'", []),
+        common::seed(&connection, |connection| {
+            connection.execute("DELETE FROM ProductBatch WHERE id = 'batch-1'", [])
+        }),
         "BATCH_IN_USE",
     );
     assert_refused(
-        connection.execute("DELETE FROM ProductBatch WHERE id = 'batch-2'", []),
+        common::seed(&connection, |connection| {
+            connection.execute("DELETE FROM ProductBatch WHERE id = 'batch-2'", [])
+        }),
         "BATCH_IN_USE",
     );
     assert_eq!(
@@ -422,15 +481,16 @@ fn deleting_batch_used_by_an_item_is_refused() {
 #[test]
 fn deleting_product_used_by_an_item_is_refused() {
     let (_guard, connection) = migrated_database();
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES ('item-1', 'sale-1', 'prod-1', 'batch-1', 1, 2.0)",
             [],
-        )
+        ))
         .expect("sale item");
 
     assert_refused(
-        connection.execute("DELETE FROM Product WHERE id = 'prod-1'", []),
+        common::seed(&connection, |connection| {
+            connection.execute("DELETE FROM Product WHERE id = 'prod-1'", [])
+        }),
         "PRODUCT_IN_USE",
     );
     assert_eq!(
@@ -445,7 +505,7 @@ fn deleting_product_used_by_an_item_is_refused() {
 #[test]
 fn deleting_sale_removes_its_payments_and_keeps_its_movements() {
     let (_guard, connection) = migrated_database();
-    movement(
+    seed_movement(
         &connection,
         "m1",
         "batch-1",
@@ -455,7 +515,7 @@ fn deleting_sale_removes_its_payments_and_keeps_its_movements() {
         None,
     )
     .expect("stock");
-    movement(
+    seed_movement(
         &connection,
         "m2",
         "batch-1",
@@ -465,11 +525,12 @@ fn deleting_sale_removes_its_payments_and_keeps_its_movements() {
         None,
     )
     .expect("sale movement");
-    payment(&connection, "p1", Some("sale-1"), None, 1000, "payment").expect("payment");
+    seed_payment(&connection, "p1", Some("sale-1"), None, 1000, "payment").expect("payment");
 
-    connection
-        .execute("DELETE FROM Sale WHERE id = 'sale-1'", [])
-        .expect("delete sale");
+    common::seed(&connection, |connection| {
+        connection.execute("DELETE FROM Sale WHERE id = 'sale-1'", [])
+    })
+    .expect("delete sale");
     assert_eq!(
         count(
             &connection,
@@ -491,7 +552,7 @@ fn deleting_sale_removes_its_payments_and_keeps_its_movements() {
 #[test]
 fn deleting_purchase_removes_its_payments_and_keeps_its_movements() {
     let (_guard, connection) = migrated_database();
-    movement(
+    seed_movement(
         &connection,
         "m1",
         "batch-1",
@@ -501,11 +562,12 @@ fn deleting_purchase_removes_its_payments_and_keeps_its_movements() {
         Some("purchase-1"),
     )
     .expect("purchase movement");
-    payment(&connection, "p1", None, Some("purchase-1"), 500, "payment").expect("payment");
+    seed_payment(&connection, "p1", None, Some("purchase-1"), 500, "payment").expect("payment");
 
-    connection
-        .execute("DELETE FROM Purchase WHERE id = 'purchase-1'", [])
-        .expect("delete purchase");
+    common::seed(&connection, |connection| {
+        connection.execute("DELETE FROM Purchase WHERE id = 'purchase-1'", [])
+    })
+    .expect("delete purchase");
     assert_eq!(
         count(
             &connection,
@@ -528,22 +590,21 @@ fn deleting_purchase_removes_its_payments_and_keeps_its_movements() {
 fn deleting_user_with_movements_or_payments_is_not_blocked() {
     let (_guard, connection) = migrated_database();
     common::seed_dashboard_user(&connection, "user-2").expect("second user");
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO StockMovement (id, batchId, change, type, createdAt, userId, userName, beforeUpgrade) VALUES ('m-user', 'batch-1', 2, 'starting_quantity', ?1, 'user-2', 'second', 0)",
             [NOW],
-        )
+        ))
         .expect("movement by second user");
-    connection
-        .execute(
+    common::seed(&connection, |connection| connection.execute(
             "INSERT INTO Payment (id, saleId, amountCents, kind, createdAt, userId, userName) VALUES ('p-user', 'sale-1', 300, 'payment', ?1, 'user-2', 'second')",
             [NOW],
-        )
+        ))
         .expect("payment by second user");
 
-    connection
-        .execute("DELETE FROM User WHERE id = 'user-2'", [])
-        .expect("delete user with history");
+    common::seed(&connection, |connection| {
+        connection.execute("DELETE FROM User WHERE id = 'user-2'", [])
+    })
+    .expect("delete user with history");
     let (user_id, user_name): (String, String) = connection
         .query_row(
             "SELECT userId, userName FROM StockMovement WHERE id = 'm-user'",
@@ -574,7 +635,7 @@ fn cascaded_child_trigger_does_not_see_deleted_parent() {
              END;",
         )
         .expect("probe triggers");
-    movement(
+    seed_movement(
         &connection,
         "m1",
         "batch-1",
@@ -584,14 +645,16 @@ fn cascaded_child_trigger_does_not_see_deleted_parent() {
         None,
     )
     .expect("movement");
-    payment(&connection, "p1", Some("sale-1"), None, 1000, "payment").expect("payment");
+    seed_payment(&connection, "p1", Some("sale-1"), None, 1000, "payment").expect("payment");
 
-    connection
-        .execute("DELETE FROM ProductBatch WHERE id = 'batch-1'", [])
-        .expect("cascade from batch deletes its movement");
-    connection
-        .execute("DELETE FROM Sale WHERE id = 'sale-1'", [])
-        .expect("cascade from sale deletes its payment");
+    common::seed(&connection, |connection| {
+        connection.execute("DELETE FROM ProductBatch WHERE id = 'batch-1'", [])
+    })
+    .expect("cascade from batch deletes its movement");
+    common::seed(&connection, |connection| {
+        connection.execute("DELETE FROM Sale WHERE id = 'sale-1'", [])
+    })
+    .expect("cascade from sale deletes its payment");
 
     assert_eq!(count(&connection, "SELECT count(*) FROM probe"), 2);
     assert_eq!(
@@ -608,15 +671,15 @@ fn cascaded_child_trigger_does_not_see_deleted_parent() {
 fn check_constraints_reject_invalid_rows() {
     let (_guard, connection) = migrated_database();
     assert_refused(
-        movement(&connection, "m1", "batch-1", 0, "sale", None, None),
+        seed_movement(&connection, "m1", "batch-1", 0, "sale", None, None),
         "CHECK",
     );
     assert_refused(
-        movement(&connection, "m2", "batch-1", 1, "unknown_type", None, None),
+        seed_movement(&connection, "m2", "batch-1", 1, "unknown_type", None, None),
         "CHECK",
     );
     assert_refused(
-        movement(
+        seed_movement(
             &connection,
             "m3",
             "batch-1",
@@ -628,11 +691,11 @@ fn check_constraints_reject_invalid_rows() {
         "CHECK",
     );
     assert_refused(
-        payment(&connection, "p1", None, None, 100, "payment"),
+        seed_payment(&connection, "p1", None, None, 100, "payment"),
         "CHECK",
     );
     assert_refused(
-        payment(
+        seed_payment(
             &connection,
             "p2",
             Some("sale-1"),
@@ -643,14 +706,14 @@ fn check_constraints_reject_invalid_rows() {
         "CHECK",
     );
     assert_refused(
-        payment(&connection, "p3", Some("sale-1"), None, 0, "correction"),
+        seed_payment(&connection, "p3", Some("sale-1"), None, 0, "correction"),
         "CHECK",
     );
     assert_refused(
-        payment(&connection, "p4", Some("sale-1"), None, -100, "payment"),
+        seed_payment(&connection, "p4", Some("sale-1"), None, -100, "payment"),
         "CHECK",
     );
-    payment(&connection, "p5", Some("sale-1"), None, -100, "correction")
+    seed_payment(&connection, "p5", Some("sale-1"), None, -100, "correction")
         .expect("a negative correction is allowed");
 }
 
@@ -676,4 +739,395 @@ fn data_issue_allows_one_open_issue_per_record_and_kind() {
         )
         .expect("resolve first issue");
     insert("i5", Some("batch-1"), None).expect("a new issue after the old one is resolved");
+}
+
+/// Runs `body` as a logged transaction, the way the commit code will (research R1): the change id is
+/// reserved in `SyncState.currentChange`, the mode is `local`, and the change row exists before the
+/// commit. The real commit empties `PendingOp`; this helper does the same after `body` has read it.
+fn logged_transaction(connection: &Connection, change_id: i64, body: impl FnOnce(&Connection)) {
+    // The upgrade's starting changes hold the low ids and sequence numbers.
+    let change_id = change_id + 1_000;
+    connection
+        .execute_batch("BEGIN")
+        .expect("begin logged transaction");
+    connection
+        .execute(
+            "INSERT OR IGNORE INTO Device (localId, deviceId) VALUES (1, 'device-1')",
+            [],
+        )
+        .expect("device");
+    connection
+        .execute(
+            "UPDATE SyncState SET mode = 'local', currentChange = ?1 WHERE id = 1",
+            [change_id],
+        )
+        .expect("local mode");
+    connection
+        .execute(
+            "INSERT INTO Change (id, device, seq, clockMs, counter, formatVersion, appVersion, recordedAt, resolves, payload, status) VALUES (?1, 1, ?1, ?1, 0, 1, 'test', ?2, 0, X'00', 'ready')",
+            params![change_id, NOW],
+        )
+        .expect("change row");
+    body(connection);
+    connection
+        .execute("DELETE FROM PendingOp", [])
+        .expect("clear pending operations");
+    connection
+        .execute(
+            "UPDATE SyncState SET mode = 'none', currentChange = NULL WHERE id = 1",
+            [],
+        )
+        .expect("mode none");
+    connection
+        .execute_batch("COMMIT")
+        .expect("commit logged transaction");
+}
+
+type PendingOp = (String, String, String, Option<String>);
+
+/// The pending operations of the current transaction, in order: table, row id, operation, columns.
+fn pending_ops(connection: &Connection) -> Vec<PendingOp> {
+    let mut statement = connection
+        .prepare("SELECT tableName, rowId, op, columns FROM PendingOp ORDER BY n")
+        .expect("prepare pending operations");
+    statement
+        .query_map([], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })
+        .expect("read pending operations")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("collect pending operations")
+}
+
+fn pending(table: &str, row: &str, op: &str, columns: Option<&str>) -> PendingOp {
+    (
+        table.to_owned(),
+        row.to_owned(),
+        op.to_owned(),
+        columns.map(str::to_owned),
+    )
+}
+
+fn set_mode(connection: &Connection, mode: &str) {
+    connection
+        .execute("UPDATE SyncState SET mode = ?1 WHERE id = 1", [mode])
+        .expect("set mode");
+}
+
+#[test]
+fn capture_triggers_cover_twelve_tables_with_three_operations_each() {
+    let (_guard, connection) = migrated_database();
+    let mut statement = connection
+        .prepare("SELECT tbl_name, name FROM sqlite_master WHERE type = 'trigger' AND name LIKE 'capture_%' ORDER BY name")
+        .expect("prepare trigger list");
+    let triggers = statement
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })
+        .expect("read triggers")
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .expect("collect triggers");
+    assert_eq!(triggers.len(), 36);
+    let tables: BTreeSet<&str> = triggers.iter().map(|(table, _)| table.as_str()).collect();
+    let expected: BTreeSet<&str> = [
+        "User",
+        "Inventory",
+        "Customer",
+        "Provider",
+        "Product",
+        "ProductBatch",
+        "Purchase",
+        "PurchaseItem",
+        "Sale",
+        "SaleItem",
+        "StockMovement",
+        "Payment",
+    ]
+    .into_iter()
+    .collect();
+    assert_eq!(tables, expected);
+    for table in &expected {
+        for operation in ["insert", "update", "delete"] {
+            let name = format!("capture_{table}_{operation}");
+            assert!(
+                triggers.iter().any(|(t, n)| t == table && *n == name),
+                "missing trigger {name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn capture_refuses_in_mode_none_and_is_silent_in_mode_apply() {
+    let (_guard, connection) = migrated_database();
+    common::seed_dashboard_customer(&connection, "cust-2", "inv-1", "Grace", "Hopper", None)
+        .expect("logged customer");
+    for sql in [
+        "INSERT INTO Customer (id, firstname, lastname, inventoryId, createdAt, updatedAt) SELECT 'cust-4', firstname, lastname, inventoryId, createdAt, updatedAt FROM Customer WHERE id = 'cust-2'",
+        "UPDATE Customer SET lastname = 'Murray' WHERE id = 'cust-2'",
+        "DELETE FROM Customer WHERE id = 'cust-2'",
+    ] {
+        let error = connection.execute(sql, []).expect_err("write in mode none");
+        assert!(error.to_string().contains("UNLOGGED_WRITE"), "{sql}: {error}");
+    }
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM PendingOp"), 0);
+
+    set_mode(&connection, "apply");
+    common::seed_dashboard_customer(&connection, "cust-3", "inv-1", "Edsger", "Dijkstra", None)
+        .expect("customer in mode apply");
+    connection
+        .execute(
+            "UPDATE Customer SET lastname = 'Dijkstra' WHERE id = 'cust-3'",
+            [],
+        )
+        .expect("update in mode apply");
+    connection
+        .execute("DELETE FROM Customer WHERE id = 'cust-3'", [])
+        .expect("delete in mode apply");
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM PendingOp"), 0);
+    set_mode(&connection, "none");
+}
+
+#[test]
+fn local_insert_and_update_record_only_really_changed_columns() {
+    let (_guard, connection) = migrated_database();
+    logged_transaction(&connection, 1, |connection| {
+        common::seed_dashboard_customer(connection, "cust-2", "inv-1", "Grace", "Hopper", None)
+            .expect("customer");
+        assert_eq!(
+            pending_ops(connection),
+            vec![pending("Customer", "cust-2", "insert", None)]
+        );
+    });
+
+    logged_transaction(&connection, 2, |connection| {
+        // Same values, NULL to NULL included: nothing is recorded, not even an empty update.
+        connection
+            .execute(
+                "UPDATE Customer SET firstname = 'Ada', lastname = 'Lovelace', address = NULL WHERE id = 'cust-1'",
+                [],
+            )
+            .expect("unchanged update");
+        assert!(pending_ops(connection).is_empty());
+
+        // Only the columns whose value changed are listed, in table order.
+        connection
+            .execute(
+                "UPDATE Customer SET lastname = 'Byron', address = 'Main St' WHERE id = 'cust-1'",
+                [],
+            )
+            .expect("changed update");
+        assert_eq!(
+            pending_ops(connection),
+            vec![pending(
+                "Customer",
+                "cust-1",
+                "update",
+                Some(r#"["lastname","address"]"#)
+            )]
+        );
+    });
+}
+
+#[test]
+fn movement_and_payment_inserts_do_not_log_quantity_or_paid_updates() {
+    let (_guard, connection) = migrated_database();
+    logged_transaction(&connection, 1, |connection| {
+        movement(
+            connection,
+            "m-local",
+            "batch-1",
+            5,
+            "stock_correction",
+            None,
+            None,
+        )
+        .expect("local movement");
+        assert_eq!(quantity(connection, "batch-1"), 5);
+        assert_eq!(
+            pending_ops(connection),
+            vec![pending("StockMovement", "m-local", "insert", None)]
+        );
+
+        payment(connection, "p-local", Some("sale-1"), None, 500, "payment")
+            .expect("local payment");
+        assert_close(paid(connection, "Sale", "sale-1"), 5.0);
+        // The batch and the sale changed too, but only the two inserted rows are recorded.
+        assert_eq!(
+            pending_ops(connection),
+            vec![
+                pending("StockMovement", "m-local", "insert", None),
+                pending("Payment", "p-local", "insert", None),
+            ]
+        );
+    });
+}
+
+#[test]
+fn updates_of_derived_columns_alone_log_nothing() {
+    let (_guard, connection) = migrated_database();
+    logged_transaction(&connection, 1, |connection| {
+        connection
+            .execute(
+                "UPDATE ProductBatch SET quantity = 7 WHERE id = 'batch-1'",
+                [],
+            )
+            .expect("batch quantity");
+        connection
+            .execute("UPDATE Sale SET paidAmount = 3 WHERE id = 'sale-1'", [])
+            .expect("sale paid amount");
+        connection
+            .execute(
+                "UPDATE Purchase SET paidAmount = 4 WHERE id = 'purchase-1'",
+                [],
+            )
+            .expect("purchase paid amount");
+        assert!(pending_ops(connection).is_empty());
+    });
+}
+
+#[test]
+fn cascaded_deletes_are_captured() {
+    let (_guard, connection) = migrated_database();
+    seed_payment(&connection, "p-old", Some("sale-1"), None, 500, "payment").expect("old payment");
+    seed_movement(
+        &connection,
+        "m-old",
+        "batch-2",
+        3,
+        "stock_correction",
+        None,
+        None,
+    )
+    .expect("old movement");
+    logged_transaction(&connection, 1, |connection| {
+        connection
+            .execute("DELETE FROM Sale WHERE id = 'sale-1'", [])
+            .expect("delete sale");
+        connection
+            .execute("DELETE FROM ProductBatch WHERE id = 'batch-2'", [])
+            .expect("delete batch");
+        let operations = pending_ops(connection);
+        assert!(operations.contains(&pending("Sale", "sale-1", "delete", None)));
+        assert!(operations.contains(&pending("Payment", "p-old", "delete", None)));
+        assert!(operations.contains(&pending("ProductBatch", "batch-2", "delete", None)));
+        assert!(operations.contains(&pending("StockMovement", "m-old", "delete", None)));
+    });
+}
+
+#[test]
+fn applied_amounts_replace_full_amounts_in_quantity_and_paid_amount() {
+    let (_guard, connection) = migrated_database();
+    seed_movement(
+        &connection,
+        "m-in",
+        "batch-1",
+        10,
+        "stock_correction",
+        None,
+        None,
+    )
+    .expect("stock in");
+    connection
+        .execute(
+            "INSERT INTO AppliedAmount (recordId, applied, held) VALUES ('m-short', -2, -2)",
+            [],
+        )
+        .expect("applied amount of a short movement");
+    seed_movement(
+        &connection,
+        "m-short",
+        "batch-1",
+        -4,
+        "stock_correction",
+        None,
+        None,
+    )
+    .expect("short movement");
+    assert_eq!(quantity(&connection, "batch-1"), 8);
+
+    seed_payment(&connection, "p-full", Some("sale-1"), None, 1000, "payment").expect("payment");
+    connection
+        .execute(
+            "INSERT INTO AppliedAmount (recordId, applied, held) VALUES ('p-part', 300, 300)",
+            [],
+        )
+        .expect("applied amount of a partly applied payment");
+    seed_payment(&connection, "p-part", Some("sale-1"), None, 600, "payment")
+        .expect("partly applied payment");
+    assert_close(paid(&connection, "Sale", "sale-1"), 13.0);
+}
+
+#[test]
+fn apply_mode_is_silent_and_exempts_only_a_matching_negative_baseline() {
+    let (_guard, connection) = migrated_database();
+    set_mode(&connection, "apply");
+    movement(
+        &connection,
+        "m-merged",
+        "batch-1",
+        5,
+        "stock_correction",
+        None,
+        None,
+    )
+    .expect("merged movement");
+    payment(
+        &connection,
+        "p-merged",
+        Some("sale-1"),
+        None,
+        500,
+        "payment",
+    )
+    .expect("merged payment");
+    assert_eq!(quantity(&connection, "batch-1"), 0);
+    assert_close(paid(&connection, "Sale", "sale-1"), 0.0);
+
+    connection
+        .execute(
+            "INSERT INTO BatchBaseline (batchId, quantity) VALUES ('batch-neg', -2)",
+            [],
+        )
+        .expect("negative baseline");
+    common::seed_dashboard_batch(&connection, "batch-neg", "prod-1", None, -2)
+        .expect("batch restored at its negative baseline");
+    assert_refused(
+        common::seed_dashboard_batch(&connection, "batch-bad", "prod-1", None, -3),
+        "NEGATIVE_STOCK",
+    );
+    set_mode(&connection, "none");
+    assert_refused(
+        common::seed_dashboard_batch(&connection, "batch-none", "prod-1", None, -2),
+        "NEGATIVE_STOCK",
+    );
+}
+
+#[test]
+fn upgrade_stores_each_sub_cent_remainder_once() {
+    let (_guard, connection) = database_before_ledger_migration();
+    connection
+        .execute(
+            "UPDATE Sale SET paidAmount = 33.333 WHERE id = 'sale-1'",
+            [],
+        )
+        .expect("pre-upgrade paid amount");
+    migrate::apply_pending(&connection).expect("apply ledger and change log migrations");
+    connection
+        .pragma_update(None, "foreign_keys", "ON")
+        .expect("enable foreign keys");
+
+    assert_close(paid(&connection, "Sale", "sale-1"), 33.333);
+    let remainder: f64 = connection
+        .query_row(
+            "SELECT amount FROM PaidRemainder WHERE recordId = 'sale-1'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("remainder of the upgraded sale");
+    assert_close(remainder, 0.003);
+    assert_eq!(count(&connection, "SELECT COUNT(*) FROM PaidRemainder"), 1);
+
+    seed_payment(&connection, "p-new", Some("sale-1"), None, 1000, "payment").expect("new payment");
+    assert_close(paid(&connection, "Sale", "sale-1"), 43.333);
 }

@@ -99,17 +99,52 @@ pub(crate) fn sync_file(path: &Path) -> Result<(), AppError> {
         .map_err(failed)
 }
 
+/// The business tables (data-model.md, research R1). Only their rows are data. The sync tables, such as
+/// `Device` and `SyncDataset`, are structural state and never make a database count as having data.
+const BUSINESS_TABLES: [&str; 12] = [
+    "User",
+    "Inventory",
+    "Customer",
+    "Provider",
+    "Product",
+    "ProductBatch",
+    "Purchase",
+    "PurchaseItem",
+    "Sale",
+    "SaleItem",
+    "StockMovement",
+    "Payment",
+];
+
+/// The rows of a business table. A table that an older backup does not have holds no rows.
+fn row_count(connection: &Connection, table: &str) -> Result<i64, AppError> {
+    let exists: bool = connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?1)",
+        [table],
+        |row| row.get(0),
+    )?;
+    if !exists {
+        return Ok(0);
+    }
+    Ok(
+        connection.query_row(&format!("SELECT count(*) FROM \"{table}\""), [], |row| {
+            row.get::<_, i64>(0)
+        })?,
+    )
+}
+
 pub(crate) fn has_data(connection: &Connection) -> Result<bool, AppError> {
-    let row_counts = counts(connection)?;
-    if !row_counts.values().any(|count| *count > 0) {
+    let mut business_rows = 0;
+    for table in BUSINESS_TABLES {
+        business_rows += row_count(connection, table)?;
+    }
+    if business_rows == 0 {
         return Ok(false);
     }
     // The multi-inventory migration inserts this sentinel on a fresh install.
     // It is structural state, not user data, and must not create a safety copy.
-    let only_default_inventory = row_counts.get("Inventory") == Some(&1)
-        && row_counts
-            .iter()
-            .all(|(table, count)| table == "Inventory" || *count == 0)
+    let only_default_inventory = business_rows == 1
+        && row_count(connection, "Inventory")? == 1
         && connection.query_row(
             "SELECT count(*) FROM Inventory WHERE id != 'default'",
             [],
@@ -433,4 +468,69 @@ pub fn restore_safety_copy(
     admin: &super::auth::AdminCredentials,
 ) -> Result<super::restore::RestoreOutcome, AppError> {
     super::restore::restore_safety_database(db, data_dir, admin)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::customers::{self, CustomerInput};
+    use crate::db::test_support::migrated_file;
+    use crate::sync::actor::Actor;
+    use crate::sync::transaction::LoggedTransaction;
+
+    /// A migrated database with the untouched built-in inventory, as a new install has.
+    fn fresh() -> (crate::db::test_support::ScratchDir, Connection) {
+        let (scratch, path) = migrated_file().unwrap();
+        let connection = Connection::open(&path).unwrap();
+        (scratch, connection)
+    }
+
+    #[test]
+    fn a_fresh_database_has_no_data() {
+        let (_scratch, connection) = fresh();
+
+        assert!(!has_data(&connection).unwrap());
+    }
+
+    #[test]
+    fn a_fresh_database_with_device_and_sync_dataset_rows_has_no_data() {
+        let (_scratch, connection) = fresh();
+        connection
+            .execute(
+                "INSERT INTO Device (deviceId) VALUES ('00000000-0000-4000-8000-000000000001')",
+                [],
+            )
+            .unwrap();
+        connection
+            .execute("INSERT INTO SyncDataset (id, datasetId) VALUES (1, '123e4567-e89b-42d3-a456-426614174000')", [])
+            .unwrap();
+
+        assert!(!has_data(&connection).unwrap());
+    }
+
+    #[test]
+    fn a_customer_is_data() {
+        let (_scratch, connection) = fresh();
+        // No user row: a user would count as data by itself.
+        let actor = Actor {
+            id: "test-actor".to_owned(),
+            user_name: "test".to_owned(),
+            is_admin: true,
+        };
+        let transaction = LoggedTransaction::begin(&connection, &actor).unwrap();
+        customers::repo::create_in_transaction(
+            &transaction,
+            "default",
+            &CustomerInput {
+                firstname: "Sara".to_owned(),
+                lastname: "Hassan".to_owned(),
+                phone: None,
+                address: None,
+            },
+        )
+        .unwrap();
+        transaction.commit().unwrap();
+
+        assert!(has_data(&connection).unwrap());
+    }
 }

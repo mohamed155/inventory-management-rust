@@ -52,6 +52,33 @@ pub enum CurrencyCode {
     Gbp,
 }
 
+impl CurrencyCode {
+    /// The code as stored in the database and in the old preferences.
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::Egp => "EGP",
+            Self::Usd => "USD",
+            Self::Eur => "EUR",
+            Self::Sar => "SAR",
+            Self::Aed => "AED",
+            Self::Gbp => "GBP",
+        }
+    }
+
+    /// The currency with this exact code.
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "EGP" => Some(Self::Egp),
+            "USD" => Some(Self::Usd),
+            "EUR" => Some(Self::Eur),
+            "SAR" => Some(Self::Sar),
+            "AED" => Some(Self::Aed),
+            "GBP" => Some(Self::Gbp),
+            _ => None,
+        }
+    }
+}
+
 /// The imported date format setting.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
 pub enum DateFormatPattern {
@@ -266,15 +293,10 @@ fn parse_primary_color(value: Option<&Value>) -> PrimaryColor {
 }
 
 fn parse_currency(value: Option<&Value>) -> CurrencyCode {
-    match value.and_then(Value::as_str) {
-        Some("EGP") => CurrencyCode::Egp,
-        Some("USD") => CurrencyCode::Usd,
-        Some("EUR") => CurrencyCode::Eur,
-        Some("SAR") => CurrencyCode::Sar,
-        Some("AED") => CurrencyCode::Aed,
-        Some("GBP") => CurrencyCode::Gbp,
-        _ => CurrencyCode::Egp,
-    }
+    value
+        .and_then(Value::as_str)
+        .and_then(CurrencyCode::from_code)
+        .unwrap_or(CurrencyCode::Egp)
 }
 
 fn parse_date_format(value: Option<&Value>) -> DateFormatPattern {

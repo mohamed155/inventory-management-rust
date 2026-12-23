@@ -1,14 +1,23 @@
 //! Backend error reporting (spec 007, US6, research R8): the allowlist, the classification of error
 //! codes, and when reporting is off.
 
+#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+mod common;
+
 use std::collections::BTreeMap;
 
+use common::sync::{self, Replica, Shop};
 use inventory_management::error::{AppError, ErrorCode};
 use inventory_management::reporting::{init_with, rewrite_user_path, scrub_event, should_capture};
+use inventory_management::startup::report;
+use inventory_management::users::repo as users;
+use rusqlite::Connection;
 use sentry::protocol::{
     Breadcrumb, ClientSdkInfo, Context, DeviceContext, Event, Exception, Frame, OsContext, Request,
     Stacktrace, User, Values,
 };
+use serde_json::json;
 
 /// SC-005's sample customer data. The path samples are the user name in `SAMPLE_PATH`; the folders below it
 /// (`AppData`, `Documents`) are not customer data and stay.
@@ -160,7 +169,14 @@ fn only_database_internal_and_busy_errors_are_reported() {
             | ErrorCode::PaidExceedsTotal
             | ErrorCode::PaidBelowZero
             | ErrorCode::InvalidPaymentAmount
-            | ErrorCode::IssueNotAcknowledgeable => false,
+            | ErrorCode::IssueNotAcknowledgeable
+            | ErrorCode::SignInBlocked
+            | ErrorCode::ChangeTooLarge
+            | ErrorCode::DatasetMismatch
+            | ErrorCode::SetTooLarge
+            | ErrorCode::SetMalformed
+            | ErrorCode::InvalidRole
+            | ErrorCode::PriceBelowZero => false,
         }
     }
 
@@ -199,6 +215,13 @@ fn only_database_internal_and_busy_errors_are_reported() {
         ErrorCode::PaidBelowZero,
         ErrorCode::InvalidPaymentAmount,
         ErrorCode::IssueNotAcknowledgeable,
+        ErrorCode::SignInBlocked,
+        ErrorCode::ChangeTooLarge,
+        ErrorCode::DatasetMismatch,
+        ErrorCode::SetTooLarge,
+        ErrorCode::SetMalformed,
+        ErrorCode::InvalidRole,
+        ErrorCode::PriceBelowZero,
         ErrorCode::Internal,
     ] {
         assert_eq!(code.is_reported(), expected_reported(code), "{code:?}");
@@ -297,4 +320,181 @@ fn reporting_is_off_without_an_address_or_outside_release_builds() {
 #[test]
 fn reporting_starts_with_an_address_in_a_release_build() {
     assert!(init_with(Some("https://public@example.invalid/1"), true).is_some());
+}
+
+// ---- sync diagnostics (spec 011, T063, FR-008) ----------------------------------------------------
+
+const NAME: &str = "Qzxname";
+const PHONE: &str = "+20-555-0199-4242";
+const OTHER_PHONE: &str = "+20-555-0188-3131";
+const PRICE: f64 = 7351.25;
+const PASSWORD: &str = "Qzx-password-99";
+
+fn rows(connection: &Connection, sql: &str) -> Vec<String> {
+    connection
+        .prepare(sql)
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// `line` as the first change of another device, later than everything, then altered by `edit`.
+fn forged(line: &[u8], edit: impl FnOnce(&mut serde_json::Value)) -> Vec<u8> {
+    let mut change = sync::envelope(line);
+    change["device"] = json!(uuid::Uuid::new_v4().to_string());
+    change["seq"] = json!(1);
+    change["clock"] = json!([sync::now_ms() + sync::DAY_MS, 0]);
+    change["unapplied"] = json!([]);
+    edit(&mut change);
+    change.to_string().into_bytes()
+}
+
+fn new_password(replica: &Replica, by: &str, user: &str, password: &str) {
+    let changes = users::UserUpdate {
+        password: Some(password.to_owned()),
+        ..users::UserUpdate::default()
+    };
+    users::update(replica, user, changes, by).unwrap();
+}
+
+#[test]
+fn sync_keeps_business_data_out_of_diagnostics_logs_and_reports() {
+    let logs = common::temp_dir().unwrap();
+    assert!(report::set_runtime_log_dirs(logs.clone(), None));
+
+    let (a, b) = (Replica::new_install(), Replica::new_install());
+    let shop = Shop::open(&a, "owner");
+    let customer = a.add_customer(&shop, NAME, Some("+20-555-0000-1111"));
+    b.pull(&a);
+    let now = sync::now_ms();
+    // A phone conflict, a password conflict and an amount.
+    a.edit_at(now, &shop.user, "Customer", &customer, "phone", PHONE);
+    b.edit_at(
+        now + 1,
+        &shop.user,
+        "Customer",
+        &customer,
+        "phone",
+        OTHER_PHONE,
+    );
+    a.edit_at(
+        now + 2,
+        &shop.user,
+        "Product",
+        &shop.product,
+        "unitPrice",
+        PRICE,
+    );
+    new_password(&a, &shop.user, &shop.user, PASSWORD);
+    new_password(&b, &shop.user, &shop.user, "Qzx-password-77");
+    sync::converge(&[&a, &b]);
+
+    let line = a.own_lines().pop().unwrap();
+    let rejected = forged(&line, |change| {
+        change["body"] = json!({"ops": [{"op": NAME, "phone": PHONE, "amount": PRICE}]});
+    });
+    let newer = forged(&line, |change| {
+        change["v"] = json!(2);
+        change["body"] = json!({ "name": NAME });
+    });
+    let waiting = forged(&line, |change| {
+        change["seen"] = json!({ uuid::Uuid::new_v4().to_string(): 5 });
+        change["app"] = json!(PHONE);
+    });
+    let not_stored = forged(&line, |change| change["v"] = json!(NAME));
+    let mut reused = sync::envelope(&line);
+    reused["app"] = json!(NAME);
+    let lines = [
+        rejected,
+        newer,
+        waiting,
+        not_stored,
+        reused.to_string().into_bytes(),
+    ];
+    let report = b.receive_lines(&a, &lines);
+    assert_eq!(
+        (
+            report.rejected,
+            report.needs_update,
+            report.waiting,
+            report.not_stored
+        ),
+        (1, 1, 1, 2)
+    );
+    // Offered again, as at the next exchange: no second entry.
+    let before = b.count("SyncDiagnostic");
+    b.receive_lines(&a, &lines);
+    assert_eq!(b.count("SyncDiagnostic"), before);
+
+    let codes = rows(&b, "SELECT code FROM SyncDiagnostic ORDER BY code");
+    assert_eq!(
+        codes,
+        [
+            "id_reused",
+            "needs_update",
+            "not_stored",
+            "rejected: the body cannot be read",
+            "waiting",
+        ]
+    );
+
+    // Refused whole sets: the error is all there is.
+    let refused = [
+        b.try_receive(format!("{{\"format\":\"{NAME}\"}}\n").as_bytes()),
+        b.try_receive(
+            format!("{{\"format\":\"im-changes\",\"version\":1,\"datasetId\":null,\"count\":2}}\n{NAME}\n")
+                .as_bytes(),
+        ),
+    ];
+    let errors = refused.map(|result| result.expect_err("the set is refused"));
+    for error in &errors {
+        report::log_runtime_error("receive", error);
+    }
+
+    let log = std::fs::read_to_string(logs.join("inventory-management.log")).unwrap();
+    assert!(log.contains("[sync]: applied="), "{log}");
+    assert!(log.contains("field=2"), "{log}");
+
+    let diagnostics = rows(
+        &b,
+        "SELECT createdAt || ' ' || code || ' ' || IFNULL(device, '') || ' ' || IFNULL(seq, '')
+         FROM SyncDiagnostic",
+    )
+    .join("\n");
+    let reports = errors
+        .iter()
+        .map(|error| {
+            format!(
+                "{} {}",
+                serde_json::to_string(error).unwrap(),
+                error.internal_detail().unwrap_or_default()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut secrets = vec![
+        NAME.to_owned(),
+        PHONE.to_owned(),
+        OTHER_PHONE.to_owned(),
+        PRICE.to_string(),
+        PASSWORD.to_owned(),
+    ];
+    let hashes = rows(&b, "SELECT password FROM User WHERE password LIKE '$2%'");
+    let conflicts = rows(&b, "SELECT id FROM Conflict");
+    assert!(!hashes.is_empty() && conflicts.len() == 2);
+    secrets.extend(hashes);
+    secrets.extend(conflicts);
+    for secret in secrets {
+        for (place, text) in [("table", &diagnostics), ("log", &log), ("report", &reports)] {
+            assert!(
+                !text.contains(&secret),
+                "{secret:?} is in the {place}: {text}"
+            );
+        }
+    }
+    assert!(errors.iter().all(|error| !should_capture(error)));
+
+    std::fs::remove_dir_all(logs).unwrap();
 }

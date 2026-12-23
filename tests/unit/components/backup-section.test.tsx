@@ -11,6 +11,7 @@ import { queryClient } from '@/lib/query-client.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 import '@/i18n/i18n.ts';
+import { useCurrentSettings } from '@/store/settings.store.ts';
 import i18n from 'i18next';
 
 const toast = vi.hoisted(() => ({ success: vi.fn(), error: vi.fn() }));
@@ -113,5 +114,42 @@ describe('BackupSection', () => {
     fireEvent.click(screen.getByRole('button', { name: i18n.t('backup.export') }));
     expect(await screen.findByText(i18n.t(`backup.error.${code}`))).toBeTruthy();
     expect(document.body.textContent?.toLowerCase()).not.toMatch(/sync|link|other device/);
+  });
+
+  it('hands the device currency to a restored database', async () => {
+    const backend = stubBackend({
+      restoreBackup: vi.fn().mockResolvedValue({ success: true, data: { status: 'restored', counts: {} } }),
+      getSafetyCopy: vi.fn().mockResolvedValue({ success: true, data: null }),
+    });
+    useCurrentSettings.setState({ currency: 'SAR' });
+    renderSection();
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('backup.openRestore') }));
+    const form = screen.getByRole('button', { name: i18n.t('backup.restore') }).closest('form')!;
+    fireEvent.change(within(form).getByLabelText(i18n.t('backup.adminPassword')), { target: { value: 'admin-pass' } });
+    fireEvent.change(within(form).getByLabelText(i18n.t('backup.password')), { target: { value: 'backup-pass' } });
+    fireEvent.submit(form);
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('Confirm') }));
+    await waitFor(() => expect(backend.adoptDeviceCurrency).toHaveBeenCalledWith('SAR'));
+  });
+
+  // A backup from before the upgrade has no currency: the handover must give it the one in use now.
+  it("takes the active inventory's current currency along into a restored database", async () => {
+    const backend = stubBackend({
+      restoreBackup: vi.fn().mockResolvedValue({ success: true, data: { status: 'restored', counts: {} } }),
+      getSafetyCopy: vi.fn().mockResolvedValue({ success: true, data: null }),
+      getAllInventories: vi.fn().mockResolvedValue({
+        success: true,
+        data: [{ id: 'inventory-1', name: 'Main', currency: 'USD', createdAt: '', updatedAt: '' }],
+      }),
+    });
+    useCurrentSettings.setState({ currency: 'SAR' });
+    renderSection();
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('backup.openRestore') }));
+    const form = screen.getByRole('button', { name: i18n.t('backup.restore') }).closest('form')!;
+    fireEvent.change(within(form).getByLabelText(i18n.t('backup.adminPassword')), { target: { value: 'admin-pass' } });
+    fireEvent.change(within(form).getByLabelText(i18n.t('backup.password')), { target: { value: 'backup-pass' } });
+    fireEvent.submit(form);
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('Confirm') }));
+    await waitFor(() => expect(backend.adoptDeviceCurrency).toHaveBeenCalledWith('USD'));
   });
 });

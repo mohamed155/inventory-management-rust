@@ -101,6 +101,7 @@ describe('fresh-install backup restore', () => {
     fireEvent.change(password, { target: { value: 'backup-pass' } });
     fireEvent.click(screen.getByRole('button', { name: i18n.t('backup.restore') }));
     await waitFor(() => expect(backend.restoreBackup).toHaveBeenCalledWith(null, 'backup-pass'));
+    await waitFor(() => expect(backend.adoptDeviceCurrency).toHaveBeenCalledOnce());
   });
 
   it('does not offer backup restore when users already exist', async () => {

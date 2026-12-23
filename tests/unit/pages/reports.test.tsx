@@ -41,6 +41,7 @@ vi.mock('recharts', () => {
   };
 });
 
+import { inventoryKeys } from '@/services/inventory.ts';
 import Reports from '@/pages/reports.tsx';
 import i18n from 'i18next';
 import '@/i18n/i18n.ts';
@@ -52,6 +53,7 @@ const createQueryClient = () => new QueryClient({
 
 const renderReports = () => {
   const queryClient = createQueryClient();
+  queryClient.setQueryData(inventoryKeys.all, []);
   render(
     <QueryClientProvider client={queryClient}>
       <Reports />

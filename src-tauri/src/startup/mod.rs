@@ -12,7 +12,9 @@ use tauri::Manager;
 use thiserror::Error;
 
 use crate::db::Db;
-use crate::error::ErrorCode;
+use crate::error::{AppError, ErrorCode};
+use crate::sync::identity;
+use crate::sync::receive::take_up;
 
 pub mod backup;
 pub mod migrate;
@@ -318,6 +320,9 @@ fn run_database(database_path: &Path, inject_startup_fault: bool) -> Result<Db, 
             &connection,
         )
     })?;
+    // Asked before the migrations: an upgrade's starting changes can create the ID.
+    let had_identity = identity::has_identity(&connection)
+        .map_err(|error| identity_startup_error(&error, database_path, &connection))?;
     migrate::apply_recovery_rule(&connection).map_err(|error| {
         database_startup_error(
             sqlite_error_code(&error, "DB_MIGRATION_FAILED"),
@@ -341,6 +346,19 @@ fn run_database(database_path: &Path, inject_startup_fault: bool) -> Result<Db, 
     migration_result.map_err(|error| {
         database_startup_error(error.code, error.cause, database_path, &connection)
     })?;
+
+    identity::check_at_startup(&connection, database_dir, had_identity)
+        .map_err(|error| identity_startup_error(&error, database_path, &connection))?;
+
+    // Changes an older version set aside. A failure leaves them set aside, and the shop must still open,
+    // so it is only logged: another device's change never locks this one out.
+    if take_up(&connection).is_err() {
+        let entry = format!(
+            "{} [WARN] changes set aside for an update could not be applied",
+            crate::time::to_bridge(chrono::Utc::now())
+        );
+        let _ = report::write_log(database_dir, None, &entry);
+    }
 
     if let Ok(journal_mode) =
         connection.query_row("PRAGMA journal_mode", [], |row| row.get::<_, String>(0))
@@ -393,6 +411,24 @@ fn sqlite_error_code(error: &rusqlite::Error, fallback: &'static str) -> &'stati
     } else {
         fallback
     }
+}
+
+fn identity_startup_error(
+    error: &AppError,
+    database_path: &Path,
+    connection: &rusqlite::Connection,
+) -> StartupError {
+    let code = if error.code == ErrorCode::DbBusy {
+        "DB_BUSY"
+    } else {
+        "DB_OPEN_FAILED"
+    };
+    database_startup_error(
+        code,
+        error.internal_detail().unwrap_or("device identity failed"),
+        database_path,
+        connection,
+    )
 }
 
 fn database_startup_error(

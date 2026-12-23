@@ -1,5 +1,5 @@
 use rusqlite::types::Value;
-use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode};
@@ -8,6 +8,7 @@ use crate::ledger::movements::{record_movement, MovementLink};
 use crate::ledger::payments::{record_payment, to_cents, PaymentTarget};
 use crate::ledger::{self, Actor, MovementType, PaymentKind};
 use crate::providers::{self, ProviderInput};
+use crate::sync::transaction::LoggedTransaction;
 use crate::time;
 
 use super::{Purchase, PurchaseInput, PurchaseLineInput, PurchasePaymentInput};
@@ -37,6 +38,17 @@ struct NewPurchaseKey {
     production_date: Option<String>,
     expiration_date: Option<String>,
     quantity: i32,
+    /// The batch the group's lines go to, set while its stock is moved.
+    batch_id: String,
+}
+
+/// The stored content of one `PurchaseItem`, without its id.
+#[derive(PartialEq)]
+struct StoredLine {
+    product_id: String,
+    batch_id: String,
+    quantity: i32,
+    unit_price: f64,
 }
 
 fn read_purchase(row: &Row<'_>) -> rusqlite::Result<Purchase> {
@@ -183,8 +195,10 @@ fn record_paid_change(
     if (paid - stored).abs() < 1e-9 {
         return Ok(());
     }
+    // The applied amounts: a merge can hold a payment, which `AppliedAmount` records.
     let recorded: i64 = transaction.query_row(
-        "SELECT COALESCE(SUM(amountCents), 0) FROM Payment WHERE purchaseId = ?1",
+        "SELECT COALESCE(SUM(COALESCE(a.applied, p.amountCents)), 0) FROM Payment p
+         LEFT JOIN AppliedAmount a ON a.recordId = p.id WHERE p.purchaseId = ?1",
         [purchase_id],
         |row| row.get(0),
     )?;
@@ -202,29 +216,28 @@ pub fn create(
     inventory_id: &str,
     input: &PurchaseInput,
 ) -> Result<Purchase, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    let result = create_in_transaction(&transaction, inventory_id, input);
-    match result {
-        Ok(purchase) => {
-            transaction.commit()?;
-            Ok(purchase)
-        }
-        Err(error) => Err(error),
-    }
+    let actor = ledger::acting_user(connection, &input.user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let purchase = create_in_transaction(&transaction, &actor, inventory_id, input)?;
+    transaction.commit()?;
+    Ok(purchase)
 }
 
 fn create_in_transaction(
     transaction: &Transaction<'_>,
+    actor: &Actor,
     inventory_id: &str,
     input: &PurchaseInput,
 ) -> Result<Purchase, AppError> {
-    let actor = ledger::acting_user(transaction, &input.user_id)?;
     // A new purchase cannot start with a paid amount above its total, as for a new sale (FR-023).
     let gross: f64 = input
         .products
         .iter()
         .map(|line| line.unit_price * f64::from(line.quantity))
         .sum();
+    if input.products.iter().any(|line| line.unit_price < 0.0) {
+        return Err(AppError::new(ErrorCode::PriceBelowZero));
+    }
     if input.paid_amount < 0.0 {
         return Err(AppError::new(ErrorCode::PaidBelowZero));
     }
@@ -285,7 +298,7 @@ fn create_in_transaction(
     ) {
         return Err(map_foreign_key_error(error));
     }
-    record_first_payment(transaction, &actor, &purchase_id, input.paid_amount)?;
+    record_first_payment(transaction, actor, &purchase_id, input.paid_amount)?;
 
     let mut received: Vec<(String, i64)> = Vec::new();
     for line in &input.products {
@@ -374,7 +387,7 @@ fn create_in_transaction(
     for (batch_id, quantity) in &received {
         record_movement(
             transaction,
-            &actor,
+            actor,
             batch_id,
             *quantity,
             MovementType::PurchaseReceived,
@@ -391,15 +404,11 @@ pub fn update_with_items(
     id: &str,
     input: &PurchaseInput,
 ) -> Result<Purchase, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    let result = update_with_items_in_transaction(&transaction, inventory_id, id, input);
-    match result {
-        Ok(purchase) => {
-            transaction.commit()?;
-            Ok(purchase)
-        }
-        Err(error) => Err(error),
-    }
+    let actor = ledger::acting_user(connection, &input.user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let purchase = update_with_items_in_transaction(&transaction, &actor, inventory_id, id, input)?;
+    transaction.commit()?;
+    Ok(purchase)
 }
 
 fn instant_millis(value: Option<&str>) -> Result<Option<i64>, AppError> {
@@ -424,6 +433,17 @@ fn line_key(
     })
 }
 
+/// The instant of a date as stored. Data from before the upgrade may write it as other text than
+/// this app does, or as milliseconds.
+fn stored_millis(value: &Value) -> Result<Option<i64>, AppError> {
+    match value {
+        Value::Null => Ok(None),
+        value => time::parse_db(value)
+            .map(|parsed| Some(parsed.timestamp_millis()))
+            .map_err(|error| AppError::internal(error.to_string())),
+    }
+}
+
 fn read_old_purchase_keys(
     transaction: &Transaction<'_>,
     purchase_id: &str,
@@ -436,19 +456,19 @@ fn read_old_purchase_keys(
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Value>(2)?,
+                row.get::<_, Value>(3)?,
                 row.get::<_, i32>(4)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut groups: Vec<OldPurchaseKey> = Vec::new();
     for (product_id, batch_id, production_date, expiration_date, quantity) in rows {
-        let key = line_key(
-            &product_id,
-            production_date.as_deref(),
-            expiration_date.as_deref(),
-        )?;
+        let key = PurchaseLineKey {
+            product_id,
+            production_millis: stored_millis(&production_date)?,
+            expiration_millis: stored_millis(&expiration_date)?,
+        };
         if let Some(group) = groups.iter_mut().find(|group| group.key == key) {
             group.quantity = group
                 .quantity
@@ -463,6 +483,52 @@ fn read_old_purchase_keys(
         }
     }
     Ok(groups)
+}
+
+fn read_stored_lines(
+    transaction: &Transaction<'_>,
+    purchase_id: &str,
+) -> Result<Vec<StoredLine>, AppError> {
+    let mut statement = transaction.prepare(
+        "SELECT productId, batchId, quantity, unitPrice FROM PurchaseItem WHERE purchaseId = ?1 ORDER BY rowid",
+    )?;
+    let lines = statement
+        .query_map([purchase_id], |row| {
+            Ok(StoredLine {
+                product_id: row.get(0)?,
+                batch_id: row.get(1)?,
+                quantity: row.get(2)?,
+                unit_price: row.get(3)?,
+            })
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(lines)
+}
+
+/// A negative price is allowed only on a line that the purchase already holds for that product at
+/// that price: old data may have one, and editing the purchase must not be refused for it. A line
+/// that makes a new product has no old price.
+fn require_prices(
+    transaction: &Transaction<'_>,
+    purchase_id: &str,
+    lines: &[PurchaseLineInput],
+) -> Result<(), AppError> {
+    if lines.iter().all(|line| line.unit_price >= 0.0) {
+        return Ok(());
+    }
+    let stored = read_stored_lines(transaction, purchase_id)?;
+    let unchanged = |line: &PurchaseLineInput| {
+        stored.iter().any(|old| {
+            line.id.as_deref() == Some(old.product_id.as_str()) && old.unit_price == line.unit_price
+        })
+    };
+    if lines
+        .iter()
+        .any(|line| line.unit_price < 0.0 && !unchanged(line))
+    {
+        return Err(AppError::new(ErrorCode::PriceBelowZero));
+    }
+    Ok(())
 }
 
 fn create_product_for_edit(
@@ -495,11 +561,11 @@ fn create_product_for_edit(
 
 fn update_with_items_in_transaction(
     transaction: &Transaction<'_>,
+    actor: &Actor,
     inventory_id: &str,
     purchase_id: &str,
     input: &PurchaseInput,
 ) -> Result<Purchase, AppError> {
-    let actor = ledger::acting_user(transaction, &input.user_id)?;
     let exists = transaction
         .query_row(
             "SELECT 1 FROM Purchase WHERE id = ?1 AND inventoryId = ?2",
@@ -511,6 +577,7 @@ fn update_with_items_in_transaction(
     if !exists {
         return Err(AppError::new(ErrorCode::PurchaseNotInInventory));
     }
+    require_prices(transaction, purchase_id, &input.products)?;
 
     let provider_id = match input
         .provider_id
@@ -546,7 +613,7 @@ fn update_with_items_in_transaction(
     };
 
     let now = time::current_db_time();
-    require_admin_when_flagged(transaction, &actor, purchase_id)?;
+    require_admin_when_flagged(transaction, actor, purchase_id)?;
     // The header is saved before the stock movements so that their references show the new date and provider.
     let date = storage_date(&input.date)?;
     let pay_due_date = storage_date(&input.pay_due_date)?;
@@ -623,26 +690,41 @@ fn update_with_items_in_transaction(
                 production_date: resolved.production_date.clone(),
                 expiration_date: resolved.expiration_date.clone(),
                 quantity: resolved.line.quantity,
+                batch_id: String::new(),
             });
         }
     }
 
-    for group in &new_groups {
-        let old_quantity = old_groups
-            .iter()
-            .find(|old| old.key == group.key)
-            .map_or(0, |old| old.quantity);
+    for group in &mut new_groups {
+        let old_group = old_groups.iter().find(|old| old.key == group.key);
+        let old_quantity = old_group.map_or(0, |old| old.quantity);
         let delta = group
             .quantity
             .checked_sub(old_quantity)
             .ok_or_else(|| AppError::internal("purchase stock delta overflow"))?;
-        let existing_batch_id = find_batch_id(
-            transaction,
-            &group.key.product_id,
-            group.production_date.as_deref(),
-            group.expiration_date.as_deref(),
-        )?;
+        // The lines already name their batch. A search by date text misses one whose dates are
+        // stored differently, so it is only for dates the purchase did not have.
+        let old_batch_id = match old_group {
+            Some(old) => transaction
+                .query_row(
+                    "SELECT id FROM ProductBatch WHERE id = ?1",
+                    [&old.batch_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?,
+            None => None,
+        };
+        let existing_batch_id = match old_batch_id {
+            Some(batch_id) => Some(batch_id),
+            None => find_batch_id(
+                transaction,
+                &group.key.product_id,
+                group.production_date.as_deref(),
+                group.expiration_date.as_deref(),
+            )?,
+        };
         if let Some(batch_id) = existing_batch_id {
+            group.batch_id.clone_from(&batch_id);
             if delta == 0 {
                 continue;
             }
@@ -663,7 +745,7 @@ fn update_with_items_in_transaction(
             }
             record_movement(
                 transaction,
-                &actor,
+                actor,
                 &batch_id,
                 i64::from(delta),
                 MovementType::PurchaseEdited,
@@ -672,13 +754,14 @@ fn update_with_items_in_transaction(
             )?;
         } else {
             let batch_id = Uuid::new_v4().to_string();
+            group.batch_id.clone_from(&batch_id);
             transaction.execute(
                 "INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
                 params![batch_id, group.key.product_id, group.production_date, group.expiration_date, now],
             )?;
             record_movement(
                 transaction,
-                &actor,
+                actor,
                 &batch_id,
                 i64::from(delta.max(0)),
                 MovementType::PurchaseEdited,
@@ -711,7 +794,7 @@ fn update_with_items_in_transaction(
         }
         record_movement(
             transaction,
-            &actor,
+            actor,
             &old.batch_id,
             -i64::from(old.quantity),
             MovementType::PurchaseEdited,
@@ -720,41 +803,56 @@ fn update_with_items_in_transaction(
         )?;
     }
 
-    transaction.execute(
-        "DELETE FROM PurchaseItem WHERE purchaseId = ?1",
-        [purchase_id],
-    )?;
+    let mut lines = Vec::with_capacity(resolved_lines.len());
     for resolved in &resolved_lines {
         let product_id = resolved
             .line
             .id
             .as_deref()
             .ok_or_else(|| AppError::internal("resolved purchase product id is missing"))?;
-        let batch_id = find_batch_id(
-            transaction,
-            product_id,
-            resolved.production_date.as_deref(),
-            resolved.expiration_date.as_deref(),
-        )?
-        .ok_or_else(|| AppError::internal("resolved purchase batch is missing"))?;
+        let batch_id = new_groups
+            .iter()
+            .find(|group| group.key == resolved.key)
+            .map(|group| group.batch_id.clone())
+            .ok_or_else(|| AppError::internal("resolved purchase batch is missing"))?;
+        lines.push(StoredLine {
+            product_id: product_id.to_owned(),
+            batch_id,
+            quantity: resolved.line.quantity,
+            unit_price: resolved.line.unit_price,
+        });
+    }
+    // Unchanged lines keep their rows, so an edit of the header alone is not logged as an item edit
+    // (spec 011, research R2).
+    let lines_changed = read_stored_lines(transaction, purchase_id)? != lines;
+    if lines_changed {
         transaction.execute(
-            "INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                Uuid::new_v4().to_string(),
-                purchase_id,
-                product_id,
-                batch_id,
-                resolved.line.quantity,
-                resolved.line.unit_price
-            ],
+            "DELETE FROM PurchaseItem WHERE purchaseId = ?1",
+            [purchase_id],
         )?;
+    }
+    for (resolved, line) in resolved_lines.iter().zip(&lines) {
+        if lines_changed {
+            transaction.execute(
+                "INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    Uuid::new_v4().to_string(),
+                    purchase_id,
+                    line.product_id,
+                    line.batch_id,
+                    line.quantity,
+                    line.unit_price
+                ],
+            )?;
+        }
         transaction.execute(
-            "UPDATE Product SET unitPrice = ?1, isExpirable = COALESCE(?2, isExpirable), updatedAt = ?3 WHERE id = ?4",
+            // An old negative line keeps the product's own price, which may be a later one.
+            "UPDATE Product SET unitPrice = CASE WHEN ?1 < 0 THEN unitPrice ELSE ?1 END, isExpirable = COALESCE(?2, isExpirable), updatedAt = ?3 WHERE id = ?4",
             params![
-                resolved.line.unit_price,
+                line.unit_price,
                 resolved.line.is_expirable,
                 now,
-                product_id
+                line.product_id
             ],
         )?;
     }
@@ -771,9 +869,9 @@ fn update_with_items_in_transaction(
     if input.paid_amount - (gross - input.discount.unwrap_or(0.0)) > 0.005 {
         return Err(AppError::new(ErrorCode::PaidExceedsTotal));
     }
-    record_paid_change(transaction, &actor, purchase_id, input.paid_amount)?;
+    record_paid_change(transaction, actor, purchase_id, input.paid_amount)?;
     // The paid amount was checked against the new total above, so a flagged paid amount is fixed.
-    close_paid_out_of_range_issue(transaction, &actor, PaymentTarget::Purchase(purchase_id))?;
+    close_paid_out_of_range_issue(transaction, actor, PaymentTarget::Purchase(purchase_id))?;
     purchase_by_id(transaction, purchase_id)
 }
 
@@ -784,19 +882,16 @@ pub fn update_payment(
     id: &str,
     input: &PurchasePaymentInput,
 ) -> Result<Purchase, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    let result = update_payment_in_transaction(&transaction, id, input);
-    match result {
-        Ok(purchase) => {
-            transaction.commit()?;
-            Ok(purchase)
-        }
-        Err(error) => Err(error),
-    }
+    let actor = ledger::acting_user(connection, &input.user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let purchase = update_payment_in_transaction(&transaction, &actor, id, input)?;
+    transaction.commit()?;
+    Ok(purchase)
 }
 
 fn update_payment_in_transaction(
     transaction: &Transaction<'_>,
+    actor: &Actor,
     id: &str,
     input: &PurchasePaymentInput,
 ) -> Result<Purchase, AppError> {
@@ -808,8 +903,7 @@ fn update_payment_in_transaction(
         )
         .optional()?
         .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
-    let actor = ledger::acting_user(transaction, &input.user_id)?;
-    require_admin_when_flagged(transaction, &actor, id)?;
+    require_admin_when_flagged(transaction, actor, id)?;
 
     let amount = to_cents(input.amount)?;
     let remaining_cents = ((gross - discount - paid) * 100.0).round();
@@ -818,7 +912,7 @@ fn update_payment_in_transaction(
     }
     record_payment(
         transaction,
-        &actor,
+        actor,
         PaymentTarget::Purchase(id),
         amount,
         PaymentKind::Payment,
@@ -833,21 +927,17 @@ fn update_payment_in_transaction(
 }
 
 pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Purchase, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    let result = delete_in_transaction(&transaction, id, user_id);
-    match result {
-        Ok(purchase) => {
-            transaction.commit()?;
-            Ok(purchase)
-        }
-        Err(error) => Err(error),
-    }
+    let actor = ledger::acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let purchase = delete_in_transaction(&transaction, &actor, id)?;
+    transaction.commit()?;
+    Ok(purchase)
 }
 
 fn delete_in_transaction(
     transaction: &Transaction<'_>,
+    actor: &Actor,
     purchase_id: &str,
-    user_id: &str,
 ) -> Result<Purchase, AppError> {
     let exists = transaction
         .query_row(
@@ -860,8 +950,7 @@ fn delete_in_transaction(
     if !exists {
         return Err(AppError::new(ErrorCode::NotFound));
     }
-    let actor = ledger::acting_user(transaction, user_id)?;
-    require_admin_when_flagged(transaction, &actor, purchase_id)?;
+    require_admin_when_flagged(transaction, actor, purchase_id)?;
 
     let batches = transaction
         .prepare(
@@ -882,7 +971,7 @@ fn delete_in_transaction(
         }
         record_movement(
             transaction,
-            &actor,
+            actor,
             &batch_id,
             -purchased_quantity,
             MovementType::PurchaseDeleted,

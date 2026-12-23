@@ -1,10 +1,21 @@
 // @vitest-environment jsdom
+import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import i18n from 'i18next';
+import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import PaymentHistoryDialog from '@/components/dialogs/payment-history-dialog.tsx';
 import type { PaymentRow } from '@/models/ledger.ts';
 import '@/i18n/i18n.ts';
+import { createAppQueryClient } from '@/lib/query-client.ts';
+import { inventoryKeys } from '@/services/inventory.ts';
+
+// The dialog reads the currency from the inventories, which the router has loaded by now.
+function WithQueries({ children }: { children: ReactNode }) {
+  const queryClient = createAppQueryClient();
+  queryClient.setQueryData(inventoryKeys.all, []);
+  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+}
 
 afterEach(cleanup);
 beforeEach(async () => {
@@ -19,7 +30,7 @@ const payments: PaymentRow[] = [
 
 describe('PaymentHistoryDialog', () => {
   it('lists each payment with amount, user and kind, newest first', () => {
-    render(<PaymentHistoryDialog open payments={payments} onClose={() => {}} />);
+    render(<PaymentHistoryDialog open payments={payments} onClose={() => {}} />, { wrapper: WithQueries });
     const items = screen.getAllByRole('listitem');
     expect(items).toHaveLength(3);
     expect(within(items[0]).getByText('-50')).toBeTruthy();
@@ -35,19 +46,19 @@ describe('PaymentHistoryDialog', () => {
     ['ar', 'تصحيح', 'قبل الترقية', 'دفعة'],
   ])('labels the payment kinds in %s', async (lang, correction, beforeUpgrade, payment) => {
     await i18n.changeLanguage(lang);
-    render(<PaymentHistoryDialog open payments={payments} onClose={() => {}} />);
+    render(<PaymentHistoryDialog open payments={payments} onClose={() => {}} />, { wrapper: WithQueries });
     expect(screen.getByText(correction)).toBeTruthy();
     expect(screen.getByText(beforeUpgrade)).toBeTruthy();
     expect(screen.getByText(payment)).toBeTruthy();
   });
 
   it('says so when there are no payments', () => {
-    render(<PaymentHistoryDialog open payments={[]} onClose={() => {}} />);
+    render(<PaymentHistoryDialog open payments={[]} onClose={() => {}} />, { wrapper: WithQueries });
     expect(screen.getByText('No payments yet')).toBeTruthy();
   });
 
   it('lays rows out as a wrapping list with no horizontal scrolling', () => {
-    render(<PaymentHistoryDialog open payments={payments} onClose={() => {}} />);
+    render(<PaymentHistoryDialog open payments={payments} onClose={() => {}} />, { wrapper: WithQueries });
     const list = screen.getAllByRole('listitem')[0].parentElement as HTMLElement;
     expect(list.className).not.toMatch(/overflow-x|overflow-auto|overflow-scroll|min-w-/);
     expect(screen.getAllByRole('listitem')[0].className).toContain('flex-wrap');

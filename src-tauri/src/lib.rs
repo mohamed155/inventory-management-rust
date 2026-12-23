@@ -19,6 +19,7 @@ pub mod sales;
 pub mod shell;
 pub mod smoke;
 pub mod startup;
+pub mod sync;
 pub mod time;
 pub mod updater;
 pub mod users;
@@ -31,6 +32,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             updater::UpdateAvailable,
             updater::UpdateDownloaded,
             updater::UpdateError,
+            sync::receive::DataChanged,
         ])
         .commands(tauri_specta::collect_commands![
             users::commands::sign_in,
@@ -47,6 +49,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             inventories::commands::get_inventories_count,
             inventories::commands::update_inventory,
             inventories::commands::delete_inventory,
+            inventories::commands::adopt_device_currency,
             customers::commands::get_customers_paginated,
             customers::commands::get_customers,
             customers::commands::get_customer_by_id,

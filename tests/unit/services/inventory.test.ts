@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest';
+import { useCurrentUserStore } from '@/store/user.store.ts';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { stubBackend } from '../../setup/backend.ts';
 
 const ok = <T>(data: T) => ({ success: true as const, data });
@@ -13,6 +14,14 @@ const expectDates = (value: { createdAt: unknown; updatedAt: unknown }) => {
   expect(value.createdAt).toEqual(new Date(createdAt));
   expect(value.updatedAt).toEqual(new Date(updatedAt));
 };
+
+beforeEach(() => {
+  useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
+});
+
+afterEach(() => {
+  useCurrentUserStore.setState({ currentUser: null });
+});
 
 describe('inventory service', () => {
   it('delegates and converts dates for lists and single records', async () => {
@@ -45,7 +54,7 @@ describe('inventory service', () => {
       service.deleteInventory('inventory-1'),
     ).resolves.toBeUndefined();
     expect(mock.getInventoriesCount).toHaveBeenCalledOnce();
-    expect(mock.deleteInventory).toHaveBeenCalledWith('inventory-1');
+    expect(mock.deleteInventory).toHaveBeenCalledWith('inventory-1', 'user-1');
   });
 
   it('converts dates returned by create and update', async () => {
@@ -56,8 +65,8 @@ describe('inventory service', () => {
     const service = await import('../../../src/services/inventory.ts');
     const created = await service.createInventory('Main');
     const updated = await service.updateInventory('inventory-1', 'Main');
-    expect(mock.createInventory).toHaveBeenCalledWith('Main');
-    expect(mock.updateInventory).toHaveBeenCalledWith('inventory-1', 'Main');
+    expect(mock.createInventory).toHaveBeenCalledWith('Main', null, 'user-1');
+    expect(mock.updateInventory).toHaveBeenCalledWith('inventory-1', 'Main', null, 'user-1');
     expectDates(created);
     expectDates(updated);
   });

@@ -1,5 +1,15 @@
 <!--
 Sync Impact Report
+- Version change: 2.0.0 → 2.1.0 (MINOR: Principle V gains one narrow exception; no rule is removed)
+- Modified principles:
+  V. Transactional Integrity and Safe Rust: a batch that was already negative before stock
+     movements were introduced (spec 010) keeps its value until a user corrects it. This
+     settles a contradiction with Principle I, which forbids changing it silently.
+- Changed sections: Governance (the NON-NEGOTIABLE list names the exception)
+- Impact on specs: 010 and 011 already behave this way. No behavior changes.
+- Templates: no change needed. CLAUDE.md: no change needed.
+
+Previous report
 - Version change: 1.0.0 → 2.0.0 (MAJOR: Principles I, II, III, V, VI and VIII are
   redefined so they also cover the period after cutover, mobile targets and
   device-to-device sync)
@@ -150,6 +160,9 @@ Any operation that changes stock, batches, purchases, sales or balances MUST be 
 - **A batch quantity MUST NEVER be negative (NON-NEGOTIABLE):** not in the database, not
   in the interface, and not temporarily during sync. The database enforces this as well
   as the code.
+  - The only exception is a batch that was already negative before stock movements were
+    introduced (spec 010). It keeps its value and a visible warning until a user corrects it
+    (Principle I). It may reach another device as it is, and MUST never be lowered.
 - Every stock change is recorded as a permanent movement. A batch's quantity always
   equals the sum of its applied movements. Corrections add new movements and never
   rewrite old ones.
@@ -359,11 +372,11 @@ shares the network, and a lost or stolen phone must not become a way in.
   - MINOR: a new principle or section is added, or guidance is materially expanded.
   - PATCH: clarifications and wording.
 - **NON-NEGOTIABLE rules:** Principles I, VI and X, and the rule in Principle V that a
-  batch quantity is never negative.
+  batch quantity is never negative, with the one exception stated there.
 - **Compliance:** every `/speckit-plan` MUST pass the Constitution Check, or record each
   violation in a Complexity Tracking table with a justification and the simpler
   alternative that was rejected. Any violation of a NON-NEGOTIABLE rule blocks the merge.
 - Runtime development guidance for AI agents lives in `CLAUDE.md`, which MUST be kept in
   line with this constitution.
 
-**Version**: 2.0.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-13
+**Version**: 2.1.0 | **Ratified**: 2026-12-08 | **Last Amended**: 2026-12-22

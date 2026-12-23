@@ -14,6 +14,7 @@ export function createMockBackend(overrides: Record<string, unknown> = {}) {
     platform: vi.fn().mockResolvedValue('win32'),
     isMaximized: vi.fn().mockResolvedValue(false),
     onWindowMaximized: vi.fn(),
+    onDataChanged: vi.fn(() => () => {}),
     closeWindow: vi.fn(),
     maximizeWindow: vi.fn(),
     minimizeWindow: vi.fn(),
@@ -32,6 +33,9 @@ export function createMockBackend(overrides: Record<string, unknown> = {}) {
     getTopUpcomingPayingCustomers: vi.fn().mockResolvedValue(ok([])),
     getTopUpcomingPayingProviders: vi.fn().mockResolvedValue(ok([])),
     getMonthlyChartData: vi.fn().mockResolvedValue(ok([])),
+    // inventories
+    getAllInventories: vi.fn().mockResolvedValue(ok([])),
+    adoptDeviceCurrency: vi.fn().mockResolvedValue(ok(undefined)),
     // users
     getUsers: vi.fn().mockResolvedValue(ok([])),
     getUserById: vi.fn().mockResolvedValue(ok(null)),
@@ -106,4 +110,21 @@ Object.assign(backendMock, createMockBackend());
 export function stubBackend(overrides: Record<string, unknown> = {}) {
   const mock = createMockBackend(overrides);
   return Object.assign(backendMock, mock);
+}
+
+type Changed = { type: string; id: string }[];
+
+/** Stands in for the `DataChanged` event: add `onDataChanged` to the backend mock, then `emit`. */
+export function dataChangedChannel() {
+  const listeners = new Set<(records: Changed) => void>();
+  return {
+    onDataChanged: vi.fn((listener: (records: Changed) => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    }),
+    emit: (records: Changed) => listeners.forEach((listener) => listener(records)),
+    listeners,
+  };
 }

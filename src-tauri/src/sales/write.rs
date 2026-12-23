@@ -1,5 +1,5 @@
 use rusqlite::types::Value;
-use rusqlite::{params, Connection, OptionalExtension, Row, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Row, Transaction};
 use uuid::Uuid;
 
 use crate::contacts::{classify_constraint, ConstraintKind};
@@ -9,6 +9,7 @@ use crate::ledger::issues::close_paid_out_of_range_issue;
 use crate::ledger::movements::{record_movement, MovementLink};
 use crate::ledger::payments::{record_payment, to_cents, PaymentTarget};
 use crate::ledger::{acting_user, require_admin, Actor, MovementType, PaymentKind};
+use crate::sync::transaction::LoggedTransaction;
 use crate::time;
 
 use super::{Sale, SaleInput, SaleLineInput, SalePaymentInput};
@@ -98,10 +99,12 @@ fn cents_to_units(cents: i64) -> f64 {
     cents as f64 / 100.0
 }
 
-/// The sum of the payments recorded for this sale, in cents. The payments are the source of truth.
+/// The sum of the applied payments of this sale, in cents. The payments are the source of truth; a
+/// merge can hold one, which `AppliedAmount` records.
 fn paid_cents(transaction: &Transaction<'_>, sale_id: &str) -> Result<i64, AppError> {
     Ok(transaction.query_row(
-        "SELECT COALESCE(SUM(amountCents), 0) FROM Payment WHERE saleId=?1",
+        "SELECT COALESCE(SUM(COALESCE(a.applied, p.amountCents)), 0) FROM Payment p
+         LEFT JOIN AppliedAmount a ON a.recordId = p.id WHERE p.saleId=?1",
         [sale_id],
         |row| row.get(0),
     )?)
@@ -123,6 +126,31 @@ fn require_admin_when_flagged(
     } else {
         Ok(())
     }
+}
+
+/// A negative price is allowed only on a line that the sale already holds for that product at that
+/// price: old data may have one, and editing the sale must not be refused for it.
+fn require_prices(
+    transaction: &Transaction<'_>,
+    sale_id: &str,
+    lines: &[SaleLineInput],
+) -> Result<(), AppError> {
+    if lines.iter().all(|line| line.unit_price >= 0.0) {
+        return Ok(());
+    }
+    let stored = stored_lines(transaction, sale_id)?;
+    let unchanged = |line: &SaleLineInput| {
+        stored
+            .iter()
+            .any(|(product, _, _, price)| *product == line.id && *price == line.unit_price)
+    };
+    if lines
+        .iter()
+        .any(|line| line.unit_price < 0.0 && !unchanged(line))
+    {
+        return Err(AppError::new(ErrorCode::PriceBelowZero));
+    }
+    Ok(())
 }
 
 /// The current and the requested paid amount in cents for an edit. A requested amount within
@@ -152,22 +180,22 @@ pub fn create(
     inventory_id: &str,
     input: &SaleInput,
 ) -> Result<Sale, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    match create_in_transaction(&transaction, inventory_id, input) {
-        Ok(sale) => {
-            transaction.commit()?;
-            Ok(sale)
-        }
-        Err(error) => Err(error),
-    }
+    let actor = acting_user(connection, &input.user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let sale = create_in_transaction(&transaction, &actor, inventory_id, input)?;
+    transaction.commit()?;
+    Ok(sale)
 }
 
 fn create_in_transaction(
     transaction: &Transaction<'_>,
+    actor: &Actor,
     inventory_id: &str,
     input: &SaleInput,
 ) -> Result<Sale, AppError> {
-    let actor = acting_user(transaction, &input.user_id)?;
+    if input.products.iter().any(|line| line.unit_price < 0.0) {
+        return Err(AppError::new(ErrorCode::PriceBelowZero));
+    }
     let paid_cents = to_cents(input.paid_amount)?;
     check_paid(paid_cents, total_of(input))?;
     let customer_id = match input
@@ -228,7 +256,7 @@ fn create_in_transaction(
     if paid_cents > 0 {
         record_payment(
             transaction,
-            &actor,
+            actor,
             PaymentTarget::Sale(&sale_id),
             paid_cents,
             PaymentKind::Payment,
@@ -250,7 +278,7 @@ fn create_in_transaction(
         }
         allocate_line(transaction, &sale_id, &line.id, line)?;
     }
-    record_batch_changes(transaction, &actor, &sale_id, MovementType::Sale)?;
+    record_batch_changes(transaction, actor, &sale_id, MovementType::Sale)?;
 
     sale_by_id(transaction, &sale_id)
 }
@@ -381,17 +409,13 @@ pub fn update_with_items(
     id: &str,
     input: &SaleInput,
 ) -> Result<Sale, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    transaction
-        .query_row(
-            "SELECT 1 FROM Sale WHERE id=?1 AND inventoryId=?2",
-            params![id, inventory_id],
-            |_| Ok(()),
-        )
-        .optional()?
-        .ok_or_else(|| AppError::new(ErrorCode::SaleNotInInventory))?;
-    let actor = acting_user(&transaction, &input.user_id)?;
+    // The sale is checked before the user, and again once the write lock is held.
+    require_sale_in_inventory(connection, inventory_id, id)?;
+    let actor = acting_user(connection, &input.user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    require_sale_in_inventory(&transaction, inventory_id, id)?;
     require_admin_when_flagged(&transaction, &actor, id)?;
+    require_prices(&transaction, id, &input.products)?;
     let (current_cents, requested_cents) = edited_paid_cents(&transaction, id, input)?;
 
     let customer_id = match input
@@ -428,25 +452,10 @@ pub fn update_with_items(
         }
     };
 
-    // The old lines are removed below, so their totals are copied first (research R2). Stock is not
-    // touched here: the movements written at the end carry the net change per batch.
+    // The old totals are copied first (research R2). Stock is not touched here: the movements written
+    // at the end carry the net change per batch.
     start_held_totals(&transaction, id)?;
-    transaction.execute("DELETE FROM SaleItem WHERE saleId=?1", [id])?;
-
-    for line in &input.products {
-        let belongs_to_inventory = transaction
-            .query_row(
-                "SELECT 1 FROM Product WHERE id=?1 AND inventoryId=?2",
-                params![line.id, inventory_id],
-                |_| Ok(()),
-            )
-            .optional()?
-            .is_some();
-        if !belongs_to_inventory {
-            return Err(AppError::new(ErrorCode::ProductNotInInventory));
-        }
-        allocate_line(&transaction, id, &line.id, line)?;
-    }
+    replace_lines(&transaction, inventory_id, id, &input.products)?;
 
     let date = storage_date(&input.date)?;
     let pay_due_date = storage_date(&input.pay_due_date)?;
@@ -473,6 +482,69 @@ pub fn update_with_items(
     Ok(updated)
 }
 
+fn require_sale_in_inventory(
+    connection: &Connection,
+    inventory_id: &str,
+    id: &str,
+) -> Result<(), AppError> {
+    connection
+        .query_row(
+            "SELECT 1 FROM Sale WHERE id=?1 AND inventoryId=?2",
+            params![id, inventory_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .ok_or_else(|| AppError::new(ErrorCode::SaleNotInInventory))
+}
+
+/// A sale line without its id: product, batch, quantity and unit price.
+type StoredLine = (String, String, i64, f64);
+
+fn stored_lines(transaction: &Transaction<'_>, sale_id: &str) -> Result<Vec<StoredLine>, AppError> {
+    let lines = transaction
+        .prepare("SELECT productId, batchId, quantity, unitPrice FROM SaleItem WHERE saleId=?1 ORDER BY rowid")?
+        .query_map([sale_id], |row| {
+            Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get(3)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    Ok(lines)
+}
+
+/// Allocates the edited lines again. When that gives the same lines from the same batches, the
+/// replacement is undone, so the old rows stay and no `items` operation is logged (research R2).
+fn replace_lines(
+    transaction: &Transaction<'_>,
+    inventory_id: &str,
+    sale_id: &str,
+    lines: &[SaleLineInput],
+) -> Result<(), AppError> {
+    let old_lines = stored_lines(transaction, sale_id)?;
+    // An error leaves the savepoint open; the whole transaction is then rolled back.
+    transaction.execute_batch("SAVEPOINT sale_lines")?;
+    transaction.execute("DELETE FROM SaleItem WHERE saleId=?1", [sale_id])?;
+
+    for line in lines {
+        let belongs_to_inventory = transaction
+            .query_row(
+                "SELECT 1 FROM Product WHERE id=?1 AND inventoryId=?2",
+                params![line.id, inventory_id],
+                |_| Ok(()),
+            )
+            .optional()?
+            .is_some();
+        if !belongs_to_inventory {
+            return Err(AppError::new(ErrorCode::ProductNotInInventory));
+        }
+        allocate_line(transaction, sale_id, &line.id, line)?;
+    }
+
+    if stored_lines(transaction, sale_id)? == old_lines {
+        transaction.execute_batch("ROLLBACK TO sale_lines")?;
+    }
+    transaction.execute_batch("RELEASE sale_lines")?;
+    Ok(())
+}
+
 /// Records a new payment of the amount entered. The payment must be above 0 and no more than the
 /// remaining amount (story 2, AC3). Earlier payments are never changed.
 pub fn update_payment(
@@ -480,8 +552,8 @@ pub fn update_payment(
     id: &str,
     input: &SalePaymentInput,
 ) -> Result<Sale, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    let actor = acting_user(&transaction, &input.user_id)?;
+    let actor = acting_user(connection, &input.user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
     let (gross, discount): (f64, f64) = transaction
         .query_row(
             "SELECT COALESCE((SELECT SUM(i.unitPrice * i.quantity) FROM SaleItem i WHERE i.saleId = s.id), 0), s.discount FROM Sale s WHERE s.id=?1",
@@ -518,8 +590,8 @@ pub fn update_payment(
 /// Deletes a sale. Its stock returns through `sale_deleted` movements (FR-031). The movements keep
 /// the sale's id and a readable reference (FR-015), so the original sale movements stay visible.
 pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Sale, AppError> {
-    let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    let actor = acting_user(&transaction, user_id)?;
+    let actor = acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
     transaction
         .query_row("SELECT 1 FROM Sale WHERE id=?1", [id], |_| Ok(()))
         .optional()?

@@ -20,8 +20,20 @@ import {
 } from '@/components/ui/field.tsx';
 import { Input } from '@/components/ui/input.tsx';
 import { useConfirm } from '@/context/confirm-context.tsx';
+import { RecordChangedNotice } from '@/components/record-changed-notice.tsx';
+import { mergeIntoForm, useRecordChanged } from '@/hooks/use-record-changed.ts';
+import { backend } from '@/lib/backend.ts';
+import { unwrap } from '@/lib/ipc.ts';
 import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
 import type { Customer } from '../../../generated/prisma/browser.ts';
+
+const toValues = (customer?: Partial<Customer>) => ({
+    id: customer ? customer.id : undefined,
+    firstname: customer ? customer.firstname : '',
+    lastname: customer ? customer.lastname : '',
+    phone: customer?.phone ?? '',
+    address: customer ? (customer.address ?? '') : '',
+  });
 
 function CustomerDialog({
   customer,
@@ -61,14 +73,14 @@ function CustomerDialog({
   });
 
   useEffect(() => {
-    form.reset({
-      id: customer ? customer.id : undefined,
-      firstname: customer ? customer.firstname : '',
-      lastname: customer ? customer.lastname : '',
-      phone: customer?.phone ?? '',
-      address: customer ? (customer.address ?? '') : '',
-    });
+    form.reset(toValues(customer));
   }, [form, customer]);
+
+  const record = useRecordChanged<Customer | null>({
+    records: open && customer?.id ? [{ type: 'Customer', id: customer.id }] : null,
+    load: () => backend.getCustomerById(customer?.id ?? '').then(unwrap) as Promise<Customer | null>,
+    apply: (fresh) => fresh !== null && mergeIntoForm(form, toValues(fresh)),
+  });
 
   useEffect(() => {
     if (!phoneError) return;
@@ -84,7 +96,8 @@ function CustomerDialog({
         const editConfirm = await confirm(
           t('Are you sure to edit this record?'),
         );
-        if (editConfirm) {
+        // Asked after that confirmation, so a change that arrived meanwhile is not saved over.
+        if (editConfirm && (await record.canSave()) && (await form.trigger())) {
           onClose({
             ...form.getValues(),
             id: customer.id,
@@ -107,6 +120,7 @@ function CustomerDialog({
               {customer ? t('Edit Customer') : t('Add Customer')}
             </DialogTitle>
           </DialogHeader>
+          <RecordChangedNotice notice={record.notice} />
           <FieldGroup>
             <div className="flex items-center gap-4">
               <Controller

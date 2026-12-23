@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod sync;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -17,6 +19,7 @@ use inventory_management::dashboard::{figures, LocalClock};
 use inventory_management::db::Db;
 use inventory_management::purchases::{self, PurchaseFilter, PurchaseListParams};
 use inventory_management::sales::{self, SaleFilter, SaleListParams};
+use inventory_management::sync::transaction::LoggedTransaction;
 use inventory_management::{products, startup::migrate, time};
 
 static TEMP_DIR_COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -240,7 +243,16 @@ fn snapshot_table(
     connection: &Connection,
     table: &str,
 ) -> rusqlite::Result<Vec<Vec<rusqlite::types::Value>>> {
-    let mut statement = connection.prepare(&format!("SELECT * FROM {table} ORDER BY rowid"))?;
+    snapshot_columns(connection, table, "*")
+}
+
+fn snapshot_columns(
+    connection: &Connection,
+    table: &str,
+    columns: &str,
+) -> rusqlite::Result<Vec<Vec<rusqlite::types::Value>>> {
+    let mut statement =
+        connection.prepare(&format!("SELECT {columns} FROM {table} ORDER BY rowid"))?;
     let column_count = statement.column_count();
     let rows = statement
         .query_map([], |row| {
@@ -400,24 +412,71 @@ pub fn dashboard_date_value(instant: DateTime<Utc>, form: DashboardDateForm) -> 
     }
 }
 
+/// Runs a test's setup writes as one logged change (spec 011, research R15). An error from `write`
+/// rolls everything back and is returned unchanged.
+///
+/// The change is marked as a starting one, as for data from before the upgrade. Readable ids and old
+/// values pass only while the database holds no ordinary change (a leading starting change); a later
+/// seed needs UUIDs and current values.
+///
+/// The connection must be idle, migrated and in capture mode `none`.
+pub fn seed<T>(
+    connection: &Connection,
+    write: impl FnOnce(&Connection) -> rusqlite::Result<T>,
+) -> rusqlite::Result<T> {
+    let failed = |error| rusqlite::Error::ToSqlConversionFailure(format!("{error:?}").into());
+    let transaction = LoggedTransaction::begin_before_upgrade(connection).map_err(failed)?;
+    let value = write(&transaction)?;
+    transaction.commit().map_err(failed)?;
+    Ok(value)
+}
+
+/// [`seed`] for the `seed_dashboard_*` helpers. Some tests call them where no change can be started:
+/// inside their own transaction, with the capture mode already set, or on a database from before the
+/// change log. There the writes run directly, under whatever the test set up.
+fn seed_where_possible(
+    connection: &Connection,
+    write: impl FnOnce(&Connection) -> rusqlite::Result<()>,
+) -> rusqlite::Result<()> {
+    let has_change_log = connection.query_row(
+        "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'SyncState')",
+        [],
+        |row| row.get::<_, bool>(0),
+    )?;
+    let idle = connection.is_autocommit()
+        && has_change_log
+        && connection.query_row("SELECT mode = 'none' FROM SyncState", [], |row| {
+            row.get::<_, bool>(0)
+        })?;
+    if idle {
+        seed(connection, write)
+    } else {
+        write(connection)
+    }
+}
+
 pub fn seed_dashboard_inventory(
     connection: &Connection,
     id: &str,
     name: &str,
 ) -> rusqlite::Result<()> {
-    connection.execute(
+    seed_where_possible(connection, |connection| {
+        connection.execute(
         "INSERT INTO Inventory (id, name, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?3) ON CONFLICT(id) DO UPDATE SET name=excluded.name, updatedAt=excluded.updatedAt",
         params![id, name, DASHBOARD_TEST_TIME],
     )?;
-    Ok(())
+        Ok(())
+    })
 }
 
 pub fn seed_dashboard_user(connection: &Connection, id: &str) -> rusqlite::Result<()> {
-    connection.execute(
+    seed_where_possible(connection, |connection| {
+        connection.execute(
         "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES (?1, 'Dashboard', 'Test User', ?1, 'fixture-only', 'admin', ?2, ?2) ON CONFLICT(id) DO NOTHING",
         params![id, DASHBOARD_TEST_TIME],
     )?;
-    Ok(())
+        Ok(())
+    })
 }
 
 pub fn seed_dashboard_product(
@@ -427,11 +486,13 @@ pub fn seed_dashboard_product(
     inventory_id: &str,
     unit_price: f64,
 ) -> rusqlite::Result<()> {
-    connection.execute(
+    seed_where_possible(connection, |connection| {
+        connection.execute(
         "INSERT INTO Product (id, name, description, unitPrice, isExpirable, inventoryId, createdAt, updatedAt) VALUES (?1, ?2, NULL, ?3, 1, ?4, ?5, ?5)",
         params![id, name, unit_price, inventory_id, DASHBOARD_TEST_TIME],
     )?;
-    Ok(())
+        Ok(())
+    })
 }
 
 pub fn seed_dashboard_batch(
@@ -442,11 +503,13 @@ pub fn seed_dashboard_batch(
     quantity: i32,
 ) -> rusqlite::Result<()> {
     let expiration = expiration.map(|(date, form)| dashboard_date_value(date, form));
-    connection.execute(
+    seed_where_possible(connection, |connection| {
+        connection.execute(
         "INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES (?1, ?2, NULL, ?3, ?4, ?5)",
         params![id, product_id, expiration, quantity, DASHBOARD_TEST_TIME],
     )?;
-    Ok(())
+        Ok(())
+    })
 }
 
 pub fn seed_dashboard_customer(
@@ -457,11 +520,13 @@ pub fn seed_dashboard_customer(
     lastname: &str,
     phone: Option<&str>,
 ) -> rusqlite::Result<()> {
-    connection.execute(
+    seed_where_possible(connection, |connection| {
+        connection.execute(
         "INSERT INTO Customer (id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6, ?6)",
         params![id, firstname, lastname, phone, inventory_id, DASHBOARD_TEST_TIME],
     )?;
-    Ok(())
+        Ok(())
+    })
 }
 
 pub fn seed_dashboard_provider(
@@ -471,11 +536,13 @@ pub fn seed_dashboard_provider(
     name: &str,
     phone: Option<&str>,
 ) -> rusqlite::Result<()> {
-    connection.execute(
+    seed_where_possible(connection, |connection| {
+        connection.execute(
         "INSERT INTO Provider (id, name, phone, address, inventoryId, createdAt, updatedAt) VALUES (?1, ?2, ?3, NULL, ?4, ?5, ?5)",
         params![id, name, phone, inventory_id, DASHBOARD_TEST_TIME],
     )?;
-    Ok(())
+        Ok(())
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -493,17 +560,19 @@ pub fn seed_dashboard_purchase(
     discount: f64,
     items: &[DashboardItem<'_>],
 ) -> rusqlite::Result<()> {
-    connection.execute(
+    seed_where_possible(connection, |connection| {
+        connection.execute(
         "INSERT INTO Purchase (id, userId, providerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
         params![id, user_id, provider_id, inventory_id, paid_amount, discount, dashboard_date_value(date, date_form), dashboard_date_value(pay_due_date, pay_due_date_form), DASHBOARD_TEST_TIME],
     )?;
-    for item in items {
-        connection.execute(
+        for item in items {
+            connection.execute(
             "INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![item.id, id, item.product_id, item.batch_id, item.quantity, item.unit_price],
         )?;
-    }
-    Ok(())
+        }
+        Ok(())
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -521,17 +590,19 @@ pub fn seed_dashboard_sale(
     discount: f64,
     items: &[DashboardItem<'_>],
 ) -> rusqlite::Result<()> {
-    connection.execute(
+    seed_where_possible(connection, |connection| {
+        connection.execute(
         "INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?9)",
         params![id, user_id, customer_id, inventory_id, paid_amount, discount, dashboard_date_value(date, date_form), dashboard_date_value(pay_due_date, pay_due_date_form), DASHBOARD_TEST_TIME],
     )?;
-    for item in items {
-        connection.execute(
+        for item in items {
+            connection.execute(
             "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![item.id, id, item.product_id, item.batch_id, item.quantity, item.unit_price],
         )?;
-    }
-    Ok(())
+        }
+        Ok(())
+    })
 }
 
 pub fn sales_snapshot(connection: &Connection) -> rusqlite::Result<SalesSnapshot> {
@@ -981,14 +1052,14 @@ fn app_error<E: std::fmt::Debug>(error: E) -> String {
     format!("{error:?}")
 }
 
-/// Applies every embedded migration except spec 010's, after the recovery rule startup applies, so
+/// Applies every embedded migration before spec 010's, after the recovery rule startup applies, so
 /// the copy is in the state an existing user's database is in before the upgrade.
 pub fn migrate_to_before_upgrade(connection: &Connection) -> Result<(), String> {
     migrate::ensure_bookkeeping(connection).map_err(app_error)?;
     migrate::apply_recovery_rule(connection).map_err(app_error)?;
     for (name, sql) in migrate::MIGRATIONS {
         if *name == STOCK_PAYMENT_MIGRATION {
-            continue;
+            break;
         }
         if migrate::pending(connection)
             .map_err(app_error)?
@@ -1000,13 +1071,13 @@ pub fn migrate_to_before_upgrade(connection: &Connection) -> Result<(), String> 
     Ok(())
 }
 
-/// Applies the spec 010 migration to a copy prepared by [`migrate_to_before_upgrade`], as startup
-/// does, and checks that it was the only pending migration.
+/// Applies the pending migrations to a copy prepared by [`migrate_to_before_upgrade`], as startup
+/// does, and checks that spec 010's is the first of them.
 pub fn apply_stock_payment_upgrade(connection: &Connection) -> Result<(), String> {
     let pending = migrate::pending(connection).map_err(app_error)?;
-    if pending != [STOCK_PAYMENT_MIGRATION] {
+    if pending.first() != Some(&STOCK_PAYMENT_MIGRATION) {
         return Err(format!(
-            "expected only the upgrade pending, found {pending:?}"
+            "expected the upgrade to be pending first, found {pending:?}"
         ));
     }
     migrate::apply_pending(connection).map_err(app_error)
@@ -1057,7 +1128,16 @@ pub fn upgrade_figures(connection: &Connection) -> Result<UpgradeFigures, String
 fn upgrade_figures_inner(connection: &Connection) -> Result<UpgradeFigures, String> {
     let mut tables = BTreeMap::new();
     for table in UPGRADE_TABLES {
-        tables.insert(table, snapshot_table(connection, table).map_err(app_error)?);
+        // Spec 011 adds an empty `Inventory.currency` column; the columns that existed before are compared.
+        let columns = if table == "Inventory" {
+            "id, name, createdAt, updatedAt"
+        } else {
+            "*"
+        };
+        tables.insert(
+            table,
+            snapshot_columns(connection, table, columns).map_err(app_error)?,
+        );
     }
     let (year, month, day) = UPGRADE_CHECK_DATE;
     let today = NaiveDate::from_ymd_opt(year, month, day).expect("fixed check date is valid");

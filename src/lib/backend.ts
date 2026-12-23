@@ -50,8 +50,10 @@ import type {
   BatchMovement_Serialize as BatchMovementDto,
   DataIssue_Serialize as DataIssueDto,
   PaymentRecord_Serialize as PaymentRecordDto,
+  RecordRef,
 } from './bindings.ts';
 export type {
+  RecordRef,
   AdminCredentials,
   BackupOutcome,
   AppError,
@@ -167,6 +169,8 @@ export interface BackendApi {
   onUpdateAvailable: (callback: () => void) => void;
   onUpdateDownloaded: (callback: () => void) => void;
   onUpdateError: (callback: (payload: { stage: 'download' | 'install' }) => void) => void;
+  /** Spec 011: received changes altered these records; an empty list means everything. */
+  onDataChanged: (listener: (records: RecordRef[]) => void) => () => void;
   downloadUpdate: () => void;
   installUpdate: () => void;
   takePreferencesImport: () => Promise<PreferencesImport>;
@@ -186,12 +190,19 @@ export interface BackendApi {
     id: string,
   ) => Promise<IpcResponse<InventoryBinding | null>>;
   getInventoriesCount: () => Promise<IpcResponse<number>>;
-  createInventory: (name: string) => Promise<IpcResponse<InventoryBinding>>;
+  createInventory: (
+    name: string,
+    currency: CurrencyCode | null,
+    userId: string,
+  ) => Promise<IpcResponse<InventoryBinding>>;
   updateInventory: (
     id: string,
-    name: string,
+    name: string | null,
+    currency: CurrencyCode | null,
+    userId: string,
   ) => Promise<IpcResponse<InventoryBinding>>;
-  deleteInventory: (id: string) => Promise<IpcResponse<void>>;
+  adoptDeviceCurrency: (currency: CurrencyCode) => Promise<IpcResponse<void>>;
+  deleteInventory: (id: string, userId: string) => Promise<IpcResponse<void>>;
 
   // dashboard actions
   getDueFromCustomers: (inventoryId: string) => Promise<IpcResponse<number | null>>;
@@ -226,9 +237,10 @@ export interface BackendApi {
     username: string,
   ) => Promise<IpcResponse<SafeUser | null>>;
   getUsersCount: () => Promise<IpcResponse<number>>;
-  createUser: (user: NewUser) => Promise<IpcResponse<SafeUser>>;
-  updateUser: (id: string, data: UserUpdate) => Promise<IpcResponse<SafeUser>>;
-  deleteUser: (id: string) => Promise<IpcResponse<SafeUser>>;
+  /** `userId` is null only for the first account, while no user exists. */
+  createUser: (user: NewUser, userId: string | null) => Promise<IpcResponse<SafeUser>>;
+  updateUser: (id: string, data: UserUpdate, userId: string) => Promise<IpcResponse<SafeUser>>;
+  deleteUser: (id: string, userId: string) => Promise<IpcResponse<SafeUser>>;
   signIn: (
     username: string,
     password: string,
@@ -302,12 +314,14 @@ export interface BackendApi {
   createCustomer: (
     inventoryId: string,
     customer: CustomerInput,
+    userId: string,
   ) => Promise<IpcResponse<CustomerDto>>;
   updateCustomer: (
     id: string,
     customer: CustomerInput,
+    userId: string,
   ) => Promise<IpcResponse<CustomerDto>>;
-  deleteCustomer: (id: string) => Promise<IpcResponse<CustomerDto>>;
+  deleteCustomer: (id: string, userId: string) => Promise<IpcResponse<CustomerDto>>;
 
   // provider actions
   getAllProvidersPaginated: (
@@ -319,12 +333,14 @@ export interface BackendApi {
   createProvider: (
     inventoryId: string,
     provider: ProviderInput,
+    userId: string,
   ) => Promise<IpcResponse<ProviderDto>>;
   updateProvider: (
     id: string,
     provider: ProviderInput,
+    userId: string,
   ) => Promise<IpcResponse<ProviderDto>>;
-  deleteProvider: (id: string) => Promise<IpcResponse<ProviderDto>>;
+  deleteProvider: (id: string, userId: string) => Promise<IpcResponse<ProviderDto>>;
 
   // purchase actions
   getAllPurchasesPaginated: (
@@ -509,6 +525,26 @@ const onUpdateError: BackendApi['onUpdateError'] = (callback) => {
   subscribeUpdateError(callback);
 };
 
+/** Every listener gets every event, and can stop listening even before the subscription is ready. */
+const onDataChanged: BackendApi['onDataChanged'] = (listener) => {
+  let disposed = false;
+  let unlisten: (() => void) | undefined;
+  void events.dataChanged
+    .listen((event) => {
+      if (!disposed) listener(event.payload.records);
+    })
+    .then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    })
+    .catch(() => {});
+
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
+};
+
 /** Spec 009: true in Android and iOS builds. Synchronous, so it is known before the first render. */
 export const isMobilePlatform = (): boolean => isMobileEnv(import.meta.env);
 
@@ -569,6 +605,7 @@ export const backend: BackendApi = {
   onUpdateAvailable,
   onUpdateDownloaded,
   onUpdateError,
+  onDataChanged,
   downloadUpdate: () => safelyInvoke(() => commands.downloadUpdate()),
   installUpdate: () => safelyInvoke(() => commands.installUpdate()),
   takePreferencesImport: () => runCommand(commands.takePreferencesImport()),
@@ -585,14 +622,20 @@ export const backend: BackendApi = {
   getAllInventories: () => wrapCommandResult(commands.getAllInventories()),
   getInventoryById: (id) => wrapCommandResult(commands.getInventoryById(id)),
   getInventoriesCount: () => wrapCommandResult(commands.getInventoriesCount()),
-  createInventory: (name) => wrapCommandResult(commands.createInventory(name)),
-  updateInventory: (id, name) =>
-    wrapCommandResult(commands.updateInventory(id, name)),
-  deleteInventory: async (id) => {
-    await runCommand(commands.deleteInventory(id));
+  createInventory: (name, currency, userId) =>
+    wrapCommandResult(commands.createInventory(name, currency, userId)),
+  updateInventory: (id, name, currency, userId) =>
+    wrapCommandResult(commands.updateInventory(id, name, currency, userId)),
+  adoptDeviceCurrency: async (currency) => {
+    await runCommand(commands.adoptDeviceCurrency(currency));
     return { success: true, data: undefined };
   },
-  createUser: (user) => wrapCommandResult(commands.createUser(user)),
+  deleteInventory: async (id, userId) => {
+    await runCommand(commands.deleteInventory(id, userId));
+    return { success: true, data: undefined };
+  },
+  createUser: (user, userId) =>
+    wrapCommandResult(commands.createUser(user, userId)),
   getUsers: () => wrapCommandResult(commands.getUsers()),
   getUserById: (id) => wrapCommandResult(commands.getUserById(id)),
   getUserByUsername: (username) =>
@@ -600,8 +643,9 @@ export const backend: BackendApi = {
   getUsersCount: () => wrapCommandResult(commands.getUsersCount()),
   signIn: (username, password) =>
     wrapCommandResult(commands.signIn(username, password)),
-  updateUser: (id, data) => wrapCommandResult(commands.updateUser(id, data)),
-  deleteUser: (id) => wrapCommandResult(commands.deleteUser(id)),
+  updateUser: (id, data, userId) =>
+    wrapCommandResult(commands.updateUser(id, data, userId)),
+  deleteUser: (id, userId) => wrapCommandResult(commands.deleteUser(id, userId)),
   getAllProductsPaginated: rejectNotImplemented,
   getAllProducts: (inventoryId) =>
     wrapCommandResult(commands.getProducts(inventoryId)),
@@ -634,21 +678,21 @@ export const backend: BackendApi = {
     wrapCommandResult(commands.getCustomers(inventoryId)),
   getCustomerById: (id) =>
     wrapCommandResult(commands.getCustomerById(id)),
-  createCustomer: (inventoryId, customer) =>
-    wrapCommandResult(commands.createCustomer(inventoryId, customer)),
-  updateCustomer: (id, customer) =>
-    wrapCommandResult(commands.updateCustomer(id, customer)),
-  deleteCustomer: (id) => wrapCommandResult(commands.deleteCustomer(id)),
+  createCustomer: (inventoryId, customer, userId) =>
+    wrapCommandResult(commands.createCustomer(inventoryId, customer, userId)),
+  updateCustomer: (id, customer, userId) =>
+    wrapCommandResult(commands.updateCustomer(id, customer, userId)),
+  deleteCustomer: (id, userId) => wrapCommandResult(commands.deleteCustomer(id, userId)),
   getAllProvidersPaginated: (inventoryId, params) =>
     wrapCommandResult(commands.getProvidersPaginated(inventoryId, params)),
   getAllProviders: (inventoryId) =>
     wrapCommandResult(commands.getProviders(inventoryId)),
   getProviderById: (id) => wrapCommandResult(commands.getProviderById(id)),
-  createProvider: (inventoryId, provider) =>
-    wrapCommandResult(commands.createProvider(inventoryId, provider)),
-  updateProvider: (id, provider) =>
-    wrapCommandResult(commands.updateProvider(id, provider)),
-  deleteProvider: (id) => wrapCommandResult(commands.deleteProvider(id)),
+  createProvider: (inventoryId, provider, userId) =>
+    wrapCommandResult(commands.createProvider(inventoryId, provider, userId)),
+  updateProvider: (id, provider, userId) =>
+    wrapCommandResult(commands.updateProvider(id, provider, userId)),
+  deleteProvider: (id, userId) => wrapCommandResult(commands.deleteProvider(id, userId)),
   getAllPurchasesPaginated: (inventoryId, params) =>
     wrapCommandResult(commands.getPurchasesPaginated(inventoryId, params)),
   getAllPurchases: rejectNotImplemented,

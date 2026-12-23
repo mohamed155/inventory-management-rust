@@ -147,7 +147,7 @@ describe('router loaders', () => {
 
       expect(await runLoader('/')).toBeNull();
       expect(getAllInventories).toHaveBeenCalledTimes(1);
-      expect(createInventory).toHaveBeenCalledWith('المخزن الرئيسي');
+      expect(createInventory).toHaveBeenCalledWith('المخزن الرئيسي', null, currentUser.id);
       expect(useInventoryStore.getState().activeInventoryId).toBe('created-inventory');
     });
 

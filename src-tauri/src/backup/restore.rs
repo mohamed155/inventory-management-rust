@@ -15,6 +15,7 @@ use super::format::{self, BackupManifest};
 use super::safety;
 use crate::db::Db;
 use crate::error::{AppError, ErrorCode};
+use crate::sync::identity;
 
 #[cfg(feature = "fault-injection")]
 type ReauthorizationHook = Box<dyn FnOnce(&Connection) + Send>;
@@ -101,6 +102,7 @@ fn connection_for(path: &Path) -> Result<Connection, AppError> {
     connection
         .pragma_update(None, "foreign_keys", "ON")
         .map_err(|_| restore_error())?;
+    crate::db::reset_sync_mode(&connection)?;
     Ok(connection)
 }
 
@@ -196,6 +198,16 @@ fn validate_and_migrate(
         }
     }
     Ok(result_counts)
+}
+
+/// Gives the validated restore file a new device ID before it becomes the database, so that no `seq` is
+/// used twice (research R11).
+fn assign_new_identity(path: &Path) -> Result<(), AppError> {
+    let connection = connection_for(path)?;
+    let transaction = connection.unchecked_transaction()?;
+    identity::replace_this_device(&transaction)?;
+    transaction.commit()?;
+    connection.close().map_err(|_| restore_error())
 }
 
 fn authorize_initial(db: &Db, admin: Option<&AdminCredentials>) -> Result<(), AppError> {
@@ -390,6 +402,10 @@ fn swap_database(
         // The old data is live again, so the restore did not happen and must be reported as failed.
         return Err(restore_error());
     }
+    // The restore has happened. If this fails, the next start only takes one more new ID.
+    if let Err(error) = identity::record_outside(&guard, data_dir) {
+        crate::startup::report::log_runtime_error("device_record", &error);
+    }
     faults.stop_at(7)
 }
 
@@ -406,6 +422,7 @@ fn prepare_and_swap(
         let counts = validate_and_migrate(restore_path, manifest)?;
         faults.stop_at(3)?;
         faults.stop_at(4)?;
+        assign_new_identity(restore_path)?;
         swap_database(
             db,
             data_dir,
@@ -571,4 +588,32 @@ pub(crate) fn restore_safety_database(
         #[cfg(feature = "fault-injection")]
         None,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db::test_support::{migrated_file, set_sync_mode, sync_mode, ScratchDir};
+
+    #[test]
+    fn a_connection_for_a_restore_resets_a_left_behind_local_mode_to_none() {
+        let (_scratch, path) = migrated_file().unwrap();
+        set_sync_mode(&path, "local").unwrap();
+
+        drop(connection_for(&path).unwrap());
+
+        assert_eq!(sync_mode(&path).unwrap(), "none");
+    }
+
+    #[test]
+    fn a_connection_for_an_older_backup_without_the_change_log_opens() {
+        let scratch = ScratchDir::new().unwrap();
+        let path = scratch.file("older.db");
+        Connection::open(&path)
+            .unwrap()
+            .execute_batch("CREATE TABLE \"Inventory\" (\"id\" TEXT NOT NULL PRIMARY KEY)")
+            .unwrap();
+
+        assert!(connection_for(&path).is_ok());
+    }
 }

@@ -40,6 +40,13 @@ pub enum ErrorCode {
     PaidBelowZero,
     InvalidPaymentAmount,
     IssueNotAcknowledgeable,
+    SignInBlocked,
+    ChangeTooLarge,
+    DatasetMismatch,
+    SetTooLarge,
+    SetMalformed,
+    InvalidRole,
+    PriceBelowZero,
     Internal,
 }
 
@@ -82,7 +89,14 @@ impl ErrorCode {
             | Self::PaidExceedsTotal
             | Self::PaidBelowZero
             | Self::InvalidPaymentAmount
-            | Self::IssueNotAcknowledgeable => false,
+            | Self::IssueNotAcknowledgeable
+            | Self::SignInBlocked
+            | Self::ChangeTooLarge
+            | Self::DatasetMismatch
+            | Self::SetTooLarge
+            | Self::SetMalformed
+            | Self::InvalidRole
+            | Self::PriceBelowZero => false,
         }
     }
 }
@@ -147,6 +161,7 @@ fn trigger_code(error: &SqliteError) -> Option<ErrorCode> {
         "BATCH_IN_USE" => Some(ErrorCode::BatchInUse),
         "PRODUCT_IN_USE" => Some(ErrorCode::ProductInUse),
         "IMMUTABLE" => Some(ErrorCode::Internal),
+        "UNLOGGED_WRITE" => Some(ErrorCode::Internal),
         _ => None,
     }
 }
@@ -258,5 +273,33 @@ mod tests {
         ] {
             assert!(!code.is_reported(), "{code:?} is an expected outcome");
         }
+    }
+
+    #[test]
+    fn unlogged_write_trigger_abort_is_reported_as_internal() {
+        let app_error = AppError::from(trigger_error("UNLOGGED_WRITE"));
+        assert_eq!(app_error.code, ErrorCode::Internal);
+        assert!(app_error.code.is_reported());
+        assert_eq!(app_error.detail, None);
+        assert_eq!(app_error.internal_detail(), Some("UNLOGGED_WRITE"));
+    }
+
+    #[test]
+    fn sign_in_blocked_and_change_too_large_are_not_reported() {
+        for code in [ErrorCode::SignInBlocked, ErrorCode::ChangeTooLarge] {
+            assert!(!code.is_reported(), "{code:?} is an expected outcome");
+        }
+    }
+
+    #[test]
+    fn sync_codes_serialize_as_screaming_snake_case() {
+        assert_eq!(
+            serde_json::to_value(ErrorCode::SignInBlocked).unwrap(),
+            "SIGN_IN_BLOCKED"
+        );
+        assert_eq!(
+            serde_json::to_value(ErrorCode::ChangeTooLarge).unwrap(),
+            "CHANGE_TOO_LARGE"
+        );
     }
 }

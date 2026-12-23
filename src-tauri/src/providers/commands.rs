@@ -54,9 +54,10 @@ pub async fn create_provider(
     db: State<'_, Db>,
     inventory_id: String,
     input: ProviderInput,
+    user_id: String,
 ) -> Result<Provider, AppError> {
     db.run("create_provider", move |connection| {
-        repo::create(connection, &inventory_id, &input)
+        repo::create(connection, &inventory_id, &input, &user_id)
     })
     .await
 }
@@ -67,18 +68,23 @@ pub async fn update_provider(
     db: State<'_, Db>,
     id: String,
     input: ProviderInput,
+    user_id: String,
 ) -> Result<Provider, AppError> {
     db.run("update_provider", move |connection| {
-        repo::update(connection, &id, &input)
+        repo::update(connection, &id, &input, &user_id)
     })
     .await
 }
 
 #[tauri::command]
 #[specta::specta]
-pub async fn delete_provider(db: State<'_, Db>, id: String) -> Result<Provider, AppError> {
+pub async fn delete_provider(
+    db: State<'_, Db>,
+    id: String,
+    user_id: String,
+) -> Result<Provider, AppError> {
     db.run("delete_provider", move |connection| {
-        repo::delete(connection, &id)
+        repo::delete(connection, &id, &user_id)
     })
     .await
 }

@@ -57,6 +57,103 @@ pub fn close_paid_out_of_range_issue(
     Ok(())
 }
 
+/// What a starting change shows that needs attention (spec 011, research R7).
+pub(crate) enum StartingIssue<'a> {
+    NegativeStock(&'a str),
+    PaidOutOfRange(PaymentTarget<'a>),
+    /// With the paid amount the starting change holds.
+    Rounded(PaymentTarget<'a>, f64),
+}
+
+/// Lists what a device received in a starting change, as the spec 010 upgrade listed it on the device
+/// that made it. The record must still be so (stock below zero, paid out of range), and a record that
+/// has ever had an issue of that kind here gets no other, so an acknowledgement or a fix stays.
+pub(crate) fn raise_starting_issue(
+    connection: &Connection,
+    issue: StartingIssue<'_>,
+) -> Result<(), AppError> {
+    let paid = |target| match target {
+        // Table, `DataIssue` column, line table, id.
+        PaymentTarget::Sale(id) => ("Sale", "saleId", "SaleItem", id),
+        PaymentTarget::Purchase(id) => ("Purchase", "purchaseId", "PurchaseItem", id),
+    };
+    // Each gives the issue's inventory, kind, column, record and detail. The conditions are those of
+    // the spec 010 migration.
+    let (column, id, amount, select) = match issue {
+        StartingIssue::NegativeStock(id) => (
+            "batchId",
+            id,
+            None,
+            "SELECT p.inventoryId, 'negative_stock' AS kind, r.id AS record, ?2 AS detail
+             FROM ProductBatch r JOIN Product p ON p.id = r.productId
+             WHERE r.id = ?1 AND r.quantity < 0"
+                .to_owned(),
+        ),
+        StartingIssue::PaidOutOfRange(target) => {
+            let (table, column, lines, id) = paid(target);
+            let select = format!(
+                "SELECT r.inventoryId, 'paid_out_of_range' AS kind, r.id AS record, ?2 AS detail
+                 FROM \"{table}\" r
+                 WHERE r.id = ?1 AND (r.paidAmount < 0 OR r.paidAmount > (COALESCE(
+                     (SELECT SUM(l.quantity * l.unitPrice) FROM {lines} l WHERE l.{column} = r.id), 0)
+                     - r.discount) + 0.005)"
+            );
+            (column, id, None, select)
+        }
+        StartingIssue::Rounded(target, amount) => {
+            let (table, column, _, id) = paid(target);
+            let select = format!(
+                "SELECT r.inventoryId, 'rounded' AS kind, r.id AS record, CAST(?2 AS TEXT) AS detail
+                 FROM \"{table}\" r
+                 WHERE r.id = ?1 AND ABS(?2 * 100 - ROUND(?2 * 100)) > MAX(ABS(?2 * 100) * 1e-13, 1e-9)"
+            );
+            (column, id, Some(amount), select)
+        }
+    };
+    connection.execute(
+        &format!(
+            "INSERT INTO DataIssue (id, inventoryId, kind, {column}, detail, detectedAt)
+             SELECT ?3, found.inventoryId, found.kind, found.record, found.detail, ?4
+             FROM ({select}) found
+             JOIN Inventory i ON i.id = found.inventoryId
+             WHERE NOT EXISTS (SELECT 1 FROM DataIssue d WHERE d.kind = found.kind AND d.{column} = found.record)"
+        ),
+        params![id, amount, uuid::Uuid::new_v4().to_string(), time::current_db_time()],
+    )?;
+    Ok(())
+}
+
+/// Closes the open item of a batch that is no longer below zero: the correction may have been made on
+/// another device (FR-046 and spec 010's "closes through a correction"). No user here closed it.
+pub(crate) fn close_fixed_negative_stock(
+    connection: &Connection,
+    batch_id: &str,
+) -> Result<(), AppError> {
+    connection.execute(
+        "UPDATE DataIssue SET resolvedAt = ?1 WHERE kind = 'negative_stock' AND batchId = ?2 AND resolvedAt IS NULL
+         AND EXISTS (SELECT 1 FROM ProductBatch WHERE id = ?2 AND quantity >= 0)",
+        params![time::current_db_time(), batch_id],
+    )?;
+    Ok(())
+}
+
+/// Closes the open item of a sale or purchase that a change has brought back in range. If it leaves
+/// the range again that is a payment conflict, and it must not be listed as well (FR-046).
+pub(crate) fn close_fixed_paid_out_of_range(
+    connection: &Connection,
+    target: PaymentTarget<'_>,
+) -> Result<(), AppError> {
+    let (column, id) = match target {
+        PaymentTarget::Sale(id) => ("saleId", id),
+        PaymentTarget::Purchase(id) => ("purchaseId", id),
+    };
+    connection.execute(
+        &format!("UPDATE DataIssue SET resolvedAt = ?1 WHERE kind = 'paid_out_of_range' AND {column} = ?2 AND resolvedAt IS NULL"),
+        params![time::current_db_time(), id],
+    )?;
+    Ok(())
+}
+
 /// How many resolved issues the list keeps after the open ones (contracts/ipc-commands.md).
 const RESOLVED_LIMIT: u32 = 50;
 

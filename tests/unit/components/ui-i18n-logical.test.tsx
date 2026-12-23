@@ -1,6 +1,8 @@
 // @vitest-environment jsdom
+import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen } from '@testing-library/react';
 import i18n from 'i18next';
+import type { ReactNode } from 'react';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const backend = vi.hoisted(() => ({
@@ -39,7 +41,16 @@ import {
 import BatchHistoryDialog from '@/components/dialogs/batch-history-dialog.tsx';
 import PaymentHistoryDialog from '@/components/dialogs/payment-history-dialog.tsx';
 import '@/i18n/i18n.ts';
+import { createAppQueryClient } from '@/lib/query-client.ts';
+import { inventoryKeys } from '@/services/inventory.ts';
 import { useCurrentLang } from '@/store/lang.store.ts';
+
+// The dialog reads the currency from the inventories, which the router has loaded by now.
+function WithQueries({ children }: { children: ReactNode }) {
+  const queryClient = createAppQueryClient();
+  queryClient.setQueryData(inventoryKeys.all, []);
+  return <QueryClientProvider client={queryClient}>{children}</QueryClientProvider>;
+}
 
 beforeAll(() => {
   // Radix Select calls these DOM methods when its content opens; jsdom does not implement them.
@@ -236,7 +247,7 @@ describe('new history dialogs use logical sides only (T057)', () => {
 
   it.each(['en', 'ar'] as const)('the payment history list has no physical side classes in %s', async (lang) => {
     await i18n.changeLanguage(lang);
-    render(<PaymentHistoryDialog open payments={payments} onClose={() => {}} />);
+    render(<PaymentHistoryDialog open payments={payments} onClose={() => {}} />, { wrapper: WithQueries });
     const list = document.querySelector('ul') as HTMLElement;
     expect(list).toBeTruthy();
     expect(physicalClasses(list)).toEqual([]);

@@ -14,6 +14,7 @@ import type { CurrentUser } from '@/models/user.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 import { useLockStore } from '@/store/lock.store.ts';
 import '@/i18n/i18n.ts';
+import { BackendError } from '@/lib/backend-errors.ts';
 
 const lockedUser = { id: 'user-a', username: 'sara', firstname: 'Sara', lastname: 'Ali', role: 'admin' } as CurrentUser;
 const otherUser = { ...lockedUser, id: 'user-b', username: 'omar', firstname: 'Omar' } as CurrentUser;
@@ -110,6 +111,19 @@ describe('LockScreen', () => {
     await waitFor(() => expect(useLockStore.getState().appKey).toBe(1));
     expect(useCurrentUserStore.getState().currentUser?.id).toBe('user-b');
     expect(view.clear).toHaveBeenCalledOnce();
+  });
+
+  it('tells a blocked user to ask an admin', async () => {
+    auth.signIn.mockRejectedValue(new BackendError('SIGN_IN_BLOCKED'));
+    renderLock();
+    await waitFor(() => expect(document.querySelector('#lock-screen-dialog input[type="password"]')).toBeTruthy());
+    const password = document.querySelector('#lock-screen-dialog input[type="password"]') as HTMLInputElement;
+    fireEvent.change(password, { target: { value: 'secret123' } });
+    fireEvent.submit(password.closest('form') as HTMLFormElement);
+    await waitFor(() =>
+      expect(document.querySelector('#lock-screen-dialog')?.textContent).toContain('Ask an admin for help.'),
+    );
+    expect(useLockStore.getState().locked).toBe(true);
   });
 
   it('shows the translated error for an invalid password', async () => {

@@ -52,6 +52,10 @@ const useFastRetries = (queryClient: ReturnType<typeof createAppQueryClient>) =>
   });
 };
 
+// The inventories query behind `useCurrency` is not one of the dashboard's.
+const dashboardQueries = (queryClient: ReturnType<typeof createAppQueryClient>) =>
+  queryClient.getQueryCache().getAll().filter((query) => query.queryKey[0] !== 'inventories');
+
 describe('Dashboard', () => {
   it('opens with empty widgets and no notice when its queries are not supported yet', async () => {
     const methods = Object.fromEntries(
@@ -69,7 +73,7 @@ describe('Dashboard', () => {
     );
 
     await waitFor(() => {
-      const queries = queryClient.getQueryCache().getAll();
+      const queries = dashboardQueries(queryClient);
       expect(queries).toHaveLength(dashboardMethods.length);
       expect(queries.every((query) => query.state.status === 'error')).toBe(
         true,
@@ -237,7 +241,7 @@ describe('Dashboard', () => {
     });
     const queryClient = renderDashboard();
 
-    await waitFor(() => expect(queryClient.getQueryCache().getAll().length).toBe(5));
+    await waitFor(() => expect(dashboardQueries(queryClient).length).toBe(5));
     expect(screen.queryByText('Expired products')).toBeNull();
     queryClient.clear();
   });

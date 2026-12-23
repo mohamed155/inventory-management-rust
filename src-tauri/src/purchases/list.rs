@@ -421,7 +421,7 @@ pub fn get_purchase_items(
     purchase_id: &str,
 ) -> Result<Vec<PurchaseItemRow>, AppError> {
     let mut statement = connection.prepare(
-        "SELECT i.id, i.purchaseId, i.productId, i.batchId, i.quantity, i.unitPrice, p.name, p.description, p.isExpirable, p.inventoryId, p.updatedAt, b.productionDate, b.expirationDate, b.createdAt FROM PurchaseItem i JOIN Product p ON p.id = i.productId JOIN ProductBatch b ON b.id = i.batchId WHERE i.purchaseId = ?1",
+        "SELECT i.id, i.purchaseId, i.productId, i.batchId, i.quantity, i.unitPrice, p.name, p.description, p.isExpirable, p.inventoryId, p.updatedAt, b.productionDate, b.expirationDate, b.createdAt FROM PurchaseItem i JOIN Product p ON p.id = i.productId JOIN ProductBatch b ON b.id = i.batchId WHERE i.purchaseId = ?1 ORDER BY i.rowid",
     )?;
     let rows = statement
         .query_map([purchase_id], read_item)?

@@ -54,3 +54,4 @@ src-tauri/gen/apple/assets/*
 src-tauri/plugins/native-shell/android/.tauri/
 src-tauri/plugins/native-shell/android/build/
 src-tauri/plugins/native-shell/android/.gradle/
+/device.json

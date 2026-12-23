@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-adopt-device-currency"
+description = "Enables the adopt_device_currency command without any pre-configured scope."
+commands.allow = ["adopt_device_currency"]
+
+[[permission]]
+identifier = "deny-adopt-device-currency"
+description = "Denies the adopt_device_currency command without any pre-configured scope."
+commands.deny = ["adopt_device_currency"]
