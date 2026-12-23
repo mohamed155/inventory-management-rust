@@ -118,12 +118,15 @@ phone, restore each one from a backup. Both files stay outside the repository.
 - Every command that writes users, inventories, customers or providers now also takes `userId`.
 - `create_inventory` and `update_inventory` take `currency`; `Inventory` has `currency`.
 - New command `adopt_device_currency`. New event `data-changed` (`DataChanged`), sent only from `sync-testing` code.
-- New error codes: `SIGN_IN_BLOCKED`, `CHANGE_TOO_LARGE`, `DATASET_MISMATCH`, `SET_TOO_LARGE`, `SET_MALFORMED`.
+- New error codes: `SIGN_IN_BLOCKED`, `CHANGE_TOO_LARGE`, `DATASET_MISMATCH`, `SET_TOO_LARGE`, `SET_MALFORMED`,
+  `INVALID_ROLE`, `PRICE_BELOW_ZERO`.
+- `SafeUser` has `signInBlocked`. Batch history shows the applied amount of a partly applied movement.
 - No command lists, sends, receives, merges or resolves anything (FR-080).
 
 **Database**
 
 - One new migration, `20261222000000_change_log`: the sync tables, `Inventory.currency`, capture and protection
   triggers, and replaced stock and payment triggers. A Rust step then records existing data as starting changes.
+- `Change.payload` is stored compressed, with a `resolves` column; `flate2` is a new direct dependency.
 - A development database that ran an earlier form of this migration must be recreated.
 - A later migration that writes business rows must set sync mode `apply`.

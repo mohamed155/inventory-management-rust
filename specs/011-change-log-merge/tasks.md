@@ -158,7 +158,7 @@ shortage.
 - [X] T055 [US4] Implement `src-tauri/src/sync/replay/access.rs`: write data-model.md `SignInBlock.reason`, apply held demotions, and keep one admin able to sign in. Check the block in `sign_in` in `src-tauri/src/users/repo.rs`, which the lock screen also uses. Test in `src-tauri/tests/users.rs` (FR-048)
 - [X] T056 [US4] Implement `resolve` in `src-tauri/src/sync/conflicts.rs` as a logged change: settles only the branches it saw, reopens for unseen ones, two different resolutions conflict, and `needs_review` when a resolved shortage disappears. No command exposes it (FR-045)
 - [X] T057 [US4] At commit in `src-tauri/src/sync/transaction.rs`, replay touched records that have a conflict or an `AppliedAmount` row. Test in `src-tauri/tests/sync_conflicts.rs` that other saves skip this (R5)
-- [ ] T058 [US4] Add deletes, users, inventories, item edits and resolutions to `src-tauri/tests/sync_properties.rs`, including state = `rebuild_all` after every local save, and run it once with `PROPTEST_CASES=5000`
+- [X] T058 [US4] Add deletes, users, inventories, item edits and resolutions to `src-tauri/tests/sync_properties.rs`, including state = `rebuild_all` after every local save, and run it once with `PROPTEST_CASES=5000` (16 passed on f1b6995)
 
 **Checkpoint**: SC-001 and SC-002 pass at full size.
 
@@ -212,7 +212,7 @@ before and after.
 - [ ] T077 Ask the user to run quickstart §4 on at least two real databases and record it in `specs/011-change-log-merge/quickstart.md` (SC-004, SC-007)
 - [ ] T078 Fill the "After" column of quickstart §5 on Windows and the phone in `specs/011-change-log-merge/quickstart.md`, including the log size of `after.db`. Give the user the SC-008 numbers and record their decision there (Principle VIII). Don't release without it
 - [X] T079 [P] Update `CLAUDE.md`: the `sync/` module, `LoggedTransaction` as the only way to write, the rule for later migrations (R1), the frozen format, `sync-testing`, and per-inventory currency
-- [ ] T080 Run every gate in `CLAUDE.md`, and list the IPC and migration changes for the pull request in `specs/011-change-log-merge/quickstart.md`
+- [X] T080 Run every gate in `CLAUDE.md`, and list the IPC and migration changes for the pull request in `specs/011-change-log-merge/quickstart.md`
 
 ---
 

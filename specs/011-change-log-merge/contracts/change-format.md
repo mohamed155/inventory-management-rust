@@ -109,6 +109,9 @@ By content, or by content plus the changes it had seen, so every device decides 
 - a record is not created twice within what the change had seen, and an id appears once among the movements
   and payments of one change and among the lines of one `items`;
 - `user` is null only with `start`;
+- a `resolve` is the only operation of its change, and holds no other `resolve`;
+- a received `start` change that is not a leading starting change (below) holds no `create` or `set` of a sale or
+  purchase, no `items` and no `payment`, also inside a `resolve`;
 - integers in range, numbers finite, `cents` and `change` not 0, a payment of kind `payment` above 0, `quantity`
   of a line above 0;
 - dates readable by `time::parse_db`; enum values known;
@@ -171,11 +174,6 @@ reuses one. This is a rule of replay, not a check: it depends on the whole log, 
 - What a left-out change moved or paid stays in history with nothing applied.
 - A batch whose id was used twice does not start below 0, except as far as its own starting movements explain
   (R6).
-
-A change holding a `resolve` holds nothing else; one that does is rejected ("a resolution with other operations").
-
-A received `start` change after a device's starting data (the currency handover) holds no sale, purchase or payment
-operation ("only starting data may hold money in a start change").
 
 ## Summary
 
