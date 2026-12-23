@@ -50,8 +50,10 @@ import type {
   BatchMovement_Serialize as BatchMovementDto,
   DataIssue_Serialize as DataIssueDto,
   PaymentRecord_Serialize as PaymentRecordDto,
+  RecordRef,
 } from './bindings.ts';
 export type {
+  RecordRef,
   AdminCredentials,
   BackupOutcome,
   AppError,
@@ -167,6 +169,8 @@ export interface BackendApi {
   onUpdateAvailable: (callback: () => void) => void;
   onUpdateDownloaded: (callback: () => void) => void;
   onUpdateError: (callback: (payload: { stage: 'download' | 'install' }) => void) => void;
+  /** Spec 011: received changes altered these records; an empty list means everything. */
+  onDataChanged: (listener: (records: RecordRef[]) => void) => () => void;
   downloadUpdate: () => void;
   installUpdate: () => void;
   takePreferencesImport: () => Promise<PreferencesImport>;
@@ -186,12 +190,18 @@ export interface BackendApi {
     id: string,
   ) => Promise<IpcResponse<InventoryBinding | null>>;
   getInventoriesCount: () => Promise<IpcResponse<number>>;
-  createInventory: (name: string, userId: string) => Promise<IpcResponse<InventoryBinding>>;
-  updateInventory: (
-    id: string,
+  createInventory: (
     name: string,
+    currency: CurrencyCode | null,
     userId: string,
   ) => Promise<IpcResponse<InventoryBinding>>;
+  updateInventory: (
+    id: string,
+    name: string | null,
+    currency: CurrencyCode | null,
+    userId: string,
+  ) => Promise<IpcResponse<InventoryBinding>>;
+  adoptDeviceCurrency: (currency: CurrencyCode) => Promise<IpcResponse<void>>;
   deleteInventory: (id: string, userId: string) => Promise<IpcResponse<void>>;
 
   // dashboard actions
@@ -515,6 +525,26 @@ const onUpdateError: BackendApi['onUpdateError'] = (callback) => {
   subscribeUpdateError(callback);
 };
 
+/** Every listener gets every event, and can stop listening even before the subscription is ready. */
+const onDataChanged: BackendApi['onDataChanged'] = (listener) => {
+  let disposed = false;
+  let unlisten: (() => void) | undefined;
+  void events.dataChanged
+    .listen((event) => {
+      if (!disposed) listener(event.payload.records);
+    })
+    .then((stop) => {
+      if (disposed) stop();
+      else unlisten = stop;
+    })
+    .catch(() => {});
+
+  return () => {
+    disposed = true;
+    unlisten?.();
+  };
+};
+
 /** Spec 009: true in Android and iOS builds. Synchronous, so it is known before the first render. */
 export const isMobilePlatform = (): boolean => isMobileEnv(import.meta.env);
 
@@ -575,6 +605,7 @@ export const backend: BackendApi = {
   onUpdateAvailable,
   onUpdateDownloaded,
   onUpdateError,
+  onDataChanged,
   downloadUpdate: () => safelyInvoke(() => commands.downloadUpdate()),
   installUpdate: () => safelyInvoke(() => commands.installUpdate()),
   takePreferencesImport: () => runCommand(commands.takePreferencesImport()),
@@ -591,10 +622,14 @@ export const backend: BackendApi = {
   getAllInventories: () => wrapCommandResult(commands.getAllInventories()),
   getInventoryById: (id) => wrapCommandResult(commands.getInventoryById(id)),
   getInventoriesCount: () => wrapCommandResult(commands.getInventoriesCount()),
-  createInventory: (name, userId) =>
-    wrapCommandResult(commands.createInventory(name, userId)),
-  updateInventory: (id, name, userId) =>
-    wrapCommandResult(commands.updateInventory(id, name, userId)),
+  createInventory: (name, currency, userId) =>
+    wrapCommandResult(commands.createInventory(name, currency, userId)),
+  updateInventory: (id, name, currency, userId) =>
+    wrapCommandResult(commands.updateInventory(id, name, currency, userId)),
+  adoptDeviceCurrency: async (currency) => {
+    await runCommand(commands.adoptDeviceCurrency(currency));
+    return { success: true, data: undefined };
+  },
   deleteInventory: async (id, userId) => {
     await runCommand(commands.deleteInventory(id, userId));
     return { success: true, data: undefined };

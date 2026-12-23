@@ -34,6 +34,7 @@ mod common;
 
 use inventory_management::error::ErrorCode;
 use inventory_management::sales::{self, SaleInput, SaleLineInput, SalePaymentInput};
+use inventory_management::sync::format::stored_bytes;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::sync::{mpsc, Arc, Barrier};
@@ -988,6 +989,8 @@ fn concurrent_sales_on_the_last_unit_allow_exactly_one_writer_in_both_start_orde
 fn update_reconciles_stock_and_replaces_items_and_header() {
     let (_path, db) = common::sales_fixture().unwrap();
     let connection = db.0.lock().unwrap();
+    // A second customer of this inventory: the app never moves one between inventories.
+    let second_customer = "sales-customer-a-002";
     insert_test_product(&connection);
     insert_batch(
         &connection,
@@ -1007,7 +1010,7 @@ fn update_reconciles_stock_and_replaces_items_and_header() {
         2,
         FIXED_CREATED_AT,
     );
-    insert_customer(&connection, CUSTOMER_B, INVENTORY_A);
+    insert_customer(&connection, second_customer, INVENTORY_A);
     let sale = seed_sale(&connection, TEST_PRODUCT, 5);
     assert_eq!(stock(&connection, TEST_BATCH_A), 0);
     assert_eq!(stock(&connection, TEST_BATCH_B), 2);
@@ -1017,7 +1020,7 @@ fn update_reconciles_stock_and_replaces_items_and_header() {
         &sale.id,
         &edit_input(
             &sale,
-            Some(CUSTOMER_B),
+            Some(second_customer),
             12.0,
             None,
             vec![line(TEST_PRODUCT, 7, 8.0)],
@@ -1033,7 +1036,7 @@ fn update_reconciles_stock_and_replaces_items_and_header() {
             (TEST_PRODUCT.to_owned(), TEST_BATCH_B.to_owned(), 2, 8.0)
         ]
     );
-    assert_eq!(updated.customer_id, CUSTOMER_B);
+    assert_eq!(updated.customer_id, second_customer);
     assert_eq!(updated.paid_amount, 12.0);
     assert_eq!(updated.discount, 0.0);
     assert!(updated.updated_at >= sale.updated_at);
@@ -1593,7 +1596,7 @@ fn last_change(connection: &Connection) -> (String, Vec<Value>) {
             |row| row.get(0),
         )
         .unwrap();
-    let change: Value = serde_json::from_slice(&payload).unwrap();
+    let change: Value = serde_json::from_slice(&stored_bytes(&payload).unwrap()).unwrap();
     (
         change["user"]["id"].as_str().unwrap().to_owned(),
         change["body"]["ops"].as_array().unwrap().clone(),
@@ -1805,4 +1808,49 @@ fn a_due_date_edit_moves_to_an_earlier_expiring_batch_and_logs_items() {
     );
     let (_, ops) = last_change(&connection);
     assert!(op_names(&ops).contains(&"items"));
+}
+
+/// The fixture upgraded with one record whose line has the negative price that old data may hold.
+fn database_with_an_old_negative_price() -> inventory_management::db::Db {
+    let path = common::copy_fixture("electron-sales.db").unwrap();
+    let connection = Connection::open(&path).unwrap();
+    common::migrate_to_before_upgrade(&connection).unwrap();
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO Product (id, name, unitPrice, isExpirable, inventoryId, createdAt, updatedAt)
+                 VALUES ('{TEST_PRODUCT}', 'Old price', 10, 0, '{INVENTORY_A}', '{FIXED_CREATED_AT}', '{FIXED_CREATED_AT}');
+             INSERT INTO ProductBatch (id, productId, quantity, createdAt)
+                 VALUES ('{TEST_BATCH_A}', '{TEST_PRODUCT}', 7, '{FIXED_CREATED_AT}');
+             INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt)
+                 VALUES ('old-price-sale', '{USER_A}', '{CUSTOMER_A}', '{INVENTORY_A}', 0, -100, '{FIXED_CREATED_AT}', '{FIXED_CREATED_AT}', '{FIXED_CREATED_AT}', '{FIXED_CREATED_AT}');
+             INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice)
+                 VALUES ('old-price-line', 'old-price-sale', '{TEST_PRODUCT}', '{TEST_BATCH_A}', 2, -2);"
+        ))
+        .unwrap();
+    inventory_management::startup::migrate::apply_pending(&connection).unwrap();
+    drop(connection);
+    inventory_management::db::Db::open_existing(&path).unwrap()
+}
+
+#[test]
+fn a_negative_price_is_refused_and_an_unchanged_old_line_is_kept() {
+    let db = database_with_an_old_negative_price();
+    let connection = db.0.lock().unwrap();
+    let error = sales::write::create(
+        &connection,
+        INVENTORY_A,
+        &input(Some(CUSTOMER_A), vec![line(TEST_PRODUCT, 1, -1.0)]),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PriceBelowZero);
+    let save = |quantity, price| {
+        let mut input = input(Some(CUSTOMER_A), vec![line(TEST_PRODUCT, quantity, price)]);
+        input.discount = Some(-100.0);
+        sales::write::update_with_items(&connection, INVENTORY_A, "old-price-sale", &input)
+    };
+    assert_eq!(save(2, -3.0).unwrap_err().code, ErrorCode::PriceBelowZero);
+    assert_eq!(stock(&connection, TEST_BATCH_A), 7);
+    save(2, -2.0).unwrap();
+    save(3, -2.0).unwrap();
+    assert_eq!(stock(&connection, TEST_BATCH_A), 6);
 }

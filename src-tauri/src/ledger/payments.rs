@@ -139,6 +139,7 @@ pub fn purchase_payments(
     payments_of(connection, "purchaseId", purchase_id)
 }
 
+/// Payments a merge holds are left out, and the amounts are the applied ones.
 /// `column` is one of two fixed column names above, never a value from a caller.
 fn payments_of(
     connection: &rusqlite::Connection,
@@ -146,7 +147,10 @@ fn payments_of(
     id: &str,
 ) -> Result<Vec<crate::ledger::PaymentRecord>, AppError> {
     let mut statement = connection.prepare(&format!(
-        "SELECT id, createdAt, amountCents, kind, userName FROM Payment WHERE {column} = ?1 ORDER BY createdAt DESC, rowid DESC"
+        "SELECT p.id, p.createdAt, COALESCE(a.applied, p.amountCents), p.kind, p.userName FROM Payment p
+         LEFT JOIN AppliedAmount a ON a.recordId = p.id
+         WHERE p.{column} = ?1 AND COALESCE(a.held, 0) = 0
+         ORDER BY p.createdAt DESC, p.rowid DESC"
     ))?;
     let rows = statement
         .query_map([id], |row| {

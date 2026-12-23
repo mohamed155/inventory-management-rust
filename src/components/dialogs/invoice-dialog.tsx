@@ -3,6 +3,7 @@ import { Printer } from 'lucide-react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { useCurrency } from '@/hooks/use-currency.ts';
 import { Button } from '@/components/ui/button.tsx';
 import {
   Dialog,
@@ -36,7 +37,7 @@ type InvoiceDialogProps = {
 function InvoiceDialog({ open, type, data, close }: InvoiceDialogProps) {
   const { t, i18n } = useTranslation();
   const dateFormat = useCurrentSettings((settings) => settings.dateFormat);
-  const currency = useCurrentSettings((settings) => settings.currency);
+  const currency = useCurrency();
   const [printing, setPrinting] = useState(false);
   const openRef = useRef(open);
   useLayoutEffect(() => {

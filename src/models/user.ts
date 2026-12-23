@@ -7,4 +7,7 @@ export type UserWithDates = Omit<SafeUser, 'createdAt' | 'updatedAt'> & {
   createdAt: Date;
   updatedAt: Date;
 };
-export type CurrentUser = Omit<UserWithDates, 'createdAt' | 'updatedAt'>;
+export type CurrentUser = Omit<
+  UserWithDates,
+  'createdAt' | 'updatedAt' | 'signInBlocked'
+>;

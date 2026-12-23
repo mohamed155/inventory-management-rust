@@ -32,6 +32,8 @@ specta-typescript = "=0.0.15"
 sentry = { version = "=0.49.6", default-features = false, features = ["backtrace", "contexts", "panic", "reqwest", "rustls"] }
 # Spec 011 research R2: SHA-256 of conflict IDs (moved here from dev-dependencies).
 sha2 = "=0.11.3"
+# Spec 011 T090: change payloads are stored deflate-compressed.
+flate2 = "=1.1.11"
 
 # Spec 009 (plan, "New dependency justification"): the password-protected backup file.
 argon2 = "=0.6.0"
@@ -62,6 +64,10 @@ verify-db = []
 mobile-smoke = []
 # Spec 011 research R15: gates the exchange example and the phone benchmark. Never in release builds.
 sync-testing = []
+
+[[example]]
+name = "exchange_changes"
+required-features = ["sync-testing"]
 
 [lints.clippy]
 unwrap_used = "deny"

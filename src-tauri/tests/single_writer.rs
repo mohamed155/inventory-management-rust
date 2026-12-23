@@ -85,7 +85,7 @@ const WRITE_EXCEPTIONS: &[(&str, &str)] = &[
 ];
 
 /// Every transaction that may be started: the file and the function, once per entry. `src/sync/` is not
-/// exempt. None of the entries other than `begin_with_time`, `replace_lines` and `rebuild_all` writes business data, and
+/// exempt. None of the entries other than `begin_with_time`, `replace_lines`, `rebuild_all` and `receive` writes business data, and
 /// the capture triggers refuse an unlogged write of it.
 const TRANSACTIONS: &[(&str, &str)] = &[
     // `LoggedTransaction` itself.
@@ -97,6 +97,10 @@ const TRANSACTIONS: &[(&str, &str)] = &[
     // Read-only: one consistent view of the log.
     ("sync/receive.rs", "summary"),
     ("sync/receive.rs", "missing_for"),
+    // Stores received changes (log tables) and replays them in the same transaction.
+    ("sync/receive.rs", "receive_with"),
+    // Gives set-aside changes a status and replays them in the same transaction.
+    ("sync/receive.rs", "take_up_with"),
     // Device identity only.
     ("sync/identity.rs", "check_at_startup"),
     ("backup/restore.rs", "assign_new_identity"),

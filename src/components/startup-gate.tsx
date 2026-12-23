@@ -2,6 +2,7 @@ import type React from 'react';
 import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { backend, isMobilePlatform } from '@/lib/backend.ts';
+import { handOverCurrency } from '@/lib/currency-handover.ts';
 
 type Status = 'starting' | 'ready' | { failed: string };
 
@@ -9,12 +10,30 @@ const POLL_MS = 150;
 
 /**
  * Spec 009 research R2: a phone creates its window before the database is open, so the app waits for
- * startup here. Windows opens its window only after startup, so there the gate renders its children at
- * once and never asks (a gate there would flash and change the screenshots, SC-006).
+ * startup here. Windows opens its window only after startup, so there the gate never asks and shows
+ * nothing of its own (anything visible would flash and change the screenshots, SC-006).
+ *
+ * Spec 011 research R12: on every platform the children render only after the currency handover.
  */
 function StartupGate({ children }: { children: React.ReactNode }) {
-  if (!isMobilePlatform()) return <>{children}</>;
+  if (!isMobilePlatform()) return <DesktopStartupGate>{children}</DesktopStartupGate>;
   return <MobileStartupGate>{children}</MobileStartupGate>;
+}
+
+function DesktopStartupGate({ children }: { children: React.ReactNode }) {
+  const [handedOver, setHandedOver] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    void handOverCurrency().then(() => {
+      if (!cancelled) setHandedOver(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  return handedOver ? <>{children}</> : null;
 }
 
 function MobileStartupGate({ children }: { children: React.ReactNode }) {
@@ -28,7 +47,11 @@ function MobileStartupGate({ children }: { children: React.ReactNode }) {
       try {
         const next = await backend.startupStatus();
         if (cancelled) return;
-        if (next.status === 'ready') return setStatus('ready');
+        if (next.status === 'ready') {
+          await handOverCurrency();
+          if (!cancelled) setStatus('ready');
+          return;
+        }
         if (next.status === 'failed') return setStatus({ failed: next.code });
       } catch {
         // The backend is not reachable yet; keep waiting.

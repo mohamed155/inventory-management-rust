@@ -7,8 +7,12 @@ mod common;
 
 use std::fs;
 use std::path::PathBuf;
+use std::thread::sleep;
+use std::time::Duration;
 
+use common::sync::{converge, db_time, now_ms, Replica, Shop, DAY_MS, PRICE};
 use inventory_management::error::{AppError, ErrorCode};
+use inventory_management::ledger::movements::batch_history;
 use inventory_management::products::{repo as products, ProductBatchInput};
 use inventory_management::purchases::{write as purchase_write, PurchaseInput, PurchaseLineInput};
 use inventory_management::sales::{write as sale_write, SaleInput, SaleLineInput};
@@ -247,34 +251,49 @@ fn code<T>(result: Result<T, AppError>) -> ErrorCode {
 #[test]
 fn story_1_ac1_sale_edit_and_correction_are_all_in_the_history() {
     let (_guard, connection) = database();
-    create_batch(&connection, "batch-a", 10, None);
-    expect_history(&connection, "batch-a", &[("starting_quantity", 10)]);
+    create_batch(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        10,
+        None,
+    );
+    expect_history(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        &[("starting_quantity", 10)],
+    );
     consistent(&connection);
 
     let sale = sale_write::create(&connection, INVENTORY, &sell(CLERK, 4)).expect("sell 4");
     expect_history(
         &connection,
-        "batch-a",
+        "ba7c0000-0000-4000-8000-000000000001",
         &[("starting_quantity", 10), ("sale", -4)],
     );
-    assert_eq!(quantity(&connection, "batch-a"), 6);
+    assert_eq!(
+        quantity(&connection, "ba7c0000-0000-4000-8000-000000000001"),
+        6
+    );
     consistent(&connection);
 
     sale_write::update_with_items(&connection, INVENTORY, &sale.id, &sell(OWNER, 3))
         .expect("edit the sale to 3");
     expect_history(
         &connection,
-        "batch-a",
+        "ba7c0000-0000-4000-8000-000000000001",
         &[("starting_quantity", 10), ("sale", -4), ("sale_edited", 1)],
     );
-    assert_eq!(quantity(&connection, "batch-a"), 7);
+    assert_eq!(
+        quantity(&connection, "ba7c0000-0000-4000-8000-000000000001"),
+        7
+    );
     consistent(&connection);
 
     // The spec's AC1 text says "−1 (correction)", but 7 → 5 is −2, and the list's resulting
     // quantities (10, 6, 7, 5) and the stated quantity 5 both require −2.
     edit_batch(
         &connection,
-        "batch-a",
+        "ba7c0000-0000-4000-8000-000000000001",
         5,
         None,
         CLERK,
@@ -283,7 +302,7 @@ fn story_1_ac1_sale_edit_and_correction_are_all_in_the_history() {
     .expect("correct the count to 5");
     expect_history(
         &connection,
-        "batch-a",
+        "ba7c0000-0000-4000-8000-000000000001",
         &[
             ("starting_quantity", 10),
             ("sale", -4),
@@ -291,9 +310,12 @@ fn story_1_ac1_sale_edit_and_correction_are_all_in_the_history() {
             ("stock_correction", -2),
         ],
     );
-    assert_eq!(quantity(&connection, "batch-a"), 5);
     assert_eq!(
-        users_of(&connection, "batch-a"),
+        quantity(&connection, "ba7c0000-0000-4000-8000-000000000001"),
+        5
+    );
+    assert_eq!(
+        users_of(&connection, "ba7c0000-0000-4000-8000-000000000001"),
         ["owner", "clerk", "owner", "clerk"],
         "each entry shows who made it"
     );
@@ -311,7 +333,7 @@ fn story_1_ac1_sale_edit_and_correction_are_all_in_the_history() {
 #[test]
 fn story_1_ac2_short_batch_refuses_sale_and_edit_without_saving_anything() {
     let (_guard, connection) = database();
-    create_batch(&connection, "batch-a", 2, None);
+    create_batch(&connection, "ba7c0000-0000-4000-8000-000000000001", 2, None);
     let before = snapshot(&connection);
 
     assert_eq!(
@@ -339,14 +361,22 @@ fn story_1_ac2_short_batch_refuses_sale_and_edit_without_saving_anything() {
         snapshot(&connection) == before,
         "refused edit saved nothing"
     );
-    assert_eq!(quantity(&connection, "batch-a"), 0);
+    assert_eq!(
+        quantity(&connection, "ba7c0000-0000-4000-8000-000000000001"),
+        0
+    );
     consistent(&connection);
 }
 
 #[test]
 fn story_1_ac3_deleting_a_sale_adds_a_reversal_and_keeps_the_original_entry() {
     let (_guard, connection) = database();
-    create_batch(&connection, "batch-a", 10, None);
+    create_batch(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        10,
+        None,
+    );
     let sale = sale_write::create(&connection, INVENTORY, &sell(CLERK, 4)).expect("sell 4");
     let reference_before: Option<String> = connection
         .query_row(
@@ -360,10 +390,13 @@ fn story_1_ac3_deleting_a_sale_adds_a_reversal_and_keeps_the_original_entry() {
 
     expect_history(
         &connection,
-        "batch-a",
+        "ba7c0000-0000-4000-8000-000000000001",
         &[("starting_quantity", 10), ("sale", -4), ("sale_deleted", 4)],
     );
-    assert_eq!(quantity(&connection, "batch-a"), 10);
+    assert_eq!(
+        quantity(&connection, "ba7c0000-0000-4000-8000-000000000001"),
+        10
+    );
     let (linked, reference): (Option<String>, Option<String>) = connection
         .query_row(
             "SELECT saleId, reference FROM StockMovement WHERE type = 'sale'",
@@ -394,19 +427,29 @@ fn story_1_ac3_deleting_a_sale_adds_a_reversal_and_keeps_the_original_entry() {
 #[test]
 fn story_1_sale_spread_over_two_batches_then_edited_saves_one_net_movement_per_changed_batch() {
     let (_guard, connection) = database();
-    create_batch(&connection, "batch-a", 3, Some(EARLY_EXPIRY));
-    create_batch(&connection, "batch-b", 5, Some(LATE_EXPIRY));
+    create_batch(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        3,
+        Some(EARLY_EXPIRY),
+    );
+    create_batch(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000002",
+        5,
+        Some(LATE_EXPIRY),
+    );
 
     // FIFO by expiry: batch A gives 3, batch B gives 3.
     let sale = sale_write::create(&connection, INVENTORY, &sell(CLERK, 6)).expect("sell 6");
     expect_history(
         &connection,
-        "batch-a",
+        "ba7c0000-0000-4000-8000-000000000001",
         &[("starting_quantity", 3), ("sale", -3)],
     );
     expect_history(
         &connection,
-        "batch-b",
+        "ba7c0000-0000-4000-8000-000000000002",
         &[("starting_quantity", 5), ("sale", -3)],
     );
     consistent(&connection);
@@ -422,16 +465,22 @@ fn story_1_sale_spread_over_two_batches_then_edited_saves_one_net_movement_per_c
         .expect("edit to 2");
     expect_history(
         &connection,
-        "batch-a",
+        "ba7c0000-0000-4000-8000-000000000001",
         &[("starting_quantity", 3), ("sale", -3), ("sale_edited", 1)],
     );
     expect_history(
         &connection,
-        "batch-b",
+        "ba7c0000-0000-4000-8000-000000000002",
         &[("starting_quantity", 5), ("sale", -3), ("sale_edited", 3)],
     );
-    assert_eq!(quantity(&connection, "batch-a"), 1);
-    assert_eq!(quantity(&connection, "batch-b"), 5);
+    assert_eq!(
+        quantity(&connection, "ba7c0000-0000-4000-8000-000000000001"),
+        1
+    );
+    assert_eq!(
+        quantity(&connection, "ba7c0000-0000-4000-8000-000000000002"),
+        5
+    );
     consistent(&connection);
 }
 
@@ -485,16 +534,19 @@ fn story_1_purchase_received_edited_and_deleted_leaves_net_movements_and_a_rever
 #[test]
 fn story_1_purchase_line_adding_to_an_existing_shared_batch_writes_one_movement_on_it() {
     let (_guard, connection) = database();
-    create_batch(&connection, "batch-shared", 2, None);
+    create_batch(&connection, "ba7c0000-0000-4000-8000-000000000007", 2, None);
 
     purchase_write::create(&connection, INVENTORY, &purchase_input(OWNER, 3)).expect("receive 3");
 
     expect_history(
         &connection,
-        "batch-shared",
+        "ba7c0000-0000-4000-8000-000000000007",
         &[("starting_quantity", 2), ("purchase_received", 3)],
     );
-    assert_eq!(quantity(&connection, "batch-shared"), 5);
+    assert_eq!(
+        quantity(&connection, "ba7c0000-0000-4000-8000-000000000007"),
+        5
+    );
     let batches: i64 = connection
         .query_row(
             "SELECT COUNT(*) FROM ProductBatch WHERE productId = ?1",
@@ -552,13 +604,25 @@ fn story_1_ac4_purchase_whose_stock_was_sold_cannot_be_deleted_and_nothing_chang
 #[test]
 fn story_1_ac5_dates_only_batch_edit_saves_no_movement() {
     let (_guard, connection) = database();
-    create_batch(&connection, "batch-a", 7, None);
+    create_batch(&connection, "ba7c0000-0000-4000-8000-000000000001", 7, None);
 
-    edit_batch(&connection, "batch-a", 7, Some(EARLY_EXPIRY), OWNER, None).expect("dates only");
-    expect_history(&connection, "batch-a", &[("starting_quantity", 7)]);
+    edit_batch(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        7,
+        Some(EARLY_EXPIRY),
+        OWNER,
+        None,
+    )
+    .expect("dates only");
+    expect_history(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        &[("starting_quantity", 7)],
+    );
     let expiration: Option<String> = connection
         .query_row(
-            "SELECT expirationDate FROM ProductBatch WHERE id = 'batch-a'",
+            "SELECT expirationDate FROM ProductBatch WHERE id = 'ba7c0000-0000-4000-8000-000000000001'",
             [],
             |row| row.get(0),
         )
@@ -568,26 +632,33 @@ fn story_1_ac5_dates_only_batch_edit_saves_no_movement() {
     // A note without a quantity change is not saved either.
     edit_batch(
         &connection,
-        "batch-a",
+        "ba7c0000-0000-4000-8000-000000000001",
         7,
         Some(LATE_EXPIRY),
         CLERK,
         Some("moved to the back shelf"),
     )
     .expect("dates and note only");
-    expect_history(&connection, "batch-a", &[("starting_quantity", 7)]);
-    assert_eq!(quantity(&connection, "batch-a"), 7);
+    expect_history(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        &[("starting_quantity", 7)],
+    );
+    assert_eq!(
+        quantity(&connection, "ba7c0000-0000-4000-8000-000000000001"),
+        7
+    );
     consistent(&connection);
 }
 
 #[test]
 fn story_1_ac6_quantity_correction_carries_the_optional_note_and_a_refused_one_saves_nothing() {
     let (_guard, connection) = database();
-    create_batch(&connection, "batch-a", 2, None);
+    create_batch(&connection, "ba7c0000-0000-4000-8000-000000000001", 2, None);
 
     edit_batch(
         &connection,
-        "batch-a",
+        "ba7c0000-0000-4000-8000-000000000001",
         3,
         None,
         CLERK,
@@ -596,7 +667,7 @@ fn story_1_ac6_quantity_correction_carries_the_optional_note_and_a_refused_one_s
     .expect("correct");
     expect_history(
         &connection,
-        "batch-a",
+        "ba7c0000-0000-4000-8000-000000000001",
         &[("starting_quantity", 2), ("stock_correction", 1)],
     );
     let note: Option<String> = connection
@@ -610,7 +681,14 @@ fn story_1_ac6_quantity_correction_carries_the_optional_note_and_a_refused_one_s
     consistent(&connection);
 
     let before = snapshot(&connection);
-    let refused = edit_batch(&connection, "batch-a", -1, None, CLERK, None);
+    let refused = edit_batch(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        -1,
+        None,
+        CLERK,
+        None,
+    );
     assert_eq!(
         refused.expect_err("refused").code,
         ErrorCode::InsufficientStock
@@ -625,7 +703,7 @@ fn story_1_ac6_quantity_correction_carries_the_optional_note_and_a_refused_one_s
 #[test]
 fn story_1_sale_by_an_unknown_user_is_not_found_and_saves_nothing() {
     let (_guard, connection) = database();
-    create_batch(&connection, "batch-a", 5, None);
+    create_batch(&connection, "ba7c0000-0000-4000-8000-000000000001", 5, None);
     let before = snapshot(&connection);
 
     assert_eq!(
@@ -646,12 +724,19 @@ fn story_1_sale_by_an_unknown_user_is_not_found_and_saves_nothing() {
 #[test]
 fn story_5_batch_history_is_newest_first_with_running_totals_and_links() {
     let (_guard, connection) = database();
-    create_batch(&connection, "batch-history", 10, None);
+    create_batch(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000003",
+        10,
+        None,
+    );
     let sale = sale_write::create(&connection, INVENTORY, &sell(CLERK, 4)).expect("sale of 4");
 
-    let entries =
-        inventory_management::ledger::movements::batch_history(&connection, "batch-history")
-            .expect("history");
+    let entries = inventory_management::ledger::movements::batch_history(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000003",
+    )
+    .expect("history");
     let summary: Vec<(&str, i32, i32, Option<&str>)> = entries
         .iter()
         .map(|entry| {
@@ -677,9 +762,11 @@ fn story_5_batch_history_is_newest_first_with_running_totals_and_links() {
     );
 
     sale_write::delete(&connection, &sale.id, OWNER).expect("delete the sale");
-    let after =
-        inventory_management::ledger::movements::batch_history(&connection, "batch-history")
-            .expect("history after the delete");
+    let after = inventory_management::ledger::movements::batch_history(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000003",
+    )
+    .expect("history after the delete");
     assert_eq!(after[0].movement_type.as_str(), "sale_deleted");
     assert_eq!((after[0].change, after[0].resulting_quantity), (4, 10));
     let original = after
@@ -716,19 +803,26 @@ fn query_plan(connection: &Connection, sql: &str, value: &str) -> String {
 #[test]
 fn story_5_upgrade_rows_are_flagged_in_the_history_and_the_history_reads_the_batch_index() {
     let (_guard, connection) = database();
-    create_batch(&connection, "batch-upgraded", 10, None);
+    create_batch(
+        &connection,
+        "ba7c0000-0000-4000-8000-00000000000a",
+        10,
+        None,
+    );
     // A row exactly as the upgrade backfill writes it: an older opening balance, flagged.
     common::seed(&connection, |connection| connection.execute(
             "INSERT INTO StockMovement (id, batchId, change, type, createdAt, userId, userName, note, saleId, purchaseId, reference, beforeUpgrade)
-             VALUES ('mov-before-upgrade', 'batch-upgraded', 3, 'opening_balance', '2025-12-31T00:00:00.000+00:00', NULL, NULL, NULL, NULL, NULL, NULL, 1)",
+             VALUES ('mov-before-upgrade', 'ba7c0000-0000-4000-8000-00000000000a', 3, 'opening_balance', '2025-12-31T00:00:00.000+00:00', NULL, NULL, NULL, NULL, NULL, NULL, 1)",
             [],
         ))
         .expect("an upgrade-style row");
     consistent(&connection);
 
-    let entries =
-        inventory_management::ledger::movements::batch_history(&connection, "batch-upgraded")
-            .expect("history");
+    let entries = inventory_management::ledger::movements::batch_history(
+        &connection,
+        "ba7c0000-0000-4000-8000-00000000000a",
+    )
+    .expect("history");
     let summary: Vec<(inventory_management::ledger::MovementType, i32, i32, bool)> = entries
         .iter()
         .map(|entry| {
@@ -761,7 +855,7 @@ fn story_5_upgrade_rows_are_flagged_in_the_history_and_the_history_reads_the_bat
     let plan = query_plan(
         &connection,
         "SELECT id FROM StockMovement WHERE batchId = ?1 ORDER BY createdAt, rowid",
-        "batch-upgraded",
+        "ba7c0000-0000-4000-8000-00000000000a",
     );
     assert!(
         plan.contains("StockMovement_batchId_createdAt_idx"),
@@ -802,4 +896,209 @@ fn story_5_purchase_reference_stays_in_the_history_after_the_purchase_is_deleted
         "the reference copied at write time stays"
     );
     consistent(&connection);
+}
+
+// ---- a partly short sale (spec 011 T046, research R6) -------------------------------------------
+
+mod short {
+    use std::thread::sleep;
+    use std::time::Duration;
+
+    use inventory_management::ledger::movements::{batch_history, record_movement, MovementLink};
+    use inventory_management::ledger::MovementType;
+    use inventory_management::sync::actor::acting_user;
+    use inventory_management::sync::transaction::LoggedTransaction;
+
+    use super::common::sync::{converge, Replica, Shop};
+
+    /// Stock 5, sales of 3 on one device and then 4 on another: the sale of 4 takes 2 and is 2 short.
+    fn partly_short_sale() -> ([Replica; 2], Shop, String) {
+        let replicas: [Replica; 2] = std::array::from_fn(|_| Replica::new_install());
+        let shop = Shop::open_with_stock(&replicas[0], "owner", 5);
+        replicas[1].pull(&replicas[0]);
+        sleep(Duration::from_millis(3));
+        replicas[0].sell(&shop, 3);
+        sleep(Duration::from_millis(3));
+        let short = replicas[1].sell(&shop, 4);
+        converge(&[&replicas[0], &replicas[1]]);
+        (replicas, shop, short)
+    }
+
+    fn quantity(connection: &rusqlite::Connection, shop: &Shop) -> i64 {
+        connection
+            .query_row(
+                "SELECT quantity FROM ProductBatch WHERE id = ?1",
+                [&shop.batch],
+                |row| row.get(0),
+            )
+            .expect("batch")
+    }
+
+    /// `(change, resulting quantity)` of the history, oldest first.
+    fn history(replica: &Replica, shop: &Shop) -> Vec<(i32, i32)> {
+        let mut rows: Vec<_> = batch_history(replica, &shop.batch)
+            .expect("history")
+            .into_iter()
+            .map(|movement| (movement.change, movement.resulting_quantity))
+            .collect();
+        rows.reverse();
+        rows
+    }
+
+    /// Checked before the commit, whose replay would hide a wrong amount.
+    #[test]
+    fn a_return_cancels_the_shortage_before_it_adds_stock() {
+        let (replicas, shop, sale) = partly_short_sale();
+        let replica = &replicas[1];
+        let actor = acting_user(replica, &shop.user).expect("user");
+        let transaction = LoggedTransaction::begin(replica, &actor).expect("transaction");
+        let give_back = |change| {
+            record_movement(
+                &transaction,
+                &actor,
+                &shop.batch,
+                change,
+                MovementType::SaleEdited,
+                None,
+                MovementLink::Sale(&sale),
+            )
+            .expect("movement");
+            quantity(&transaction, &shop)
+        };
+
+        assert_eq!(give_back(1), 0, "one of the two short units is cancelled");
+        assert_eq!(give_back(2), 1, "the other one, then one unit of stock");
+        assert_eq!(give_back(1), 2, "nothing is short any more");
+    }
+
+    #[test]
+    fn a_return_of_another_source_cancels_nothing() {
+        let (replicas, shop, _) = partly_short_sale();
+        let replica = &replicas[1];
+        let actor = acting_user(replica, &shop.user).expect("user");
+        let transaction = LoggedTransaction::begin(replica, &actor).expect("transaction");
+
+        record_movement(
+            &transaction,
+            &actor,
+            &shop.batch,
+            2,
+            MovementType::StockCorrection,
+            None,
+            MovementLink::None,
+        )
+        .expect("movement");
+
+        assert_eq!(quantity(&transaction, &shop), 2);
+    }
+
+    #[test]
+    fn the_history_counts_what_applied_of_each_movement() {
+        let (replicas, shop, sale) = partly_short_sale();
+        let replica = &replicas[1];
+        assert_eq!(history(replica, &shop), [(5, 5), (-3, 2), (-2, 0)]);
+
+        replica.delete_sale(&shop, &sale);
+
+        assert_eq!(quantity(replica, &shop), 2);
+        assert_eq!(history(replica, &shop), [(5, 5), (-3, 2), (-2, 0), (2, 2)]);
+    }
+
+    #[test]
+    fn a_held_movement_is_left_out_of_the_history() {
+        let (replicas, shop, sale) = partly_short_sale();
+        let [a, b] = &replicas;
+        a.delete_sale(&shop, &sale);
+        sleep(Duration::from_millis(3));
+        b.delete_sale(&shop, &sale);
+
+        converge(&[a, b]);
+
+        for replica in [a, b] {
+            assert_eq!(history(replica, &shop), [(5, 5), (-3, 2), (-2, 0), (2, 2)]);
+        }
+    }
+}
+
+// ---- history after a merge (spec 011, T089) ---------------------------------------------------------
+
+/// `(change, resulting quantity)` of a batch's history, newest first.
+fn shown(replica: &Replica, batch: &str) -> Vec<(i32, i32)> {
+    batch_history(replica, batch)
+        .expect("batch history")
+        .iter()
+        .map(|movement| (movement.change, movement.resulting_quantity))
+        .collect()
+}
+
+/// A stock count: sets the shop's batch to `quantity`, as the product form does.
+fn count_to(replica: &Replica, shop: &Shop, quantity: i32) {
+    products::update(
+        replica,
+        &shop.batch,
+        &ProductBatchInput {
+            id: Some(shop.batch.clone()),
+            product_id: Some(shop.product.clone()),
+            name: None,
+            description: None,
+            unit_price: Some(PRICE),
+            is_expirable: Some(false),
+            quantity,
+            production_date: None,
+            expiration_date: None,
+            user_id: shop.user.clone(),
+            note: None,
+        },
+    )
+    .expect("count");
+}
+
+#[test]
+fn history_puts_a_cause_before_its_effect_when_one_clock_is_a_day_ahead() {
+    let (a, b) = (Replica::new_install(), Replica::new_install());
+    let shop = Shop::open_with_stock(&a, "owner", 1);
+    b.pull(&a);
+    // Device A's clock is a day ahead, so its movement is dated after everything B does next.
+    let ahead = now_ms() + DAY_MS;
+    a.write_at(ahead, &shop.user, |transaction, actor| {
+        transaction
+            .execute(
+                "INSERT INTO StockMovement (id, batchId, change, type, createdAt, userId, userName)
+                 VALUES ('00000000-0000-4000-8000-00000000000a', ?1, 5, 'stock_correction', ?2, ?3, 'owner')",
+                params![shop.batch, db_time(ahead), actor.id],
+            )
+            .expect("add stock");
+    });
+    b.pull(&a);
+    b.sell(&shop, 5);
+
+    assert_eq!(shown(&b, &shop.batch), [(-5, 1), (5, 6), (1, 1)]);
+    a.pull(&b);
+    assert_eq!(shown(&a, &shop.batch), shown(&b, &shop.batch));
+}
+
+#[test]
+fn history_shows_what_a_partly_short_movement_applied_and_never_goes_below_zero() {
+    let (a, b) = (Replica::new_install(), Replica::new_install());
+    let shop = Shop::open_with_stock(&a, "owner", 7);
+    b.pull(&a);
+    sleep(Duration::from_millis(3));
+    b.sell(&shop, 4);
+    sleep(Duration::from_millis(3));
+    count_to(&a, &shop, 2);
+    converge(&[&a, &b]);
+
+    // The sale took 4 of 7; the count of -5 found only 3.
+    assert_eq!(shown(&a, &shop.batch), [(-3, 0), (-4, 3), (7, 7)]);
+
+    // New stock after the shortage.
+    sleep(Duration::from_millis(3));
+    count_to(&a, &shop, 3);
+    let history = shown(&a, &shop.batch);
+    let quantity: i32 = a.value("ProductBatch", &shop.batch, "quantity");
+    assert_eq!(history[0].1, quantity);
+    assert!(history.iter().all(|row| row.1 >= 0), "{history:?}");
+    assert_eq!(history.iter().map(|row| row.0).sum::<i32>(), quantity);
+    converge(&[&a, &b]);
+    assert_eq!(shown(&b, &shop.batch), shown(&a, &shop.batch));
 }

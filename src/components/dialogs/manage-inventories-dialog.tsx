@@ -1,8 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, Pencil, Trash2, X } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { useCurrency } from '@/hooks/use-currency.ts';
 import { Button } from '@/components/ui/button.tsx';
 import {
   Dialog,
@@ -21,7 +22,10 @@ import {
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import type { Inventory } from '@/models/inventory.ts';
 import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
-import { isMobilePlatform } from '@/lib/backend.ts';
+import { backend, isMobilePlatform } from '@/lib/backend.ts';
+import { unwrap } from '@/lib/ipc.ts';
+import { RecordChangedNotice } from '@/components/record-changed-notice.tsx';
+import { useRecordChanged } from '@/hooks/use-record-changed.ts';
 
 function ManageInventoriesDialog({
   open,
@@ -36,14 +40,37 @@ function ManageInventoriesDialog({
   const { confirm } = useConfirm();
   const queryClient = useQueryClient();
   const { activeInventoryId, setActiveInventoryId } = useInventoryStore();
+  const currency = useCurrency();
   const [newName, setNewName] = useState('');
   const [adding, setAdding] = useState(false);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [editingName, setEditingName] = useState('');
+  const [editingName, setEditingNameState] = useState('');
+  // Also kept in a ref: a save that waited for a refresh reads the name as it is now.
+  const nameRef = useRef('');
+  const setEditingName = (name: string) => {
+    nameRef.current = name;
+    setEditingNameState(name);
+  };
   const [renaming, setRenaming] = useState(false);
+  // The name when editing started, or as last read since (spec 011 FR-006).
+  const [editingOriginal, setEditingOriginal] = useState('');
 
-  const editingOriginal = inventories.find((inv) => inv.id === editingId)?.name ?? '';
+  const record = useRecordChanged<{ name: string }>({
+    records: open && editingId ? [{ type: 'Inventory', id: editingId }] : null,
+    load: () => backend.getInventoryById(editingId ?? '').then(unwrap),
+    apply: (fresh) => {
+      if (fresh.name === editingOriginal) return false;
+      if (nameRef.current === editingOriginal) setEditingName(fresh.name);
+      setEditingOriginal(fresh.name);
+      return true;
+    },
+  });
+  // A deleted inventory leaves the list; its row stays while it is edited, so the typed name is not lost.
+  const rows: Pick<Inventory, 'id' | 'name'>[] =
+    editingId && !inventories.some((inv) => inv.id === editingId)
+      ? [...inventories, { id: editingId, name: editingOriginal }]
+      : inventories;
   // Typed input that a close would lose, including a cleared rename.
   const hasPendingInput =
     newName.trim() !== '' ||
@@ -67,7 +94,7 @@ function ManageInventoriesDialog({
     if (!trimmed) return;
     setAdding(true);
     try {
-      await createInventory(trimmed);
+      await createInventory(trimmed, currency || null);
       setNewName('');
       queryClient.invalidateQueries({ queryKey: inventoryKeys.all });
     } catch (err) {
@@ -77,7 +104,7 @@ function ManageInventoriesDialog({
     }
   };
 
-  const handleDelete = async (inventory: Inventory) => {
+  const handleDelete = async (inventory: Pick<Inventory, 'id' | 'name'>) => {
     const ok = await confirm({
       title: t('Delete Inventory'),
       message: t('Are you sure you want to delete this inventory and all its data?'),
@@ -99,9 +126,10 @@ function ManageInventoriesDialog({
     }
   };
 
-  const startEdit = (inventory: Inventory) => {
+  const startEdit = (inventory: Pick<Inventory, 'id' | 'name'>) => {
     setEditingId(inventory.id);
     setEditingName(inventory.name);
+    setEditingOriginal(inventory.name);
   };
 
   const cancelEdit = () => {
@@ -110,7 +138,8 @@ function ManageInventoriesDialog({
   };
 
   const handleRename = async (id: string) => {
-    const trimmed = editingName.trim();
+    if (!(await record.canSave())) return;
+    const trimmed = nameRef.current.trim();
     if (!trimmed) return;
     setRenaming(true);
     try {
@@ -131,7 +160,7 @@ function ManageInventoriesDialog({
           <DialogTitle>{t('Manage Inventories')}</DialogTitle>
         </DialogHeader>
         <div className="flex flex-col gap-3">
-          {inventories.map((inv) => (
+          {rows.map((inv) => (
             <div key={inv.id} className="flex items-center justify-between gap-2">
               {editingId === inv.id ? (
                 <>
@@ -197,6 +226,7 @@ function ManageInventoriesDialog({
             </div>
           ))}
         </div>
+        <RecordChangedNotice notice={record.notice} />
         <div className="flex items-center gap-2 mt-2">
           <Input
             placeholder={t('New Inventory Name')}

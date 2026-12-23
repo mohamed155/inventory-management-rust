@@ -14,6 +14,7 @@ use thiserror::Error;
 use crate::db::Db;
 use crate::error::{AppError, ErrorCode};
 use crate::sync::identity;
+use crate::sync::receive::take_up;
 
 pub mod backup;
 pub mod migrate;
@@ -348,6 +349,16 @@ fn run_database(database_path: &Path, inject_startup_fault: bool) -> Result<Db, 
 
     identity::check_at_startup(&connection, database_dir, had_identity)
         .map_err(|error| identity_startup_error(&error, database_path, &connection))?;
+
+    // Changes an older version set aside. A failure leaves them set aside, and the shop must still open,
+    // so it is only logged: another device's change never locks this one out.
+    if take_up(&connection).is_err() {
+        let entry = format!(
+            "{} [WARN] changes set aside for an update could not be applied",
+            crate::time::to_bridge(chrono::Utc::now())
+        );
+        let _ = report::write_log(database_dir, None, &entry);
+    }
 
     if let Ok(journal_mode) =
         connection.query_row("PRAGMA journal_mode", [], |row| row.get::<_, String>(0))

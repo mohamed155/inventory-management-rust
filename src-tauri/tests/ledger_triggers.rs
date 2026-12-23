@@ -764,7 +764,7 @@ fn logged_transaction(connection: &Connection, change_id: i64, body: impl FnOnce
         .expect("local mode");
     connection
         .execute(
-            "INSERT INTO Change (id, device, seq, clockMs, counter, formatVersion, appVersion, recordedAt, payload, status) VALUES (?1, 1, ?1, ?1, 0, 1, 'test', ?2, X'00', 'ready')",
+            "INSERT INTO Change (id, device, seq, clockMs, counter, formatVersion, appVersion, recordedAt, resolves, payload, status) VALUES (?1, 1, ?1, ?1, 0, 1, 'test', ?2, 0, X'00', 'ready')",
             params![change_id, NOW],
         )
         .expect("change row");

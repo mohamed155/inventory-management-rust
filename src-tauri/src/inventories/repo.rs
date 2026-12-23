@@ -4,6 +4,7 @@ use specta::Type;
 use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode};
+use crate::handover::preferences::CurrencyCode;
 use crate::sync::actor::acting_user;
 use crate::sync::transaction::LoggedTransaction;
 use crate::time;
@@ -16,6 +17,8 @@ pub struct Inventory {
     pub name: String,
     pub created_at: String,
     pub updated_at: String,
+    /// Empty only between the upgrade and the currency handover (spec 011, research R12).
+    pub currency: Option<CurrencyCode>,
 }
 
 struct InventoryRecord {
@@ -23,6 +26,7 @@ struct InventoryRecord {
     name: String,
     created_at: String,
     updated_at: String,
+    currency: Option<String>,
 }
 
 fn read_inventory(row: &Row<'_>) -> rusqlite::Result<InventoryRecord> {
@@ -31,6 +35,7 @@ fn read_inventory(row: &Row<'_>) -> rusqlite::Result<InventoryRecord> {
         name: row.get(1)?,
         created_at: row.get(2)?,
         updated_at: row.get(3)?,
+        currency: row.get(4)?,
     })
 }
 
@@ -46,28 +51,36 @@ fn bridge_inventory(record: InventoryRecord) -> Result<Inventory, AppError> {
         name: record.name,
         created_at,
         updated_at,
+        currency: record.currency.as_deref().and_then(CurrencyCode::from_code),
     })
 }
 
 /// Lists inventories in the same SQLite text order used by Prisma.
 pub fn get_all(connection: &Connection) -> Result<Vec<Inventory>, AppError> {
-    let mut statement = connection
-        .prepare("SELECT id, name, createdAt, updatedAt FROM Inventory ORDER BY createdAt ASC")?;
+    let mut statement = connection.prepare(
+        "SELECT id, name, createdAt, updatedAt, currency FROM Inventory ORDER BY createdAt ASC",
+    )?;
     let records = statement
         .query_map([], read_inventory)?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     records.into_iter().map(bridge_inventory).collect()
 }
 
-/// Creates an inventory with a Prisma-compatible UUID and timestamps.
-pub fn create(connection: &Connection, name: &str, user_id: &str) -> Result<Inventory, AppError> {
+/// Creates an inventory with a Prisma-compatible UUID and timestamps, in `currency` or EGP.
+pub fn create(
+    connection: &Connection,
+    name: &str,
+    currency: Option<CurrencyCode>,
+    user_id: &str,
+) -> Result<Inventory, AppError> {
     let actor = acting_user(connection, user_id)?;
     let id = Uuid::new_v4().to_string();
     let timestamp = time::current_db_time();
+    let currency = currency.unwrap_or(CurrencyCode::Egp).code();
     let transaction = LoggedTransaction::begin(connection, &actor)?;
     transaction.execute(
-        "INSERT INTO Inventory (id, name, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4)",
-        rusqlite::params![id, name, timestamp, timestamp],
+        "INSERT INTO Inventory (id, name, createdAt, updatedAt, currency) VALUES (?1, ?2, ?3, ?4, ?5)",
+        rusqlite::params![id, name, timestamp, timestamp, currency],
     )?;
     transaction.commit()?;
     bridge_inventory(InventoryRecord {
@@ -75,6 +88,7 @@ pub fn create(connection: &Connection, name: &str, user_id: &str) -> Result<Inve
         name: name.to_owned(),
         created_at: timestamp.clone(),
         updated_at: timestamp,
+        currency: Some(currency.to_owned()),
     })
 }
 
@@ -82,7 +96,7 @@ pub fn create(connection: &Connection, name: &str, user_id: &str) -> Result<Inve
 pub fn get_by_id(connection: &Connection, id: &str) -> Result<Option<Inventory>, AppError> {
     connection
         .query_row(
-            "SELECT id, name, createdAt, updatedAt FROM Inventory WHERE id = ?1",
+            "SELECT id, name, createdAt, updatedAt, currency FROM Inventory WHERE id = ?1",
             [id],
             read_inventory,
         )
@@ -96,18 +110,19 @@ pub fn count(connection: &Connection) -> Result<i64, AppError> {
     Ok(connection.query_row("SELECT count(*) FROM Inventory", [], |row| row.get(0))?)
 }
 
-/// Renames an inventory and refreshes its Prisma-format update timestamp.
+/// Changes the given name and currency and refreshes the Prisma-format update timestamp.
 pub fn update(
     connection: &Connection,
     id: &str,
-    name: &str,
+    name: Option<&str>,
+    currency: Option<CurrencyCode>,
     user_id: &str,
 ) -> Result<Inventory, AppError> {
     let actor = acting_user(connection, user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
     let changed = transaction.execute(
-        "UPDATE Inventory SET name = ?1, updatedAt = ?2 WHERE id = ?3",
-        rusqlite::params![name, time::current_db_time(), id],
+        "UPDATE Inventory SET name = COALESCE(?1, name), currency = COALESCE(?2, currency), updatedAt = ?3 WHERE id = ?4",
+        rusqlite::params![name, currency.map(CurrencyCode::code), time::current_db_time(), id],
     )?;
     if changed == 0 {
         return Err(AppError::new(ErrorCode::NotFound));
@@ -115,6 +130,33 @@ pub fn update(
     let updated = get_by_id(&transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
     transaction.commit()?;
     Ok(updated)
+}
+
+/// Gives the device's currency to every inventory that has none, once after an upgrade
+/// (spec 011, research R12).
+///
+/// The filled values are one change marked "before upgrade" with no user, and the handover is marked
+/// done in the same transaction, so an interrupted call is repeated at the next start.
+pub fn adopt_device_currency(
+    connection: &Connection,
+    currency: CurrencyCode,
+) -> Result<(), AppError> {
+    let pending: bool = connection.query_row(
+        "SELECT currencyPending FROM SyncState WHERE id = 1",
+        [],
+        |row| row.get(0),
+    )?;
+    if !pending {
+        return Ok(());
+    }
+    // With no empty currency nothing is captured, so no change is logged.
+    let transaction = LoggedTransaction::begin_before_upgrade(connection)?;
+    transaction.execute(
+        "UPDATE Inventory SET currency = ?1 WHERE currency IS NULL",
+        [currency.code()],
+    )?;
+    transaction.execute("UPDATE SyncState SET currencyPending = 0 WHERE id = 1", [])?;
+    transaction.commit()
 }
 
 /// Deletes an inventory and all its data, including its sales and purchases, with the

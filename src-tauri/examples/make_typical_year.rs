@@ -113,7 +113,7 @@ impl<'a> Shop<'a> {
     /// Creates the inventory, two users (an owner and a clerk), customers and providers.
     fn open(connection: &'a Connection) -> Result<Self, String> {
         let mut user_ids: Vec<String> = Vec::new();
-        for (role, username) in [("admin", "owner"), ("user", "clerk")] {
+        for (role, username) in [("admin", "owner"), ("assistant", "clerk")] {
             let user = ok(users::create(
                 connection,
                 NewUser {
@@ -128,7 +128,13 @@ impl<'a> Shop<'a> {
             user_ids.push(user.id);
         }
         let owner = user_ids.first().ok_or("no owner")?;
-        let inventory = ok(inventories::repo::create(connection, "Typical shop", owner))?.id;
+        let inventory = ok(inventories::repo::create(
+            connection,
+            "Typical shop",
+            None,
+            owner,
+        ))?
+        .id;
         let mut customer_ids = Vec::new();
         for number in 0..CUSTOMERS {
             let customer = ok(customers::repo::create(

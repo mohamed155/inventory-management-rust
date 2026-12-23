@@ -14,28 +14,39 @@ use crate::error::AppError;
 use crate::ledger;
 use crate::sync::capture::current_row;
 use crate::sync::compose::{lines, movement, payment};
+use crate::sync::format::Movement;
 use crate::sync::replay::payments::Paid;
-use crate::sync::replay::{invalid, stock, Key, Record, State, RECORD_TABLES};
+use crate::sync::replay::{stock, unique, Key, Record, State, RECORD_TABLES};
+use crate::sync::start;
 
 /// The values a surviving record must hold, derived columns included.
-struct Wanted<'a> {
-    record: &'a Record,
-    fields: BTreeMap<String, SqlValue>,
+pub(super) struct Wanted<'a> {
+    pub(super) record: &'a Record,
+    pub(super) fields: BTreeMap<String, SqlValue>,
 }
 
-/// Writes the difference between `state` and the database, inside `transaction`.
-pub(super) fn apply(transaction: &Transaction<'_>, state: &State) -> Result<(), AppError> {
+/// Writes the difference between `state` and the database, inside `transaction`. Returns the users
+/// whose delete applies but whom a left out row still names, so they are kept.
+pub(super) fn apply(transaction: &Transaction<'_>, state: &State) -> Result<Vec<String>, AppError> {
     // Records are removed and repointed in steps, so references are checked at commit.
     transaction.pragma_update(None, "defer_foreign_keys", "ON")?;
     set_mode(transaction, "apply")?;
     let (kept, removed): (Vec<&Record>, Vec<&Record>) = state
         .records
         .iter()
+        .filter(|record| state.wants(record.key.0, &record.key.1))
         .partition(|record| !state.is_removed(record.key.0, &record.key.1));
     let wanted = wanted(state, kept)?;
 
     // Before any batch: the insert trigger allows a negative one only with its baseline.
     baselines_and_remainders(transaction, state)?;
+    let dropped = state.dropped();
+    let removed: Vec<Key> = removed
+        .iter()
+        .map(|record| record.key.clone())
+        .chain(dropped)
+        .collect();
+    delete_left_out_of(transaction, &removed)?;
     delete_records(transaction, &removed, &["Sale", "Purchase"])?;
     let changed_units = delete_changed_lines(transaction, state)?;
     for wanted in &wanted {
@@ -43,8 +54,9 @@ pub(super) fn apply(transaction: &Transaction<'_>, state: &State) -> Result<(), 
             update(transaction, wanted)?;
         }
     }
-    // After the lines and the repointed sales and purchases, so nothing refers to what goes.
-    delete_records(
+    // After the lines and the repointed sales and purchases, so nothing but a left out row refers to
+    // what goes.
+    let kept_users = delete_records(
         transaction,
         &removed,
         &[
@@ -56,6 +68,8 @@ pub(super) fn apply(transaction: &Transaction<'_>, state: &State) -> Result<(), 
             "User",
         ],
     )?;
+    // Before any is set: a value may move from one row to another, or two rows may swap theirs.
+    unique::clear(transaction, &wanted)?;
     for table in RECORD_TABLES {
         for wanted in wanted.iter().filter(|wanted| wanted.record.key.0 == table) {
             if !update(transaction, wanted)? {
@@ -64,11 +78,13 @@ pub(super) fn apply(transaction: &Transaction<'_>, state: &State) -> Result<(), 
         }
     }
     insert_lines(transaction, state, &changed_units)?;
+    applied_amounts(transaction, state)?;
     insert_movements(transaction, state)?;
     insert_payments(transaction, state)?;
     field_heads(transaction, state)?;
 
-    set_mode(transaction, "none")
+    set_mode(transaction, "none")?;
+    Ok(kept_users)
 }
 
 fn set_mode(connection: &Connection, mode: &str) -> Result<(), AppError> {
@@ -103,7 +119,7 @@ fn wanted<'a>(state: &State, records: Vec<&'a Record>) -> Result<Vec<Wanted<'a>>
 }
 
 fn baselines_and_remainders(connection: &Connection, state: &State) -> Result<(), AppError> {
-    for (batch, quantity) in &state.baselines {
+    for (batch, quantity) in state.baselines.iter().filter(|one| state.wants_id(one.0)) {
         connection.execute(
             "INSERT INTO BatchBaseline (batchId, quantity) VALUES (?1, ?2)
              ON CONFLICT(batchId) DO UPDATE SET quantity = excluded.quantity
@@ -111,7 +127,7 @@ fn baselines_and_remainders(connection: &Connection, state: &State) -> Result<()
             params![batch, quantity],
         )?;
     }
-    for (record, amount) in &state.remainders {
+    for (record, amount) in state.remainders.iter().filter(|one| state.wants_id(one.0)) {
         connection.execute(
             "INSERT INTO PaidRemainder (recordId, amount) VALUES (?1, ?2)
              ON CONFLICT(recordId) DO UPDATE SET amount = excluded.amount
@@ -122,21 +138,89 @@ fn baselines_and_remainders(connection: &Connection, state: &State) -> Result<()
     Ok(())
 }
 
-/// Deletes the removed records of `tables`, in that order.
-fn delete_records(
-    connection: &Connection,
-    removed: &[&Record],
-    tables: &[&str],
-) -> Result<(), AppError> {
-    for table in tables {
-        for record in removed.iter().filter(|record| record.key.0 == *table) {
-            connection.execute(
-                &format!("DELETE FROM \"{table}\" WHERE id = ?1"),
-                [&record.key.1],
-            )?;
+/// The sales and purchases that the log does not hold go with the inventory that goes.
+fn delete_left_out_of(connection: &Connection, removed: &[Key]) -> Result<(), AppError> {
+    for (_, inventory) in removed.iter().filter(|key| key.0 == "Inventory") {
+        for table in ["Sale", "Purchase"] {
+            let ids = connection
+                .prepare(&format!(
+                    "SELECT id FROM \"{table}\" WHERE inventoryId = ?1"
+                ))?
+                .query_map([inventory], |row| row.get::<_, String>(0))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            for id in ids {
+                if start::left_out(connection, table, &id)? {
+                    connection.execute(&format!("DELETE FROM \"{table}\" WHERE id = ?1"), [&id])?;
+                }
+            }
         }
     }
     Ok(())
+}
+
+/// Whether a row that stays still refers to the record, which only a left out one can.
+fn referred(connection: &Connection, table: &str, id: &str) -> Result<bool, AppError> {
+    let sql = match table {
+        "Customer" => "SELECT EXISTS (SELECT 1 FROM Sale WHERE customerId = ?1)",
+        "Provider" => "SELECT EXISTS (SELECT 1 FROM Purchase WHERE providerId = ?1)",
+        "User" => {
+            "SELECT EXISTS (SELECT 1 FROM Sale WHERE userId = ?1)
+                 OR EXISTS (SELECT 1 FROM Purchase WHERE userId = ?1)"
+        }
+        "ProductBatch" => {
+            "SELECT EXISTS (SELECT 1 FROM SaleItem WHERE batchId = ?1)
+                 OR EXISTS (SELECT 1 FROM PurchaseItem WHERE batchId = ?1)"
+        }
+        "Product" => {
+            "SELECT EXISTS (SELECT 1 FROM SaleItem WHERE productId = ?1
+                     OR batchId IN (SELECT id FROM ProductBatch WHERE productId = ?1))
+                 OR EXISTS (SELECT 1 FROM PurchaseItem WHERE productId = ?1
+                     OR batchId IN (SELECT id FROM ProductBatch WHERE productId = ?1))"
+        }
+        "Inventory" => {
+            "SELECT EXISTS (SELECT 1 FROM Customer WHERE inventoryId = ?1)
+                 OR EXISTS (SELECT 1 FROM Provider WHERE inventoryId = ?1)
+                 OR EXISTS (SELECT 1 FROM Product WHERE inventoryId = ?1)"
+        }
+        _ => return Ok(false),
+    };
+    Ok(connection.query_row(sql, [id], |row| row.get(0))?)
+}
+
+/// Deletes the removed records of `tables`, in that order. One that a left out row refers to stays in
+/// this database, without the value that another record may now take. Returns the users kept that way.
+fn delete_records(
+    connection: &Connection,
+    removed: &[Key],
+    tables: &[&str],
+) -> Result<Vec<String>, AppError> {
+    let mut kept_users = Vec::new();
+    for table in tables {
+        for (_, id) in removed.iter().filter(|key| key.0 == *table) {
+            if !referred(connection, table, id)? {
+                connection.execute(&format!("DELETE FROM \"{table}\" WHERE id = ?1"), [id])?;
+                continue;
+            }
+            match *table {
+                "Customer" | "Provider" => {
+                    connection.execute(
+                        &format!("UPDATE \"{table}\" SET phone = NULL WHERE id = ?1"),
+                        [id],
+                    )?;
+                }
+                "User" => {
+                    connection.execute(
+                        "UPDATE User SET username = username || '#' || id
+                         WHERE id = ?1 AND instr(username, '#' || id) = 0",
+                        [id],
+                    )?;
+                    kept_users.push(id.clone());
+                }
+                _ => {}
+            }
+        }
+    }
+    Ok(kept_users)
 }
 
 fn line_table(record: &str) -> (&'static str, &'static str) {
@@ -151,7 +235,10 @@ fn line_table(record: &str) -> (&'static str, &'static str) {
 fn delete_changed_lines(connection: &Connection, state: &State) -> Result<HashSet<Key>, AppError> {
     let mut changed = HashSet::new();
     for (key, wanted) in &state.units {
-        if state.is_removed(key.0, &key.1) || lines(connection, key.0, &key.1)? == *wanted {
+        if !state.wants(key.0, &key.1)
+            || state.is_removed(key.0, &key.1)
+            || lines(connection, key.0, &key.1)? == *wanted
+        {
             continue;
         }
         let (table, column) = line_table(key.0);
@@ -252,17 +339,94 @@ fn insert(connection: &Connection, state: &State, wanted: &Wanted<'_>) -> Result
     Ok(())
 }
 
-/// Adds the movements that are missing. A stored movement is never edited, so one that differs from the
-/// log is an error.
+/// Makes `AppliedAmount` hold exactly the held movements: nothing applied, `held` 1. A movement keeps
+/// its row although its batch is gone, as a baseline does.
+fn applied_amounts(connection: &Connection, state: &State) -> Result<(), AppError> {
+    let held: HashSet<&str> = state
+        .movements
+        .iter()
+        .filter(|moved| moved.held && state.wants_id(&moved.movement.batch_id))
+        .map(|moved| moved.movement.id.as_str())
+        .collect();
+    for id in &held {
+        connection.execute(
+            "INSERT INTO AppliedAmount (recordId, applied, held) VALUES (?1, 0, 1)
+             ON CONFLICT(recordId) DO UPDATE SET applied = 0, held = 1
+             WHERE applied IS NOT 0 OR held IS NOT 1",
+            [id],
+        )?;
+    }
+    let stored = connection
+        .prepare("SELECT recordId FROM AppliedAmount")?
+        .query_map([], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    // Only part of the log says nothing about the rows of the records it did not select.
+    let own = state.affected.as_ref().map(|_| state.own_amounts());
+    for id in stored.iter().filter(|id| {
+        !held.contains(id.as_str()) && own.as_ref().is_none_or(|own| own.contains(id.as_str()))
+    }) {
+        connection.execute("DELETE FROM AppliedAmount WHERE recordId = ?1", [id])?;
+    }
+    Ok(())
+}
+
+/// Whether a stored movement is the one the log holds. A link to a record that the log does not hold is
+/// only in this database.
+pub(super) fn same_movement(
+    connection: &Connection,
+    mut stored: Movement,
+    logged: &Movement,
+) -> Result<bool, AppError> {
+    for (table, link, wanted) in [
+        ("Sale", &mut stored.sale_id, &logged.sale_id),
+        ("Purchase", &mut stored.purchase_id, &logged.purchase_id),
+    ] {
+        if let Some(id) = link.as_deref() {
+            if wanted.is_none() && start::left_out(connection, table, id)? {
+                *link = None;
+            }
+        }
+    }
+    Ok(stored == *logged)
+}
+
+/// Removes a movement or payment row whose id the log gives to another one, which only a received
+/// change that used a taken id can have written. The rows are otherwise never removed, which `trigger`
+/// sees to; it is put back at once, in the same transaction.
+fn replace_row(
+    connection: &Connection,
+    table: &str,
+    trigger: &str,
+    id: &str,
+) -> Result<(), AppError> {
+    let definition: String = connection.query_row(
+        "SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?1",
+        [trigger],
+        |row| row.get(0),
+    )?;
+    connection.execute_batch(&format!("DROP TRIGGER \"{trigger}\""))?;
+    connection.execute(&format!("DELETE FROM \"{table}\" WHERE id = ?1"), [id])?;
+    connection.execute_batch(&definition)?;
+    Ok(())
+}
+
+/// Adds the movements that are missing. A stored movement is never edited: one that differs from the log
+/// is replaced.
 fn insert_movements(connection: &Connection, state: &State) -> Result<(), AppError> {
     for moved in &state.movements {
-        if state.is_removed("ProductBatch", &moved.movement.batch_id) {
+        if !state.wants_id(&moved.movement.batch_id)
+            || state.is_removed("ProductBatch", &moved.movement.batch_id)
+        {
             continue;
         }
         match current_row(connection, "StockMovement", &moved.movement.id)? {
             None => ledger::movements::restore(connection, &moved.movement)?,
-            Some(row) if movement(&row)? == moved.movement => {}
-            Some(_) => return Err(invalid("a stored movement differs from its change")),
+            Some(row) if same_movement(connection, movement(&row)?, &moved.movement)? => {}
+            Some(_) => {
+                let id = &moved.movement.id;
+                replace_row(connection, "StockMovement", "stock_movement_no_delete", id)?;
+                ledger::movements::restore(connection, &moved.movement)?;
+            }
         }
     }
     Ok(())
@@ -275,13 +439,17 @@ fn insert_payments(connection: &Connection, state: &State) -> Result<(), AppErro
             (_, Some(id)) => state.is_removed("Purchase", id),
             _ => true,
         };
-        if removed {
+        let record = wanted.sale_id.as_deref().or(wanted.purchase_id.as_deref());
+        if removed || !record.is_some_and(|id| state.wants_id(id)) {
             continue;
         }
         match current_row(connection, "Payment", &wanted.id)? {
             None => ledger::payments::restore(connection, wanted)?,
             Some(row) if payment(&row)? == *wanted => {}
-            Some(_) => return Err(invalid("a stored payment differs from its change")),
+            Some(_) => {
+                replace_row(connection, "Payment", "payment_no_delete", &wanted.id)?;
+                ledger::payments::restore(connection, wanted)?;
+            }
         }
     }
     Ok(())
@@ -289,7 +457,8 @@ fn insert_payments(connection: &Connection, state: &State) -> Result<(), AppErro
 
 /// Makes `FieldHead` hold exactly the newest writes of the log.
 fn field_heads(connection: &Connection, state: &State) -> Result<(), AppError> {
-    for ((record, field), (device, seq)) in &state.heads {
+    let heads = state.heads.iter().filter(|head| state.wants_id(&head.0 .0));
+    for ((record, field), (device, seq)) in heads {
         connection.execute(
             "INSERT INTO FieldHead (recordId, field, device, seq) VALUES (?1, ?2, ?3, ?4)
              ON CONFLICT(recordId, field) DO UPDATE SET device = excluded.device, seq = excluded.seq
@@ -309,7 +478,7 @@ fn field_heads(connection: &Connection, state: &State) -> Result<(), AppError> {
         .map(|(record, field)| (record.as_str(), field.as_str()))
         .collect();
     for (record, field) in stored {
-        if !wanted.contains(&(record.as_str(), field.as_str())) {
+        if state.wants_id(&record) && !wanted.contains(&(record.as_str(), field.as_str())) {
             connection.execute(
                 "DELETE FROM FieldHead WHERE recordId = ?1 AND field = ?2",
                 params![record, field],

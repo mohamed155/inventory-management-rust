@@ -26,7 +26,7 @@ use rusqlite::{params, Connection};
 
 const INVENTORY: &str = "inv-1";
 const PRODUCT: &str = "prod-1";
-const BATCH: &str = "batch-a";
+const BATCH: &str = "ba7c0000-0000-4000-8000-000000000001";
 const CUSTOMER: &str = "cust-1";
 const PROVIDER: &str = "prov-1";
 const OWNER: &str = "owner";

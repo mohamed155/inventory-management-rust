@@ -6,11 +6,13 @@ import InventorySwitcher from '@/components/inventory-switcher.tsx';
 import { MobileNav } from '@/components/mobile-nav.tsx';
 import Sidenav from '@/components/sidenav.tsx';
 import { Button } from '@/components/ui/button.tsx';
+import { useDataChanged } from '@/hooks/use-data-changed.ts';
 import { useMediaQuery } from '@/hooks/use-media-query.ts';
 import { useInvalidateOnInventorySwitch } from '@/hooks/use-invalidate-on-inventory-switch.ts';
 
 function Layout() {
   useInvalidateOnInventorySwitch();
+  useDataChanged();
   const isMobile = useMediaQuery('(max-width: 767px)');
   const [menuOpen, setMenuOpen] = useState(false);
   const { t } = useTranslation();

@@ -45,6 +45,7 @@ use inventory_management::error::ErrorCode;
 use inventory_management::purchases::{
     self, PurchaseInput, PurchaseLineInput, PurchasePaymentInput,
 };
+use inventory_management::sync::format::stored_bytes;
 use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::{json, Value};
 use std::sync::mpsc;
@@ -1491,7 +1492,7 @@ fn update_waits_for_concurrent_sale_and_checks_the_committed_batch_quantity() {
 }
 
 #[test]
-fn update_legacy_batch_key_creates_a_zero_quantity_text_match_batch_for_negative_delta() {
+fn update_legacy_batch_key_lowers_the_batch_the_line_already_uses() {
     let (_path, db) = common::purchases_fixture().unwrap();
     let connection = db.0.lock().unwrap();
     let before_count: i64 = connection
@@ -1504,6 +1505,14 @@ fn update_legacy_batch_key_creates_a_zero_quantity_text_match_batch_for_negative
             |row| row.get(0),
         )
         .unwrap();
+    let old_line_quantity: i32 = connection
+        .query_row(
+            "SELECT quantity FROM PurchaseItem WHERE purchaseId='purchases-a-028'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(old_line_quantity > 2, "the edit lowers the line");
     purchases::write::update_with_items(
         &connection,
         INVENTORY_A,
@@ -1535,7 +1544,7 @@ fn update_legacy_batch_key_creates_a_zero_quantity_text_match_batch_for_negative
         .unwrap();
     let new_quantity: i32 = connection
         .query_row(
-            "SELECT quantity FROM ProductBatch WHERE productId='purchases-product-legacy' AND productionDate='2026-06-10T23:00:00.000+00:00' AND expirationDate='2026-06-11T23:00:00.000+00:00'",
+            "SELECT quantity FROM ProductBatch WHERE id='purchases-batch-legacy'",
             [],
             |row| row.get(0),
         )
@@ -1547,10 +1556,12 @@ fn update_legacy_batch_key_creates_a_zero_quantity_text_match_batch_for_negative
             |row| row.get(0),
         )
         .unwrap();
-    assert_eq!(after_count, before_count + 1);
+    // The batch's dates are stored as other text than the app writes. A new batch here would leave
+    // the units on the old one, with no movement for the lines' change (spec 011).
+    assert_eq!(after_count, before_count);
     assert_eq!(existing_quantity, 4);
-    assert_eq!(new_quantity, 0);
-    assert_ne!(item_batch, "purchases-batch-legacy");
+    assert_eq!(new_quantity, existing_quantity - (old_line_quantity - 2));
+    assert_eq!(item_batch, "purchases-batch-legacy");
 }
 
 // Spec 010 changed this test. It used to delete a batch that a purchase line still used (with
@@ -2114,7 +2125,7 @@ fn last_change(connection: &Connection) -> (String, Vec<Value>) {
             |row| row.get(0),
         )
         .unwrap();
-    let change: Value = serde_json::from_slice(&payload).unwrap();
+    let change: Value = serde_json::from_slice(&stored_bytes(&payload).unwrap()).unwrap();
     (
         change["user"]["id"].as_str().unwrap().to_owned(),
         change["body"]["ops"].as_array().unwrap().clone(),
@@ -2358,4 +2369,78 @@ fn a_refused_purchase_write_logs_nothing() {
     assert_eq!(error.code, ErrorCode::PaidExceedsTotal);
     assert_eq!(change_count(&connection), start);
     assert_nothing_pending(&connection);
+}
+
+/// The fixture upgraded with one record whose line has the negative price that old data may hold.
+fn database_with_an_old_negative_price() -> inventory_management::db::Db {
+    let path = common::copy_fixture("electron-purchases.db").unwrap();
+    let connection = Connection::open(&path).unwrap();
+    common::migrate_to_before_upgrade(&connection).unwrap();
+    connection
+        .execute_batch(&format!(
+            "INSERT INTO Product (id, name, unitPrice, isExpirable, inventoryId, createdAt, updatedAt)
+                 VALUES ('old-price-product', 'Old price', 10, 0, '{INVENTORY_A}', '{TEST_PRODUCTION_STORAGE}', '{TEST_PRODUCTION_STORAGE}');
+             INSERT INTO ProductBatch (id, productId, quantity, createdAt)
+                 VALUES ('old-price-batch', 'old-price-product', 5, '{TEST_PRODUCTION_STORAGE}');
+             INSERT INTO Purchase (id, userId, providerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt)
+                 VALUES ('old-price-purchase', '{USER_A}', '{PROVIDER_A}', '{INVENTORY_A}', 0, -500, '{TEST_PRODUCTION_STORAGE}', '{TEST_PRODUCTION_STORAGE}', '{TEST_PRODUCTION_STORAGE}', '{TEST_PRODUCTION_STORAGE}');
+             INSERT INTO PurchaseItem (id, purchaseId, productId, batchId, quantity, unitPrice)
+                 VALUES ('old-price-line', 'old-price-purchase', 'old-price-product', 'old-price-batch', 5, -2);"
+        ))
+        .unwrap();
+    inventory_management::startup::migrate::apply_pending(&connection).unwrap();
+    drop(connection);
+    inventory_management::db::Db::open_existing(&path).unwrap()
+}
+
+#[test]
+fn a_negative_price_is_refused_and_an_unchanged_old_line_is_kept() {
+    let db = database_with_an_old_negative_price();
+    let connection = db.0.lock().unwrap();
+    let new_line = |id: Option<&str>, quantity, price| {
+        line(id, Some("New item"), None, quantity, price, None, None)
+    };
+    let error = purchases::write::create(
+        &connection,
+        INVENTORY_A,
+        &purchase_input(
+            Some(PROVIDER_A),
+            None,
+            None,
+            None,
+            0.0,
+            Some(0.0),
+            vec![new_line(Some(PRODUCT_MAIN), 1, -1.0)],
+        ),
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PriceBelowZero);
+
+    let save = |lines: Vec<PurchaseLineInput>| {
+        purchases::write::update_with_items(
+            &connection,
+            INVENTORY_A,
+            "old-price-purchase",
+            &purchase_input(Some(PROVIDER_A), None, None, None, 0.0, Some(-500.0), lines),
+        )
+    };
+    let error = save(vec![new_line(Some("old-price-product"), 5, -1.0)]).unwrap_err();
+    assert_eq!(error.code, ErrorCode::PriceBelowZero);
+    // A new product starts with no old price, whatever the other lines hold.
+    let error = save(vec![
+        new_line(Some("old-price-product"), 5, -2.0),
+        new_line(None, 1, -2.0),
+    ])
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::PriceBelowZero);
+    // The product has a later, valid price: the old line must not write its own over it.
+    save(vec![new_line(Some("old-price-product"), 6, -2.0)]).unwrap();
+    let price: f64 = connection
+        .query_row(
+            "SELECT unitPrice FROM Product WHERE id = 'old-price-product'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(price, 10.0);
 }

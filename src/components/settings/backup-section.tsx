@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import { useConfirm } from '@/context/confirm-context.tsx';
 import { BackendError } from '@/lib/backend-errors.ts';
+import { handOverCurrency, rememberCurrency } from '@/lib/currency-handover.ts';
 import { queryClient as appQueryClient } from '@/lib/query-client.ts';
 import {
   deleteSafetyCopy,
@@ -47,7 +48,9 @@ function BackupSection() {
     );
   };
 
-  const clearAfterRestore = () => {
+  const clearAfterRestore = async () => {
+    // A restore can bring in a database from before the upgrade.
+    await handOverCurrency();
     useCurrentUserStore.setState({ currentUser: null });
     localStorage.removeItem('user');
     useInventoryStore.getState().clear();
@@ -88,8 +91,9 @@ function BackupSection() {
     setErrorMessage('');
     setBusy(true);
     try {
+      await rememberCurrency();
       const result = await restoreBackup(admin(restoreAdminPassword), restorePassword);
-      if (result.status === 'restored') clearAfterRestore();
+      if (result.status === 'restored') await clearAfterRestore();
     } catch (error) {
       translatedError(error);
     } finally {
@@ -116,8 +120,9 @@ function BackupSection() {
         setSafetyAdminPassword('');
         await safetyCopy.refetch();
       } else {
+        await rememberCurrency();
         const result = await restoreSafetyCopy(admin(safetyAdminPassword));
-        if (result.status === 'restored') clearAfterRestore();
+        if (result.status === 'restored') await clearAfterRestore();
       }
     } catch (error) {
       translatedError(error);

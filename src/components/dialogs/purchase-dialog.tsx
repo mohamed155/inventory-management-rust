@@ -1,7 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { useQuery } from '@tanstack/react-query';
+import { QueryClientContext, useQuery } from '@tanstack/react-query';
 import { Plus, X } from 'lucide-react';
-import { Activity, useEffect, useMemo, useState } from 'react';
+import { Activity, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useFieldArray, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -38,6 +38,11 @@ import type {
 import { getAllProducts } from '@/services/products.ts';
 import { getAllProviders } from '@/services/providers.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
+import { RecordChangedNotice } from '@/components/record-changed-notice.tsx';
+import { mergeIntoForm, useRecordChanged } from '@/hooks/use-record-changed.ts';
+import { findListedRow } from '@/util/listed-row.ts';
+import { toPurchaseEditData, type PurchaseEditSource } from '@/util/purchase-edit-data.ts';
+import { getAllPurchaseItems } from '@/services/purchases.ts';
 import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
 
 const nextTenYears = new Date();
@@ -189,6 +194,33 @@ function PurchaseDialog({
     name: 'products',
   });
 
+  // The purchase read again after it changed, kept for the purchase it was opened with (spec 011 FR-006).
+  const [reloaded, setReloaded] = useState<{ of: PurchaseEditData; data: PurchaseEditData }>();
+  const reloadedRef = useRef(reloaded);
+  const latestData = useCallback(
+    () =>
+      initialData && reloadedRef.current?.of === initialData ? reloadedRef.current.data : initialData,
+    [initialData],
+  );
+  const queries = useContext(QueryClientContext);
+  const record = useRecordChanged<PurchaseEditData>({
+    records: open && initialData ? [{ type: 'Purchase', id: initialData.id }] : null,
+    load: async () => {
+      if (!initialData) return undefined;
+      const items = await getAllPurchaseItems(initialData.id);
+      const row = await findListedRow<PurchaseEditSource>(queries, 'purchases', initialData.id);
+      // Deleted only if it is in no list and has no lines: a record may be saved without any.
+      if (!row) return items.length === 0 ? null : undefined;
+      return toPurchaseEditData(row, items);
+    },
+    apply: (data) => {
+      if (!initialData) return false;
+      reloadedRef.current = { of: initialData, data };
+      setReloaded(reloadedRef.current);
+      return mergeIntoForm(form, buildDefaultValues(providerStatus, data));
+    },
+  });
+
   useEffect(() => {
     if (initialData) {
       setProviderStatus('exist');
@@ -208,8 +240,8 @@ function PurchaseDialog({
         form.unregister(`products.${idx}.id`);
       }
     }
-    form.reset(buildDefaultValues(providerStatus, initialData));
-  }, [providerStatus, form, initialData]);
+    form.reset(buildDefaultValues(providerStatus, latestData()));
+  }, [providerStatus, form, initialData, latestData]);
 
   useEffect(() => {
     if (!stockError) return;
@@ -255,6 +287,8 @@ function PurchaseDialog({
   const onSubmit = async () => {
     if (onClose) {
       if (!currentUser) return;
+      // The merged values are checked again, as the refresh came after the first validation.
+      if (!(await record.canSave()) || !(await form.trigger())) return;
       const values = form.getValues();
       const result: PurchaseFormData = {
         ...values,
@@ -308,6 +342,7 @@ function PurchaseDialog({
                 <TabsTrigger value="add">{t('New provider')}</TabsTrigger>
               </TabsList>
             </Tabs>
+            <RecordChangedNotice notice={record.notice} />
             <FieldGroup>
               <Activity mode={providerStatus === 'add' ? 'visible' : 'hidden'}>
                 <Controller

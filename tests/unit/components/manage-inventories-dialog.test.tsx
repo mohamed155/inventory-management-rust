@@ -84,3 +84,43 @@ describe('ManageInventoriesDialog active inventory deletion', () => {
     });
   });
 });
+
+// Spec 011 FR-072: a new inventory takes the currency of the one in use.
+describe('ManageInventoriesDialog new inventory', () => {
+  it("is created with the active inventory's currency", async () => {
+    await i18n.changeLanguage('en');
+    useInventoryStore.setState({ activeInventoryId: 'active' });
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
+    const active = {
+      id: 'active',
+      name: 'Active',
+      currency: 'SAR' as const,
+      createdAt: new Date(),
+      updatedAt: new Date(),
+    };
+    const mock = stubBackend({
+      createInventory: vi.fn().mockResolvedValue({ success: true, data: active }),
+    });
+    const queryClient = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
+    queryClient.setQueryData(['inventories'], [active]);
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <ConfirmProvider>
+          <ManageInventoriesDialog open onClose={vi.fn()} inventories={[active]} />
+        </ConfirmProvider>
+      </QueryClientProvider>,
+    );
+
+    fireEvent.change(screen.getByPlaceholderText(i18n.t('New Inventory Name')), {
+      target: { value: 'Branch' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: i18n.t('Add Inventory') }));
+
+    await waitFor(() =>
+      expect(mock.createInventory).toHaveBeenCalledWith('Branch', 'SAR', 'user-1'),
+    );
+  });
+});

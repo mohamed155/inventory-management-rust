@@ -1,13 +1,21 @@
 //! The version 1 change format (spec 011, contracts/change-format.md): the envelope, the operations of
 //! the body, and the payload bytes that are stored and passed on unchanged.
 //!
-//! This module only parses and writes. The envelope checks, ready checks and body checks of the contract
-//! belong to later tasks. The body stays raw JSON in the envelope, so a change from a newer body version
+//! This module only parses and writes; the checks of the contract are in [`crate::sync::validate`]. The
+//! body stays raw JSON in the envelope, so a change from a newer body version
 //! still parses and can be stored (`needs_update`). The body structs refuse unknown fields, so a version 1
 //! body with an unknown field fails in [`Envelope::operations`]; the envelope keeps its unknown fields.
+//!
+//! `Change.payload` holds these bytes compressed (zlib deflate, spec 011 T090). That is storage only:
+//! exchanged bytes and every size limit of the contract are of the uncompressed bytes. Stored payloads
+//! are read with [`Change::from_stored`] or [`stored_bytes`], never with [`Change::parse`].
 
 use std::collections::BTreeMap;
+use std::io::{Read as _, Write as _};
 
+use flate2::read::ZlibDecoder;
+use flate2::write::ZlibEncoder;
+use flate2::Compression;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
@@ -19,6 +27,40 @@ use crate::sync::clock::Clock;
 pub enum FormatError {
     #[error("the change is not valid JSON in the version 1 format: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("the stored payload is damaged or too large")]
+    Stored,
+}
+
+/// The most bytes a stored payload may inflate to, so damaged or hostile data cannot fill the memory. It is
+/// far above the 4 MiB limit of one change, because a starting change of old data is not checked against
+/// that limit and must stay readable.
+pub const MAX_STORED_BYTES: usize = 64 * 1024 * 1024;
+
+/// The stored form of payload bytes. Refuses what [`stored_bytes`] could not read back.
+pub fn compress(bytes: &[u8]) -> Result<Vec<u8>, FormatError> {
+    if bytes.len() > MAX_STORED_BYTES {
+        return Err(FormatError::Stored);
+    }
+    let mut encoder = ZlibEncoder::new(Vec::new(), Compression::default());
+    encoder
+        .write_all(bytes)
+        .and_then(|()| encoder.finish())
+        .map_err(|_| FormatError::Stored)
+}
+
+/// The payload bytes of a stored payload, exactly as they were compressed.
+pub fn stored_bytes(stored: &[u8]) -> Result<Vec<u8>, FormatError> {
+    let mut decoder = ZlibDecoder::new(stored);
+    let mut bytes = Vec::new();
+    (&mut decoder)
+        .take(MAX_STORED_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|_| FormatError::Stored)?;
+    // All of the stored payload is one stream, with nothing after it.
+    if bytes.len() > MAX_STORED_BYTES || decoder.total_in() != stored.len() as u64 {
+        return Err(FormatError::Stored);
+    }
+    Ok(bytes)
 }
 
 /// The user who made a change (`user` of the envelope).
@@ -296,7 +338,7 @@ impl Envelope {
     }
 }
 
-/// A change as stored and passed on: its envelope, and the exact bytes it was read from or written as.
+/// A change as stored (compressed) and passed on: its envelope, and the exact bytes it was read from or written as.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Change {
     pub envelope: Envelope,
@@ -313,13 +355,31 @@ impl Change {
         })
     }
 
+    /// Reads a change from its stored (compressed) payload.
+    pub fn from_stored(stored: &[u8]) -> Result<Self, FormatError> {
+        let bytes = stored_bytes(stored)?;
+        let envelope = serde_json::from_slice(&bytes)?;
+        Ok(Self { envelope, bytes })
+    }
+
+    /// The `payload` column of this change.
+    pub fn to_stored(&self) -> Result<Vec<u8>, FormatError> {
+        compress(&self.bytes)
+    }
+
+    /// The `resolves` column: whether the text `"resolve"` is in the payload, which a compressed
+    /// payload cannot be searched for. A value that happens to be that text counts too.
+    pub fn mentions_resolve(&self) -> bool {
+        self.bytes.windows(9).any(|window| window == b"\"resolve\"")
+    }
+
     /// Writes a change from its envelope; the payload bytes are the written JSON.
     pub fn from_envelope(envelope: Envelope) -> Result<Self, FormatError> {
         let bytes = serde_json::to_vec(&envelope)?;
         Ok(Self { envelope, bytes })
     }
 
-    /// The payload bytes, envelope and body, exactly as stored.
+    /// The payload bytes, envelope and body, exactly as made or received.
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }

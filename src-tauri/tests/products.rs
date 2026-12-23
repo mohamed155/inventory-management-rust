@@ -48,6 +48,7 @@ use inventory_management::products::repo;
 use inventory_management::products::{
     ProductBatchFilter, ProductBatchInput, ProductBatchListParams, ProductBatchSort, StockRow,
 };
+use inventory_management::sync::format::stored_bytes;
 use rusqlite::Connection;
 use serde_json::{json, Value};
 
@@ -648,7 +649,7 @@ fn create_existing_product_uses_supplied_id_and_updates_only_sent_expirable_flag
         "default",
         &input(
             Some("products-a-001"),
-            Some("provided-batch-id"),
+            Some("ba7c0000-0000-4000-8000-000000000009"),
             Some("ignored name"),
             Some("ignored description"),
             Some(999.0),
@@ -659,7 +660,7 @@ fn create_existing_product_uses_supplied_id_and_updates_only_sent_expirable_flag
         ),
     )
     .unwrap();
-    assert_eq!(created.id, "provided-batch-id");
+    assert_eq!(created.id, "ba7c0000-0000-4000-8000-000000000009");
     assert_eq!(created.product_id, "products-a-001");
     assert_eq!(created.quantity, 42);
     let product: (String, f64, bool) = connection
@@ -1104,7 +1105,7 @@ fn negative_database() -> (std::path::PathBuf, inventory_management::db::Db) {
 
 fn batch_input(user: &str, quantity: i32, note: Option<&str>) -> ProductBatchInput {
     ProductBatchInput {
-        id: Some("b".to_owned()),
+        id: Some("ba7c0000-0000-4000-8000-000000000001".to_owned()),
         product_id: Some("p".to_owned()),
         name: None,
         description: None,
@@ -1130,10 +1131,10 @@ fn flagged_batch(connection: &rusqlite::Connection) {
         )?;
         connection.execute_batch("DROP TRIGGER product_batch_not_negative_update")?;
         connection.execute_batch(&format!(
-            "INSERT INTO ProductBatch (id, productId, quantity, createdAt) VALUES ('b', 'p', 0, '{LEDGER_NOW}');
-             INSERT INTO StockMovement (id, batchId, change, type, createdAt, beforeUpgrade) VALUES ('m1', 'b', 2, 'opening_balance', '{LEDGER_NOW}', 1);
-             INSERT INTO StockMovement (id, batchId, change, type, createdAt, beforeUpgrade) VALUES ('m2', 'b', -4, 'sale', '{LEDGER_NOW}', 0);
-             INSERT INTO DataIssue (id, inventoryId, kind, batchId, detectedAt) VALUES ('issue', 'inv', 'negative_stock', 'b', '{LEDGER_NOW}');"
+            "INSERT INTO ProductBatch (id, productId, quantity, createdAt) VALUES ('ba7c0000-0000-4000-8000-000000000001', 'p', 0, '{LEDGER_NOW}');
+             INSERT INTO StockMovement (id, batchId, change, type, createdAt, beforeUpgrade) VALUES ('3e000000-0000-4000-8000-000000000001', 'ba7c0000-0000-4000-8000-000000000001', 2, 'opening_balance', '{LEDGER_NOW}', 1);
+             INSERT INTO StockMovement (id, batchId, change, type, createdAt, beforeUpgrade) VALUES ('3e000000-0000-4000-8000-000000000002', 'ba7c0000-0000-4000-8000-000000000001', -4, 'sale', '{LEDGER_NOW}', 0);
+             INSERT INTO DataIssue (id, inventoryId, kind, batchId, detectedAt) VALUES ('issue', 'inv', 'negative_stock', 'ba7c0000-0000-4000-8000-000000000001', '{LEDGER_NOW}');"
         ))?;
         connection.execute_batch(&trigger_sql)
     })
@@ -1144,7 +1145,7 @@ fn flagged_batch(connection: &rusqlite::Connection) {
 fn quantity(connection: &rusqlite::Connection) -> i64 {
     connection
         .query_row(
-            "SELECT quantity FROM ProductBatch WHERE id = 'b'",
+            "SELECT quantity FROM ProductBatch WHERE id = 'ba7c0000-0000-4000-8000-000000000001'",
             [],
             |row| row.get(0),
         )
@@ -1175,7 +1176,7 @@ fn admin_correction_of_a_flagged_batch_closes_its_issue_when_the_result_is_not_n
 
     let batch = repo::update(
         &connection,
-        "b",
+        "ba7c0000-0000-4000-8000-000000000001",
         &batch_input("admin", 0, Some("recounted")),
     )
     .unwrap();
@@ -1199,7 +1200,7 @@ fn a_clerk_cannot_edit_a_flagged_batch_and_nothing_changes() {
 
     let error = repo::update(
         &connection,
-        "b",
+        "ba7c0000-0000-4000-8000-000000000001",
         &batch_input("clerk", 5, Some("sold stock")),
     )
     .unwrap_err();
@@ -1218,12 +1219,17 @@ fn a_clerk_cannot_edit_the_dates_of_a_flagged_batch_either() {
     let mut dates_only = batch_input("clerk", -2, None);
     dates_only.expiration_date = Some("2027-01-31T00:00:00.000Z".to_owned());
 
-    let error = repo::update(&connection, "b", &dates_only).unwrap_err();
+    let error = repo::update(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        &dates_only,
+    )
+    .unwrap_err();
 
     assert_eq!(error.code, ErrorCode::NotAdmin);
     let expiration: Option<String> = connection
         .query_row(
-            "SELECT expirationDate FROM ProductBatch WHERE id = 'b'",
+            "SELECT expirationDate FROM ProductBatch WHERE id = 'ba7c0000-0000-4000-8000-000000000001'",
             [],
             |row| row.get(0),
         )
@@ -1239,7 +1245,7 @@ fn an_admin_may_raise_a_flagged_batch_and_the_issue_stays_open_while_it_is_negat
 
     repo::update(
         &connection,
-        "b",
+        "ba7c0000-0000-4000-8000-000000000001",
         &batch_input("admin", -1, Some("partly recounted")),
     )
     .unwrap();
@@ -1254,7 +1260,12 @@ fn an_admin_cannot_lower_a_flagged_batch_further() {
     let connection = db.0.lock().unwrap();
     flagged_batch(&connection);
 
-    let error = repo::update(&connection, "b", &batch_input("admin", -3, None)).unwrap_err();
+    let error = repo::update(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        &batch_input("admin", -3, None),
+    )
+    .unwrap_err();
 
     assert_eq!(error.code, ErrorCode::InsufficientStock);
     assert_eq!(quantity(&connection), -2);
@@ -1269,7 +1280,7 @@ fn a_clerk_corrects_an_unflagged_batch_and_the_note_is_saved_with_the_correction
 
     let batch = repo::update(
         &connection,
-        "b",
+        "ba7c0000-0000-4000-8000-000000000001",
         &batch_input("clerk", 6, Some("  found two  ")),
     )
     .unwrap();
@@ -1320,13 +1331,19 @@ fn an_unknown_user_is_not_found_for_create_update_and_delete_and_saves_nothing()
         ErrorCode::NotFound
     );
     assert_eq!(
-        repo::update(&connection, "b", &batch_input("ghost", 9, None))
-            .unwrap_err()
-            .code,
+        repo::update(
+            &connection,
+            "ba7c0000-0000-4000-8000-000000000001",
+            &batch_input("ghost", 9, None)
+        )
+        .unwrap_err()
+        .code,
         ErrorCode::NotFound
     );
     assert_eq!(
-        repo::delete(&connection, "b", "ghost").unwrap_err().code,
+        repo::delete(&connection, "ba7c0000-0000-4000-8000-000000000001", "ghost")
+            .unwrap_err()
+            .code,
         ErrorCode::NotFound
     );
     assert_eq!(quantity(&connection), 4);
@@ -1340,7 +1357,8 @@ fn a_clerk_cannot_delete_a_flagged_batch_and_nothing_changes() {
     flagged_batch(&connection);
     let movements_before = movement_count(&connection);
 
-    let error = repo::delete(&connection, "b", "clerk").unwrap_err();
+    let error =
+        repo::delete(&connection, "ba7c0000-0000-4000-8000-000000000001", "clerk").unwrap_err();
 
     assert_eq!(error.code, ErrorCode::NotAdmin);
     assert_eq!(quantity(&connection), -2);
@@ -1354,12 +1372,13 @@ fn an_admin_deletes_an_unused_flagged_batch_with_its_issue() {
     let connection = db.0.lock().unwrap();
     flagged_batch(&connection);
 
-    let deleted = repo::delete(&connection, "b", "admin").unwrap();
+    let deleted =
+        repo::delete(&connection, "ba7c0000-0000-4000-8000-000000000001", "admin").unwrap();
 
-    assert_eq!(deleted.id, "b");
+    assert_eq!(deleted.id, "ba7c0000-0000-4000-8000-000000000001");
     let remaining: i64 = connection
         .query_row(
-            "SELECT COUNT(*) FROM ProductBatch WHERE id = 'b'",
+            "SELECT COUNT(*) FROM ProductBatch WHERE id = 'ba7c0000-0000-4000-8000-000000000001'",
             [],
             |row| row.get(0),
         )
@@ -1384,7 +1403,7 @@ fn last_change(connection: &Connection) -> (Value, String, Vec<Value>) {
             |row| row.get(0),
         )
         .unwrap();
-    let change: Value = serde_json::from_slice(&payload).unwrap();
+    let change: Value = serde_json::from_slice(&stored_bytes(&payload).unwrap()).unwrap();
     (
         json!([change["device"], change["seq"]]),
         change["user"]["id"].as_str().unwrap().to_owned(),
@@ -1420,7 +1439,12 @@ fn each_successful_batch_write_logs_exactly_one_change_by_the_actor() {
     assert_eq!(op_names(&ops), ["create", "movement"]);
     assert!(ops[0]["fields"].get("quantity").is_none());
 
-    repo::update(&connection, "b", &batch_input("admin", 6, Some("count"))).unwrap();
+    repo::update(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        &batch_input("admin", 6, Some("count")),
+    )
+    .unwrap();
     assert_eq!(change_count(&connection), before + 2);
     let (corrected, user, ops) = last_change(&connection);
     assert_eq!(user, "admin");
@@ -1431,13 +1455,18 @@ fn each_successful_batch_write_logs_exactly_one_change_by_the_actor() {
     assert_eq!(movement["replaces"], created);
 
     // The next correction names the earlier one.
-    repo::update(&connection, "b", &batch_input("admin", 1, None)).unwrap();
+    repo::update(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        &batch_input("admin", 1, None),
+    )
+    .unwrap();
     assert_eq!(change_count(&connection), before + 3);
     let (_, _, ops) = last_change(&connection);
     let movement = ops.iter().find(|op| op["op"] == "movement").unwrap();
     assert_eq!(movement["replaces"], corrected);
 
-    repo::delete(&connection, "b", "admin").unwrap();
+    repo::delete(&connection, "ba7c0000-0000-4000-8000-000000000001", "admin").unwrap();
     assert_eq!(change_count(&connection), before + 4);
     let (_, user, ops) = last_change(&connection);
     assert_eq!(user, "admin");
@@ -1464,7 +1493,13 @@ fn a_failed_batch_write_logs_no_change() {
     let mut too_low = batch_input("admin", -1, None);
     too_low.name = Some("Changed".to_owned());
     assert_eq!(
-        repo::update(&connection, "b", &too_low).unwrap_err().code,
+        repo::update(
+            &connection,
+            "ba7c0000-0000-4000-8000-000000000001",
+            &too_low
+        )
+        .unwrap_err()
+        .code,
         ErrorCode::InsufficientStock
     );
     assert_eq!(
@@ -1476,4 +1511,65 @@ fn a_failed_batch_write_logs_no_change() {
 
     assert_eq!(change_count(&connection), before);
     assert_nothing_pending(&connection);
+}
+
+/// Gives a product the negative price that old data may hold.
+fn old_negative_price(connection: &Connection, product_id: &str) {
+    common::seed(connection, |connection| {
+        connection.execute(
+            "UPDATE Product SET unitPrice = -2.0 WHERE id = ?1",
+            [product_id],
+        )
+    })
+    .unwrap();
+}
+
+#[test]
+fn a_negative_price_is_refused_and_an_unchanged_old_one_is_kept() {
+    let (_path, db) = products_fixture();
+    let connection = db.0.lock().unwrap();
+    let inventory: String = connection
+        .query_row(
+            "SELECT inventoryId FROM Product WHERE id = 'products-a-001'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let before = change_count(&connection);
+    let new_product = input(
+        None,
+        None,
+        Some("New"),
+        None,
+        Some(-1.0),
+        None,
+        1,
+        None,
+        None,
+    );
+    let error = repo::create(&connection, &inventory, &new_product).unwrap_err();
+    assert_eq!(error.code, ErrorCode::PriceBelowZero);
+    let repriced = |price| {
+        input(
+            Some("products-a-001"),
+            None,
+            Some("Renamed"),
+            None,
+            Some(price),
+            None,
+            75,
+            None,
+            None,
+        )
+    };
+    let error = repo::update(&connection, "products-a-batch-001", &repriced(-1.0)).unwrap_err();
+    assert_eq!(error.code, ErrorCode::PriceBelowZero);
+    assert_eq!(change_count(&connection), before);
+
+    old_negative_price(&connection, "products-a-001");
+    let error = repo::update(&connection, "products-a-batch-001", &repriced(-3.0)).unwrap_err();
+    assert_eq!(error.code, ErrorCode::PriceBelowZero);
+    repo::update(&connection, "products-a-batch-001", &repriced(-2.0)).unwrap();
+    // The price of an existing product is not used when a batch is added to it.
+    repo::create(&connection, &inventory, &repriced(-9.0)).unwrap();
 }

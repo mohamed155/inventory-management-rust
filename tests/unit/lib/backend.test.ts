@@ -34,7 +34,7 @@ const bridgeMethods = [
   'onWindowMaximized',
   'onUpdateAvailable',
   'onUpdateDownloaded',
-  'onUpdateError',
+  'onUpdateError', 'onDataChanged',
   'downloadUpdate',
   'installUpdate',
   'takePreferencesImport',
@@ -55,6 +55,7 @@ const bridgeMethods = [
   'getInventoriesCount',
   'createInventory',
   'updateInventory',
+  'adoptDeviceCurrency',
   'deleteInventory',
   'createUser',
   'getUsers',
@@ -283,8 +284,8 @@ describe('backend adapter', () => {
     ['updateProvider', 'update_provider', ['provider-1', { name: 'Supplier', phone: '0100', address: 'Cairo' }], { id: 'provider-1', input: { name: 'Supplier', phone: '0100', address: 'Cairo' } }],
     ['deleteProvider', 'delete_provider', ['provider-1'], { id: 'provider-1' }],
     ['createPurchase', 'create_purchase', ['inventory-1', { userId: 'u1', paidAmount: 0, date: '2026-01-01T00:00:00.000Z', payDueDate: '2026-01-02T00:00:00.000Z', products: [] }], { inventoryId: 'inventory-1', input: { userId: 'u1', paidAmount: 0, date: '2026-01-01T00:00:00.000Z', payDueDate: '2026-01-02T00:00:00.000Z', products: [] } }],
-    ['createInventory', 'create_inventory', ['Main', 'u1'], { name: 'Main', userId: 'u1' }],
-    ['updateInventory', 'update_inventory', ['inventory-1', 'Main', 'u1'], { id: 'inventory-1', name: 'Main', userId: 'u1' }],
+    ['createInventory', 'create_inventory', ['Main', 'SAR', 'u1'], { name: 'Main', currency: 'SAR', userId: 'u1' }],
+    ['updateInventory', 'update_inventory', ['inventory-1', 'Main', null, 'u1'], { id: 'inventory-1', name: 'Main', currency: null, userId: 'u1' }],
     ['createUser', 'create_user', [{ username: 'ada' }, null], { user: { username: 'ada' }, userId: null }],
     ['createUser', 'create_user', [{ username: 'ada' }, 'u1'], { user: { username: 'ada' }, userId: 'u1' }],
     ['updateUser', 'update_user', ['user-1', { firstname: 'Ada' }, 'u1'], { id: 'user-1', data: { firstname: 'Ada' }, userId: 'u1' }],
@@ -308,6 +309,14 @@ describe('backend adapter', () => {
       expect(tauri.invoke).toHaveBeenCalledWith(command, payload, undefined);
     },
   );
+
+  it('sends the device currency with adopt_device_currency', async () => {
+    tauri.invoke.mockResolvedValueOnce(null);
+
+    await backend.adoptDeviceCurrency('SAR');
+
+    expect(tauri.invoke).toHaveBeenCalledWith('adopt_device_currency', { currency: 'SAR' }, undefined);
+  });
 
   it('sends the acting user with delete_inventory', async () => {
     tauri.invoke.mockResolvedValueOnce(null);

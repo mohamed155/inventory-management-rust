@@ -59,6 +59,7 @@ fn main() -> io::Result<()> {
             "get_inventories_count",
             "update_inventory",
             "delete_inventory",
+            "adopt_device_currency",
             "get_customers_paginated",
             "get_customers",
             "get_customer_by_id",

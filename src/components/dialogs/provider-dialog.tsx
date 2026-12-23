@@ -20,8 +20,19 @@ import {
 } from '@/components/ui/field.tsx';
 import { Input } from '@/components/ui/input.tsx';
 import { useConfirm } from '@/context/confirm-context.tsx';
+import { RecordChangedNotice } from '@/components/record-changed-notice.tsx';
+import { mergeIntoForm, useRecordChanged } from '@/hooks/use-record-changed.ts';
+import { backend } from '@/lib/backend.ts';
+import { unwrap } from '@/lib/ipc.ts';
 import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
 import type { Provider } from '../../../generated/prisma/browser.ts';
+
+const toValues = (provider?: Partial<Provider>) => ({
+    id: provider ? provider.id : undefined,
+    name: provider ? provider.name : '',
+    phone: provider?.phone ?? '',
+    address: provider ? (provider.address ?? '') : '',
+  });
 
 function ProviderDialog({
   provider,
@@ -59,13 +70,14 @@ function ProviderDialog({
   });
 
   useEffect(() => {
-    form.reset({
-      id: provider ? provider.id : undefined,
-      name: provider ? provider.name : '',
-      phone: provider?.phone ?? '',
-      address: provider ? (provider.address ?? '') : '',
-    });
+    form.reset(toValues(provider));
   }, [form, provider]);
+
+  const record = useRecordChanged<Provider | null>({
+    records: open && provider?.id ? [{ type: 'Provider', id: provider.id }] : null,
+    load: () => backend.getProviderById(provider?.id ?? '').then(unwrap) as Promise<Provider | null>,
+    apply: (fresh) => fresh !== null && mergeIntoForm(form, toValues(fresh)),
+  });
 
   useEffect(() => {
     if (!phoneError) return;
@@ -81,7 +93,8 @@ function ProviderDialog({
         const editConfirm = await confirm(
           t('Are you sure to edit this record?'),
         );
-        if (editConfirm) {
+        // Asked after that confirmation, so a change that arrived meanwhile is not saved over.
+        if (editConfirm && (await record.canSave()) && (await form.trigger())) {
           onClose({
             ...form.getValues(),
             id: provider.id,
@@ -104,6 +117,7 @@ function ProviderDialog({
               {provider ? t('Edit Provider') : t('Add Provider')}
             </DialogTitle>
           </DialogHeader>
+          <RecordChangedNotice notice={record.notice} />
           <FieldGroup>
             <Controller
               name="name"

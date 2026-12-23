@@ -6,9 +6,13 @@ use std::fs;
 use std::time::{Duration, Instant};
 
 use bcrypt::verify as bcryptjs_compatible_verify;
+use common::sync::{
+    assert_converged, assert_invariants, converge, envelope, now_ms, Replica, Shop,
+};
 use inventory_management::error::ErrorCode;
 use inventory_management::startup::migrate;
 use inventory_management::sync::format::{Change, Operation};
+use inventory_management::sync::transaction::LoggedTransaction;
 use inventory_management::users::password;
 use inventory_management::users::repo::{self, NewUser, UserUpdate};
 use rusqlite::Connection;
@@ -519,7 +523,7 @@ fn last_change(connection: &Connection) -> (String, String, Vec<Operation>) {
             |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
         )
         .expect("read the newest change");
-    let operations = Change::parse(&payload)
+    let operations = Change::from_stored(&payload)
         .expect("parse the change")
         .operations()
         .expect("read the change body");
@@ -591,4 +595,452 @@ fn every_successful_write_logs_one_change_by_the_acting_user_and_a_failed_one_lo
 
     drop(connection);
     fs::remove_dir_all(directory).expect("remove temporary database");
+}
+
+// ---- the safer access while a conflict is open (spec 011, T055, FR-048) -----------------------------
+
+/// A user with a real password hash, who can sign in with `secret`.
+fn member(replica: &Replica, by: &str, username: &str, role: &str) -> String {
+    let mut user = new_user(username, "secret");
+    user.role = Some(role.to_owned());
+    repo::create(replica, user, Some(by))
+        .expect("create a user")
+        .id
+}
+
+fn change_password(replica: &Replica, by: &str, id: &str, password: &str) {
+    let changes = UserUpdate {
+        password: Some(password.to_owned()),
+        ..UserUpdate::default()
+    };
+    repo::update(replica, id, changes, by).expect("set a password");
+}
+
+/// `Ok(None)` for a wrong username or password, `Err` when the right one is refused.
+fn try_sign_in(
+    replica: &Replica,
+    username: &str,
+    password: &str,
+) -> Result<Option<String>, ErrorCode> {
+    repo::sign_in(replica, username, password)
+        .map(|user| user.map(|user| user.id))
+        .map_err(|error| error.code)
+}
+
+fn blocks(replica: &Replica) -> Vec<(String, String)> {
+    replica
+        .prepare("SELECT userId, reason FROM SignInBlock ORDER BY userId")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// Later changes get a later clock.
+fn tick() {
+    std::thread::sleep(Duration::from_millis(3));
+}
+
+/// Two databases that hold the same shop and its admin `owner`, who cannot sign in.
+fn two_devices() -> (Replica, Replica, Shop) {
+    let (a, b) = (Replica::new_install(), Replica::new_install());
+    let shop = Shop::open(&a, "owner");
+    b.pull(&a);
+    tick();
+    (a, b, shop)
+}
+
+fn blocked(id: &str, reason: &str) -> Vec<(String, String)> {
+    vec![(id.to_owned(), reason.to_owned())]
+}
+
+#[test]
+fn a_user_whose_delete_is_held_cannot_sign_in() {
+    let (a, b, shop) = two_devices();
+    let user = member(&a, &shop.user, "sara", "assistant");
+    b.pull(&a);
+    tick();
+    repo::delete(&a, &user, &shop.user).expect("delete");
+    tick();
+    b.sell(
+        &Shop {
+            user: user.clone(),
+            ..shop.clone()
+        },
+        1,
+    );
+
+    converge(&[&a, &b]);
+
+    for replica in [&a, &b] {
+        assert_eq!(blocks(replica), blocked(&user, "delete_held"));
+        assert_eq!(
+            try_sign_in(replica, "sara", "secret"),
+            Err(ErrorCode::SignInBlocked)
+        );
+        // A wrong password says nothing about the block.
+        assert_eq!(try_sign_in(replica, "sara", "wrong"), Ok(None));
+    }
+    assert_converged(&[&a, &b]);
+}
+
+#[test]
+fn two_new_passwords_block_the_user() {
+    let (a, b, shop) = two_devices();
+    let user = member(&a, &shop.user, "sara", "assistant");
+    b.pull(&a);
+    tick();
+    change_password(&a, &shop.user, &user, "first");
+    tick();
+    change_password(&b, &shop.user, &user, "second");
+
+    converge(&[&a, &b]);
+
+    for replica in [&a, &b] {
+        assert_eq!(blocks(replica), blocked(&user, "password_conflict"));
+        assert_eq!(
+            try_sign_in(replica, "sara", "first"),
+            Err(ErrorCode::SignInBlocked)
+        );
+        assert_eq!(try_sign_in(replica, "sara", "second"), Ok(None));
+    }
+    assert_converged(&[&a, &b]);
+}
+
+#[test]
+fn of_two_blocked_admins_the_one_created_first_is_kept() {
+    let (a, b, shop) = two_devices();
+    let first = member(&a, &shop.user, "first", "admin");
+    tick();
+    let second = member(&a, &shop.user, "second", "admin");
+    // The shop's own user cannot sign in, and must not count as an admin who can.
+    a.edit_at(now_ms(), &first, "User", &shop.user, "role", "assistant");
+    b.pull(&a);
+    tick();
+    for (replica, password) in [(&a, "one"), (&b, "two")] {
+        change_password(replica, &first, &second, password);
+        change_password(replica, &first, &first, password);
+        tick();
+    }
+
+    converge(&[&a, &b]);
+
+    for replica in [&a, &b] {
+        assert_eq!(blocks(replica), blocked(&second, "password_conflict"));
+        assert_eq!(
+            try_sign_in(replica, "first", "one"),
+            Ok(Some(first.clone()))
+        );
+        assert_eq!(
+            try_sign_in(replica, "second", "one"),
+            Err(ErrorCode::SignInBlocked)
+        );
+    }
+    assert_converged(&[&a, &b]);
+}
+
+/// `line`, with its write of `role` changed to `role`. The app cannot write two different roles for one
+/// user from the same start, since there are only two.
+fn with_role(line: &[u8], role: &str) -> Vec<u8> {
+    let mut change = envelope(line);
+    change["body"]["ops"][0]["fields"]["role"]["value"] = role.into();
+    change.to_string().into_bytes()
+}
+
+#[test]
+fn a_held_demotion_takes_effect() {
+    let (a, b, shop) = two_devices();
+    let user = member(&a, &shop.user, "sara", "admin");
+    b.pull(&a);
+    let base = a.lines();
+    tick();
+    b.edit_at(now_ms(), &shop.user, "User", &user, "role", "assistant");
+    let kept = with_role(&b.own_lines().pop().unwrap(), "admin");
+    tick();
+    a.edit_at(now_ms(), &shop.user, "User", &user, "role", "assistant");
+    let demoted = a.own_lines().pop().unwrap();
+
+    let other = Replica::new_install();
+    other.receive_lines(&a, &base);
+    let report = other.receive_lines(&a, &[kept, demoted]);
+
+    assert_eq!((report.applied, report.rejected), (2, 0));
+    assert_eq!(other.value::<String>("User", &user, "role"), "assistant");
+    let types: Vec<String> = other
+        .prepare("SELECT type FROM Conflict WHERE scopeId = ?1")
+        .unwrap()
+        .query_map([&user], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    assert_eq!(types, ["field"]);
+    // The user may still sign in, as an assistant.
+    let signed_in = repo::sign_in(&other, "sara", "secret").unwrap().unwrap();
+    assert_eq!(signed_in.role, "assistant");
+    assert_invariants(&other);
+}
+
+#[test]
+fn a_user_whose_username_is_held_cannot_sign_in() {
+    let (a, b, shop) = two_devices();
+    let first = member(&a, &shop.user, "sara", "assistant");
+    tick();
+    let second = member(&b, &shop.user, "sara", "assistant");
+
+    converge(&[&a, &b]);
+
+    let held_name = format!("sara#{}", &second[..8]);
+    for replica in [&a, &b] {
+        assert_eq!(blocks(replica), blocked(&second, "username_held"));
+        assert_eq!(
+            try_sign_in(replica, "sara", "secret"),
+            Ok(Some(first.clone()))
+        );
+        assert_eq!(
+            try_sign_in(replica, &held_name, "secret"),
+            Err(ErrorCode::SignInBlocked)
+        );
+    }
+    assert_converged(&[&a, &b]);
+}
+
+#[test]
+fn an_admin_takes_the_username_when_no_other_admin_could_sign_in() {
+    let (a, b, shop) = two_devices();
+    let clerk = member(&a, &shop.user, "sam", "assistant");
+    tick();
+    let admin = member(&b, &shop.user, "sam", "admin");
+    b.edit_at(now_ms(), &admin, "User", &shop.user, "role", "assistant");
+
+    converge(&[&a, &b]);
+
+    for replica in [&a, &b] {
+        assert_eq!(blocks(replica), blocked(&clerk, "username_held"));
+        assert_eq!(
+            try_sign_in(replica, "sam", "secret"),
+            Ok(Some(admin.clone()))
+        );
+        assert_eq!(
+            replica.value::<String>("User", &clerk, "username"),
+            format!("sam#{}", &clerk[..8])
+        );
+    }
+    assert_converged(&[&a, &b]);
+}
+
+/// Two admins, `first` and `boss`, of whom `first` got two different passwords and is blocked.
+fn one_admin_blocked() -> (Replica, Replica, String, String) {
+    let (a, b, shop) = two_devices();
+    let first = member(&a, &shop.user, "first", "admin");
+    tick();
+    let boss = member(&a, &shop.user, "boss", "admin");
+    a.edit_at(now_ms(), &boss, "User", &shop.user, "role", "assistant");
+    b.pull(&a);
+    tick();
+    change_password(&a, &boss, &first, "one");
+    tick();
+    change_password(&b, &boss, &first, "two");
+    converge(&[&a, &b]);
+    assert_eq!(blocks(&a), blocked(&first, "password_conflict"));
+    (a, b, first, boss)
+}
+
+#[test]
+fn deleting_the_only_working_admin_lifts_a_block_at_once() {
+    let (a, _b, first, boss) = one_admin_blocked();
+
+    repo::delete(&a, &boss, &first).expect("delete");
+
+    assert_eq!(try_sign_in(&a, "first", "one"), Ok(Some(first)));
+    assert_invariants(&a);
+}
+
+#[test]
+fn demoting_the_only_working_admin_lifts_a_block_at_once() {
+    let (a, _b, first, boss) = one_admin_blocked();
+
+    a.edit_at(now_ms(), &first, "User", &boss, "role", "assistant");
+
+    assert_eq!(try_sign_in(&a, "first", "one"), Ok(Some(first)));
+    assert_invariants(&a);
+}
+
+#[test]
+fn a_new_working_admin_restores_the_block_of_the_kept_one() {
+    let (a, _b, first, boss) = one_admin_blocked();
+    repo::delete(&a, &boss, &first).expect("delete");
+
+    member(&a, &first, "next", "admin");
+
+    assert_eq!(blocks(&a), blocked(&first, "password_conflict"));
+    assert_invariants(&a);
+}
+
+/// Two admins, `first` and `boss`; each device takes admin rights from one, so the later write is held.
+fn last_admin_held(delete: bool) -> (Replica, String, String) {
+    let (a, b, shop) = two_devices();
+    let first = member(&a, &shop.user, "first", "admin");
+    tick();
+    let boss = member(&a, &shop.user, "boss", "admin");
+    a.edit_at(now_ms(), &boss, "User", &shop.user, "role", "assistant");
+    b.pull(&a);
+    tick();
+    for (replica, user, by) in [(&a, &first, &boss), (&b, &boss, &first)] {
+        if delete {
+            repo::delete(replica, user, by).expect("delete");
+        } else {
+            replica.edit_at(now_ms(), by, "User", user, "role", "assistant");
+        }
+        tick();
+    }
+    converge(&[&a, &b]);
+    // The only admin left keeps its access.
+    assert_eq!(blocks(&a), []);
+    assert_eq!(a.value::<String>("User", &boss, "role"), "admin");
+    (a, first, boss)
+}
+
+#[test]
+fn a_demotion_the_last_admin_rule_held_takes_effect_once_another_admin_can_sign_in() {
+    let (a, _, boss) = last_admin_held(false);
+
+    member(&a, &boss, "next", "admin");
+
+    assert_eq!(a.value::<String>("User", &boss, "role"), "assistant");
+    assert_invariants(&a);
+}
+
+#[test]
+fn a_delete_the_last_admin_rule_held_blocks_once_another_admin_can_sign_in() {
+    let (a, _, boss) = last_admin_held(true);
+
+    member(&a, &boss, "next", "admin");
+
+    assert_eq!(blocks(&a), blocked(&boss, "delete_held"));
+    assert_eq!(
+        try_sign_in(&a, "boss", "secret"),
+        Err(ErrorCode::SignInBlocked)
+    );
+    assert_invariants(&a);
+}
+
+// ---- only the roles the app has (spec 011, T086) ---------------------------------------------------
+
+#[test]
+fn a_role_other_than_admin_or_assistant_is_refused_and_nothing_is_saved() {
+    let (directory, connection) = migrated_database();
+    let mut first = new_user("first", "admin password");
+    first.role = Some("user".to_owned());
+    assert_eq!(
+        repo::create(&connection, first, None)
+            .expect_err("an unknown role is refused for the first user")
+            .code,
+        ErrorCode::InvalidRole
+    );
+
+    let admin =
+        repo::create(&connection, new_user("owner", "admin password"), None).expect("create admin");
+    let changes_before = change_count(&connection);
+
+    let mut other = new_user("clerk", "clerk password");
+    other.role = Some("Admin".to_owned());
+    assert_eq!(
+        repo::create(&connection, other, Some(&admin.id))
+            .expect_err("an unknown role is refused")
+            .code,
+        ErrorCode::InvalidRole
+    );
+    // Said even for the last admin: the role is wrong before anyone is demoted.
+    let update = UserUpdate {
+        role: Some("user".to_owned()),
+        ..UserUpdate::default()
+    };
+    assert_eq!(
+        repo::update(&connection, &admin.id, update, &admin.id)
+            .expect_err("an unknown role is refused on update")
+            .code,
+        ErrorCode::InvalidRole
+    );
+
+    assert_eq!(repo::count(&connection).expect("count"), 1);
+    assert_eq!(change_count(&connection), changes_before);
+    drop(connection);
+    fs::remove_dir_all(directory).expect("remove temporary database");
+}
+
+#[test]
+fn a_role_that_old_data_holds_is_kept_when_the_user_is_saved_again() {
+    let (directory, connection) = migrated_database();
+    let admin =
+        repo::create(&connection, new_user("owner", "admin password"), None).expect("create admin");
+    let seed = LoggedTransaction::begin_before_upgrade(&connection).expect("begin");
+    seed.execute(
+        "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt)
+         VALUES ('old', 'Old', 'Clerk', 'old', 'x', 'user', '2024-01-01T00:00:00.000+00:00', '2024-01-01T00:00:00.000+00:00')",
+        [],
+    )
+    .expect("an old user");
+    seed.commit().expect("commit");
+
+    let update = UserUpdate {
+        firstname: Some("Renamed".to_owned()),
+        role: Some("user".to_owned()),
+        ..UserUpdate::default()
+    };
+    let saved = repo::update(&connection, "old", update, &admin.id).expect("saved again");
+    assert_eq!(
+        (saved.firstname.as_str(), saved.role.as_str()),
+        ("Renamed", "user")
+    );
+    drop(connection);
+    fs::remove_dir_all(directory).expect("remove temporary database");
+}
+
+#[test]
+fn a_read_user_says_whether_sign_in_is_blocked() {
+    let (a, b, shop) = two_devices();
+    let user = member(&a, &shop.user, "sara", "assistant");
+    b.pull(&a);
+    tick();
+    let read = |replica: &Replica| {
+        repo::get_by_id(replica, &user)
+            .expect("read")
+            .expect("the user")
+            .sign_in_blocked
+    };
+    assert!(!read(&a));
+
+    change_password(&a, &shop.user, &user, "new on a");
+    tick();
+    change_password(&b, &shop.user, &user, "new on b");
+    a.pull(&b);
+
+    assert!(read(&a));
+    assert!(repo::get_all(&a)
+        .expect("list")
+        .iter()
+        .any(|listed| listed.id == user && listed.sign_in_blocked));
+}
+
+/// The user form relies on this to warn about a password it never reads (spec 011, T096).
+#[test]
+fn a_received_password_change_moves_the_users_updated_date() {
+    let (a, b, shop) = two_devices();
+    let user = member(&a, &shop.user, "sara", "assistant");
+    b.pull(&a);
+    tick();
+    let updated_at = |replica: &Replica| {
+        repo::get_by_id(replica, &user)
+            .expect("read")
+            .expect("the user")
+            .updated_at
+    };
+    let before = updated_at(&b);
+
+    change_password(&a, &shop.user, &user, "new password");
+    b.pull(&a);
+
+    assert_ne!(updated_at(&b), before);
+    assert_eq!(updated_at(&b), updated_at(&a));
 }

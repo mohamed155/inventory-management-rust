@@ -1,11 +1,14 @@
 //! Writes stock movements (spec 010, FR-010 to FR-015, research R1, R2, R10).
 
+use std::collections::HashMap;
+
 use rusqlite::{params, OptionalExtension, Transaction};
 use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode};
 use crate::ledger::{reference_text, Actor, MovementType};
-use crate::sync::format::Movement;
+use crate::sync::format::{Change, Movement, Operation};
+use crate::sync::transaction::cancel_shortage;
 use crate::time;
 
 /// Longest stored note, in characters (data-model.md `StockMovement.note`).
@@ -62,11 +65,16 @@ pub fn record_movement(
         MovementLink::Purchase(id) => (None, Some(id)),
     };
     let note = trimmed_note(note);
+    let id = Uuid::new_v4().to_string();
+    if change > 0 {
+        // Stock that never left, because the batch ran short, does not come back.
+        cancel_shortage(transaction, &id, batch_id, sale_id, purchase_id, change)?;
+    }
 
     transaction.execute(
         "INSERT INTO StockMovement (id, batchId, change, type, createdAt, userId, userName, note, saleId, purchaseId, reference, beforeUpgrade) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, 0)",
         params![
-            Uuid::new_v4().to_string(),
+            id,
             batch_id,
             change,
             movement_type.as_str(),
@@ -149,7 +157,9 @@ fn link_reference(
     }
 }
 
-/// The movements of one batch, newest first, each with the quantity after it (contracts/ipc-commands.md).
+/// The movements of one batch, newest first, each with what it applied and the quantity after it
+/// (contracts/ipc-commands.md). Held movements are left out (spec 011, research R6). The order is the one
+/// the quantity is computed in, so a cause comes before its effect whatever the device clocks said.
 /// A sale or purchase link is kept only while that sale or purchase exists; the reference stays.
 pub fn batch_history(
     connection: &rusqlite::Connection,
@@ -160,7 +170,6 @@ pub fn batch_history(
         String,
         String,
         i32,
-        i32,
         Option<String>,
         Option<String>,
         Option<String>,
@@ -169,20 +178,18 @@ pub fn batch_history(
         bool,
     );
     let mut statement = connection.prepare(
-        "SELECT id, createdAt, type, change, resulting, userName, note, saleId, purchaseId, reference, beforeUpgrade FROM (
-            SELECT m.rowid AS rid, m.id, m.createdAt, m.type, m.change,
-                   SUM(m.change) OVER (ORDER BY m.createdAt, m.rowid) AS resulting,
-                   m.userName, m.note,
-                   CASE WHEN s.id IS NOT NULL THEN m.saleId END AS saleId,
-                   CASE WHEN p.id IS NOT NULL THEN m.purchaseId END AS purchaseId,
-                   m.reference, m.beforeUpgrade
-            FROM StockMovement m
-            LEFT JOIN Sale s ON s.id = m.saleId
-            LEFT JOIN Purchase p ON p.id = m.purchaseId
-            WHERE m.batchId = ?1
-         ) ORDER BY createdAt DESC, rid DESC",
+        "SELECT m.id, m.createdAt, m.type, COALESCE(a.applied, m.change), m.userName, m.note,
+                CASE WHEN s.id IS NOT NULL THEN m.saleId END,
+                CASE WHEN p.id IS NOT NULL THEN m.purchaseId END,
+                m.reference, m.beforeUpgrade
+         FROM StockMovement m
+         LEFT JOIN Sale s ON s.id = m.saleId
+         LEFT JOIN Purchase p ON p.id = m.purchaseId
+         LEFT JOIN AppliedAmount a ON a.recordId = m.id
+         WHERE m.batchId = ?1 AND a.held IS NOT 1
+         ORDER BY m.createdAt, m.rowid",
     )?;
-    let rows = statement
+    let mut rows = statement
         .query_map([batch_id], |row| {
             Ok((
                 row.get(0)?,
@@ -195,41 +202,98 @@ pub fn batch_history(
                 row.get(7)?,
                 row.get(8)?,
                 row.get(9)?,
-                row.get(10)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<Raw>>>()?;
-    rows.into_iter()
-        .map(
-            |(
-                id,
-                created_at,
-                kind,
-                change,
-                resulting,
-                user_name,
-                note,
-                sale_id,
-                purchase_id,
-                reference,
-                before_upgrade,
-            )| {
-                Ok(crate::ledger::BatchMovement {
-                    id,
-                    created_at,
-                    movement_type: crate::ledger::parse_stored(&kind)?,
-                    change,
-                    resulting_quantity: resulting,
-                    user_name,
-                    note,
-                    sale_id,
-                    purchase_id,
-                    reference,
-                    before_upgrade,
-                })
-            },
-        )
-        .collect()
+    let order = agreed_order(connection, batch_id)?;
+    // Stable: movements the log gives no place, the starting ones, stay first and in their own order.
+    rows.sort_by_key(|row| order.get(&row.0));
+
+    let mut quantity = 0;
+    let mut history = Vec::with_capacity(rows.len());
+    for (
+        id,
+        created_at,
+        kind,
+        change,
+        user_name,
+        note,
+        sale_id,
+        purchase_id,
+        reference,
+        before_upgrade,
+    ) in rows
+    {
+        quantity += change;
+        history.push(crate::ledger::BatchMovement {
+            id,
+            created_at,
+            movement_type: crate::ledger::parse_stored(&kind)?,
+            change,
+            resulting_quantity: quantity,
+            user_name,
+            note,
+            sale_id,
+            purchase_id,
+            reference,
+            before_upgrade,
+        });
+    }
+    history.reverse();
+    Ok(history)
+}
+
+/// The place of a movement in the agreed order: its change's clock and device, then its place in it.
+type Place = (i64, i64, String, usize);
+
+/// The places of the movements that the applied changes touching `batch_id` hold. Starting changes are
+/// left out: what they hold comes before every other movement, in the order it was recorded.
+fn agreed_order(
+    connection: &rusqlite::Connection,
+    batch_id: &str,
+) -> Result<HashMap<String, Place>, AppError> {
+    let mut statement = connection.prepare(
+        "SELECT c.payload, c.clockMs, c.counter, d.deviceId FROM \"Change\" c
+         JOIN Device d ON d.localId = c.device
+         WHERE c.status = 'ready' AND (c.device, c.seq) IN
+             (SELECT device, seq FROM ChangeTouch WHERE recordType = 'ProductBatch' AND recordId = ?1)
+         ORDER BY c.clockMs, c.counter, d.deviceId",
+    )?;
+    let mut rows = statement.query([batch_id])?;
+    let unreadable = |_| AppError::internal("a stored change cannot be read");
+    let mut places = HashMap::new();
+    while let Some(row) = rows.next()? {
+        let payload: Vec<u8> = row.get(0)?;
+        let change = Change::from_stored(&payload).map_err(unreadable)?;
+        if change.envelope.start {
+            continue;
+        }
+        let (clock, counter, device): (i64, i64, String) = (row.get(1)?, row.get(2)?, row.get(3)?);
+        let mut ids = Vec::new();
+        movement_ids(change.operations().map_err(unreadable)?, &mut ids);
+        for (index, id) in ids.into_iter().enumerate() {
+            places
+                .entry(id)
+                .or_insert_with(|| (clock, counter, device.clone(), index));
+        }
+    }
+    Ok(places)
+}
+
+/// The IDs of the movements `operations` record, in the order they apply.
+fn movement_ids(operations: Vec<Operation>, ids: &mut Vec<String>) {
+    for operation in operations {
+        match operation {
+            Operation::Items(items) => ids.extend(items.movements.into_iter().map(|m| m.id)),
+            Operation::Delete(delete) => ids.extend(delete.movements.into_iter().map(|m| m.id)),
+            Operation::Baseline(baseline) => {
+                ids.extend(baseline.movements.into_iter().map(|m| m.id))
+            }
+            Operation::Movement(movement) => ids.push(movement.id),
+            Operation::Resolve(resolve) => movement_ids(resolve.ops, ids),
+            Operation::Create { .. } | Operation::Set { .. } | Operation::Payment(_) => {}
+        }
+    }
 }
 
 #[cfg(test)]
@@ -255,6 +319,7 @@ mod tests {
             .execute_batch(
                 "CREATE TABLE ProductBatch (id TEXT PRIMARY KEY, productId TEXT NOT NULL, quantity INTEGER NOT NULL);
                  CREATE TABLE StockMovement (id TEXT PRIMARY KEY, batchId TEXT NOT NULL, change INTEGER NOT NULL, type TEXT NOT NULL, createdAt TEXT NOT NULL, userId TEXT, userName TEXT, note TEXT, saleId TEXT, purchaseId TEXT, reference TEXT, beforeUpgrade INTEGER NOT NULL DEFAULT 0);
+                 CREATE TABLE AppliedAmount (recordId TEXT PRIMARY KEY, applied INTEGER NOT NULL, held INTEGER NOT NULL);
                  CREATE TABLE Customer (id TEXT PRIMARY KEY, firstname TEXT NOT NULL, lastname TEXT NOT NULL);
                  CREATE TABLE Sale (id TEXT PRIMARY KEY, customerId TEXT NOT NULL, date TEXT NOT NULL);
                  CREATE TABLE Provider (id TEXT PRIMARY KEY, name TEXT NOT NULL);

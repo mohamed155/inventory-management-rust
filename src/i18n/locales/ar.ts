@@ -377,14 +377,23 @@ export default {
     'لا يمكن أن يكون المبلغ المدفوع أكبر من الإجمالي',
   'The paid amount cannot be less than 0':
     'لا يمكن أن يكون المبلغ المدفوع أقل من 0',
+  'The price cannot be less than 0': 'لا يمكن أن يكون السعر أقل من 0',
   'Enter an amount above 0, no more than the amount remaining, with at most 2 decimal places':
     'أدخل مبلغًا أكبر من 0 ولا يتجاوز المبلغ المتبقي، وبحد أقصى منزلتين عشريتين',
   'This issue must be fixed by a correction. It cannot be acknowledged':
     'يجب معالجة هذه المشكلة بتصحيح السجل. لا يمكن الإقرار بها',
+  'Choose a role: admin or assistant':
+    'اختر دورًا: مدير أو مساعد',
   "This account can't sign in right now. Ask an admin for help.":
     'لا يمكن تسجيل الدخول بهذا الحساب الآن. اطلب المساعدة من المسؤول.',
   'This change is too large to save. Make it in smaller steps.':
     'هذا التعديل أكبر من أن يُحفظ. قم به على خطوات أصغر.',
+  'These changes belong to a different shop.':
+    'هذه التغييرات تخص متجرًا آخر.',
+  'This set of changes is too large.':
+    'مجموعة التغييرات هذه كبيرة جدًا.',
+  'This set of changes is damaged or not supported.':
+    'مجموعة التغييرات هذه تالفة أو غير مدعومة.',
   'Correction note (optional)': 'ملاحظة التصحيح (اختياري)',
   'Note must be 500 characters or fewer': 'يجب ألا تزيد الملاحظة عن 500 حرف',
   'Batch History': 'سجل الدفعة',
@@ -421,5 +430,11 @@ export default {
   'Open record': 'فتح السجل',
   History: 'السجل',
   Payments: 'الدفعات',
+  'This record changed while you were editing it. Check the values before saving.':
+    'تغير هذا السجل أثناء تعديلك له. راجع القيم قبل الحفظ.',
+  'This record changed while you were editing it. Save anyway?':
+    'تغير هذا السجل أثناء تعديلك له. هل تريد الحفظ على أي حال؟',
+  'This record was deleted and cannot be saved.':
+    'تم حذف هذا السجل ولا يمكن حفظه.',
   'Inventory Management System': 'نظام إدارة المخزون',
 };

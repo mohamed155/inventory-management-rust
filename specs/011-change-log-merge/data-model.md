@@ -40,6 +40,8 @@ rows are read only when checking an inventory's delete.
 
 **AppliedAmount**: `recordId PK` (movement or payment), `applied INTEGER`, `held INTEGER`. A row exists only when the
 applied amount differs from the full one. `0 ≤ |applied| ≤ |full|`, same sign.
+`held` is 1 for a row of a held branch or a repeated delete (applied 0, hidden from history), else 0. It is not a
+unit count: a row only partly applied for lack of stock has `held` 0.
 
 **FieldHead**: `recordId`, `field`, `device`, `seq`. The applied write of a field changed since creation; absent means
 the creating change. A cache used to fill `replaces`; rebuildable.
@@ -97,7 +99,8 @@ prices therefore get a `field` conflict on its price. Both purchases apply in fu
 | `stock_movement_apply` | uses `AppliedAmount`; silent in mode `apply` |
 | `payment_apply_sale`, `payment_apply_purchase` | sum applied amounts + `PaidRemainder`; silent in mode `apply` |
 | `product_batch_not_negative_insert` | exempts a matching negative baseline in mode `apply` |
-| `product_batch_not_negative_update`, `*_no_update`, `*_in_use` | kept |
+| `product_batch_not_negative_update` | exempts, in mode `apply`, a batch with a negative baseline whose new value is not below it |
+| `*_no_update`, `*_in_use` | kept |
 | `stock_movement_no_delete`, `payment_no_delete` | kept (they already allow a delete with the parent) |
 | `change_no_delete`, `change_no_update` (all but `status`) | new |
 
@@ -118,3 +121,15 @@ prices therefore get a `field` conflict on its price. Both purchases apply in fu
 
 **Conflict**: `open` → `resolved` → `needs_review` when a recomputation shows it no longer exists. An open conflict that no
 longer exists is removed and leaves a local note. An unseen branch arriving after a resolution makes it `open` again.
+
+## Storage notes added during implementation
+
+- `Change.payload` is stored zlib-compressed. Exchange, the reused-ID comparison and the size limits use the
+  uncompressed bytes. Decompression is capped at 64 MiB.
+- `Change.resolves` marks a change holding a resolution (partial index `Change_resolves_idx`).
+- Indexes: `Conflict(scopeId)`, `ConflictPart(recordId)`, and waiting changes.
+- A change left out because it reuses an ID is marked in `ChangeTouch` with `recordType` `Ignored`; the diagnostic
+  is `rejected: a reused id`.
+- Upgrade: a row with a missing reference, directly or through another such row, gets no starting change and stays
+  only in its own database. The counts go to `SyncDiagnostic` and the log.
+

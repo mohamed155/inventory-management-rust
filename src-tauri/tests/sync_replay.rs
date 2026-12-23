@@ -24,6 +24,7 @@ use inventory_management::sales::{
 };
 use inventory_management::startup::migrate;
 use inventory_management::sync::actor::acting_user;
+use inventory_management::sync::format::{compress, stored_bytes};
 use inventory_management::sync::replay::rebuild_all;
 use inventory_management::sync::transaction::LoggedTransaction;
 use rusqlite::types::Value;
@@ -267,8 +268,8 @@ fn used_database() -> Database {
         )
     })
     .unwrap();
-    inventories::update(&connection, "default", "Central", "owner").unwrap();
-    let spare = inventories::create(&connection, "Spare", "owner")
+    inventories::update(&connection, "default", Some("Central"), None, "owner").unwrap();
+    let spare = inventories::create(&connection, "Spare", None, "owner")
         .unwrap()
         .id;
     let customer_input = |name: &str, phone: Option<&str>| CustomerInput {
@@ -297,7 +298,12 @@ fn used_database() -> Database {
     products::create(
         &connection,
         "default",
-        &batch_input("prod-rice", "batch-a", 10, "owner"),
+        &batch_input(
+            "prod-rice",
+            "ba7c0000-0000-4000-8000-000000000001",
+            10,
+            "owner",
+        ),
     )
     .unwrap();
 
@@ -372,17 +378,27 @@ fn used_database() -> Database {
     // A stock correction, a deleted batch and an inventory deleted with everything in it.
     products::update(
         &connection,
-        "batch-a",
-        &batch_input("prod-rice", "batch-a", 20, "owner"),
+        "ba7c0000-0000-4000-8000-000000000001",
+        &batch_input(
+            "prod-rice",
+            "ba7c0000-0000-4000-8000-000000000001",
+            20,
+            "owner",
+        ),
     )
     .unwrap();
     products::create(
         &connection,
         "default",
-        &batch_input("prod-rice", "batch-b", 1, "owner"),
+        &batch_input(
+            "prod-rice",
+            "ba7c0000-0000-4000-8000-000000000002",
+            1,
+            "owner",
+        ),
     )
     .unwrap();
-    products::delete(&connection, "batch-b", "owner").unwrap();
+    products::delete(&connection, "ba7c0000-0000-4000-8000-000000000002", "owner").unwrap();
     common::seed_dashboard_product(&connection, "prod-salt", "Salt", &spare, 1.0).unwrap();
     let other = customers::create(&connection, &spare, &customer_input("Omar", None), "owner")
         .unwrap()
@@ -391,7 +407,12 @@ fn used_database() -> Database {
     products::create(
         &connection,
         &spare,
-        &batch_input("prod-salt", "batch-s", 3, "owner"),
+        &batch_input(
+            "prod-salt",
+            "ba7c0000-0000-4000-8000-000000000006",
+            3,
+            "owner",
+        ),
     )
     .unwrap();
     sale_write::create(
@@ -427,19 +448,19 @@ INSERT INTO Customer (id, firstname, lastname, phone, address, inventoryId, crea
 INSERT INTO Product (id, name, description, unitPrice, inventoryId, createdAt, updatedAt) VALUES
     ('prod-rice', 'Rice', NULL, 1.5, 'inv-1', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
 INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES
-    ('batch-many', 'prod-rice', NULL, NULL, 2, '2026-01-02T03:04:05.000+00:00'),
-    ('batch-neg', 'prod-rice', NULL, NULL, -2, '2026-01-02T03:04:05.000+00:00');
+    ('ba7c0000-0000-4000-8000-000000000004', 'prod-rice', NULL, NULL, 2, '2026-01-02T03:04:05.000+00:00'),
+    ('ba7c0000-0000-4000-8000-000000000005', 'prod-rice', NULL, NULL, -2, '2026-01-02T03:04:05.000+00:00');
 INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, date, payDueDate, discount, createdAt, updatedAt) VALUES
     ('sale-sub', 'user-ada', 'cust-ali', 'inv-1', 33.333, '2026-06-09T21:00:00.000+00:00', '2026-06-09T21:00:00.000+00:00', 0, '2026-06-09T21:00:00.000+00:00', '2026-06-09T21:00:00.000+00:00');
 INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES
-    ('sale-sub-item', 'sale-sub', 'prod-rice', 'batch-many', 1, 43.333);
+    ('sale-sub-item', 'sale-sub', 'prod-rice', 'ba7c0000-0000-4000-8000-000000000004', 1, 43.333);
 ";
 
 /// Written after spec 010: 1,200 corrections that add up to nothing, more than one change holds.
 const MANY_MOVEMENTS: &str = "
 WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 1200)
 INSERT INTO StockMovement (id, batchId, change, type, createdAt, userId, userName, note, saleId, purchaseId, reference, beforeUpgrade)
-SELECT printf('many-%05d', i), 'batch-many', CASE WHEN i % 2 = 1 THEN 1 ELSE -1 END, 'stock_correction',
+SELECT printf('many-%05d', i), 'ba7c0000-0000-4000-8000-000000000004', CASE WHEN i % 2 = 1 THEN 1 ELSE -1 END, 'stock_correction',
        '2026-07-01T00:00:00.000+00:00', 'user-ada', 'ada', NULL, NULL, NULL, NULL, 0 FROM n;
 ";
 
@@ -508,12 +529,12 @@ fn an_upgraded_database_is_rebuilt_from_its_starting_changes() {
     // Its two parts of the baseline count the starting stock once.
     let many: i64 = scalar(
         &rebuilt,
-        "SELECT quantity FROM ProductBatch WHERE id = 'batch-many'",
+        "SELECT quantity FROM ProductBatch WHERE id = 'ba7c0000-0000-4000-8000-000000000004'",
     );
     assert_eq!(many, 2);
     let negative: i64 = scalar(
         &rebuilt,
-        "SELECT quantity FROM ProductBatch WHERE id = 'batch-neg'",
+        "SELECT quantity FROM ProductBatch WHERE id = 'ba7c0000-0000-4000-8000-000000000005'",
     );
     assert_eq!(negative, -2);
     let paid: f64 = scalar(
@@ -561,7 +582,7 @@ fn changes_made_after_the_upgrade_are_rebuilt_on_top_of_the_starting_ones() {
         record_movement(
             transaction,
             &actor,
-            "batch-neg",
+            "ba7c0000-0000-4000-8000-000000000005",
             1,
             MovementType::StockCorrection,
             None,
@@ -606,10 +627,20 @@ fn a_log_that_cannot_be_applied_leaves_the_database_unchanged() {
     copy_rows(&source, &target, "Device");
     copy_rows(&source, &target, "Change");
     // Without the change that created the second inventory's contents, later ones name unknown records.
-    let dropped: i64 = scalar(
-        &target,
-        "SELECT MIN(id) FROM \"Change\" WHERE CAST(payload AS TEXT) LIKE '%\"name\":\"Spare\"%'",
-    );
+    let stored: Vec<(i64, Vec<u8>)> = target
+        .prepare("SELECT id, payload FROM \"Change\" ORDER BY id")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    let (dropped, _) = stored
+        .iter()
+        .find(|(_, payload)| {
+            String::from_utf8_lossy(&stored_bytes(payload).unwrap()).contains(r#""name":"Spare""#)
+        })
+        .unwrap();
+    let dropped = *dropped;
     target
         .execute_batch("DROP TRIGGER change_no_delete;")
         .unwrap();
@@ -652,9 +683,9 @@ fn store_set(
         .unwrap();
     connection
         .execute(
-            "INSERT INTO \"Change\" (device, seq, clockMs, counter, formatVersion, appVersion, recordedAt, payload, status)
-             SELECT localId, ?2, ?3, 0, 1, '3.0.0', ?4, ?5, ?6 FROM Device WHERE deviceId = ?1",
-            params![device, seq, clock_ms, DATE, payload.to_string().into_bytes(), status],
+            "INSERT INTO \"Change\" (device, seq, clockMs, counter, formatVersion, appVersion, recordedAt, resolves, payload, status)
+             SELECT localId, ?2, ?3, 0, 1, '3.0.0', ?4, 0, ?5, ?6 FROM Device WHERE deviceId = ?1",
+            params![device, seq, clock_ms, DATE, compress(payload.to_string().as_bytes()).unwrap(), status],
         )
         .unwrap();
 }
@@ -696,7 +727,8 @@ fn ready_changes_apply_in_agreed_order_and_others_do_not() {
             |row| Ok((row.get(0)?, row.get(1)?)),
         )
         .unwrap();
-    assert_eq!(inventory, ("later".to_owned(), "USD".to_owned()));
+    // Neither side of each pair had seen the other, so the earlier one applies (research R5).
+    assert_eq!(inventory, ("earlier".to_owned(), "SAR".to_owned()));
     let heads = connection
         .prepare(
             "SELECT h.field, d.deviceId, h.seq FROM FieldHead h JOIN Device d ON d.localId = h.device
@@ -716,8 +748,8 @@ fn ready_changes_apply_in_agreed_order_and_others_do_not() {
     assert_eq!(
         heads,
         [
-            ("currency".to_owned(), DEVICE_B.to_owned(), 2),
-            ("name".to_owned(), DEVICE_B.to_owned(), 1),
+            ("currency".to_owned(), DEVICE_A.to_owned(), 2),
+            ("name".to_owned(), DEVICE_A.to_owned(), 1),
         ]
     );
 }

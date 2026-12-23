@@ -461,6 +461,9 @@ fn create_in_transaction(
                 .as_deref()
                 .filter(|name| !name.is_empty())
                 .ok_or_else(|| AppError::new(ErrorCode::Internal))?;
+            if input.unit_price.is_some_and(|price| price < 0.0) {
+                return Err(AppError::new(ErrorCode::PriceBelowZero));
+            }
             let product_id = uuid::Uuid::new_v4().to_string();
             let result = transaction.execute(
                 "INSERT INTO Product (id, name, description, unitPrice, isExpirable, inventoryId, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
@@ -590,12 +593,26 @@ fn update_in_transaction(
     if flagged {
         require_admin(actor)?;
     }
+    // A negative price from old data may stay, but no save writes a new one.
+    let price = input.unit_price.unwrap_or(0.0);
+    if price < 0.0 {
+        let stored: Option<f64> = transaction
+            .query_row(
+                "SELECT unitPrice FROM Product WHERE id = ?1",
+                [product_id],
+                |row| row.get(0),
+            )
+            .optional()?;
+        if stored.is_some_and(|stored| stored != price) {
+            return Err(AppError::new(ErrorCode::PriceBelowZero));
+        }
+    }
     let product_changed = transaction.execute(
         "UPDATE Product SET name = COALESCE(?1, name), description = ?2, unitPrice = ?3, isExpirable = COALESCE(?4, isExpirable), updatedAt = ?5 WHERE id = ?6",
         params![
             input.name,
             input.description,
-            input.unit_price.unwrap_or(0.0),
+            price,
             input.is_expirable,
             now,
             product_id

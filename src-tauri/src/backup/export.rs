@@ -6,6 +6,7 @@ use rusqlite::Connection;
 
 use super::format::{self, BackupManifest, KdfParams};
 use crate::error::{AppError, ErrorCode};
+use crate::sync::identity;
 
 fn table_names(connection: &Connection) -> Result<Vec<String>, AppError> {
     let mut statement = connection.prepare(
@@ -119,6 +120,13 @@ pub fn export_to_with_kdf(
     format::validate_password(backup_password)?;
     let snapshot_path = temp_sibling(out_path, "snapshot")?;
     let result = (|| {
+        // A backup offers this device's changes elsewhere (spec 011, research R11).
+        if let Some(directory) = connection
+            .path()
+            .and_then(|database| Path::new(database).parent())
+        {
+            identity::record_outside(connection, directory)?;
+        }
         connection.execute("VACUUM INTO ?1", [snapshot_path.to_string_lossy().as_ref()])?;
         let manifest = prepare_snapshot(&snapshot_path, app_version)?;
         let snapshot =
@@ -132,4 +140,63 @@ pub fn export_to_with_kdf(
         let _ = fs::remove_file(out_path);
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use rusqlite::TransactionBehavior;
+
+    use super::*;
+    use crate::startup::migrate;
+
+    /// Spec 011 research R11: a backup carries the changes elsewhere, so what was offered is recorded
+    /// outside the database first.
+    #[test]
+    fn an_export_records_the_device_id_and_last_seq_beside_the_database() {
+        let directory =
+            std::env::temp_dir().join(format!("export-record-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&directory).unwrap();
+        let connection = Connection::open(directory.join("app.db")).unwrap();
+        for (_, migration) in migrate::MIGRATIONS {
+            connection.execute_batch(migration).unwrap();
+        }
+        let transaction =
+            rusqlite::Transaction::new_unchecked(&connection, TransactionBehavior::Immediate)
+                .unwrap();
+        identity::ensure_this_device(&transaction).unwrap();
+        identity::allocate_seq(&transaction).unwrap();
+        transaction.commit().unwrap();
+        let record = directory.join("device.json");
+        assert!(!record.exists());
+
+        export_to_with_kdf(
+            &connection,
+            &directory.join("backup.imsbackup"),
+            "long enough password",
+            "test",
+            KdfParams {
+                memory_kib: 8,
+                iterations: 1,
+                parallelism: 1,
+            },
+        )
+        .unwrap();
+
+        let written: serde_json::Value =
+            serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+        let text = written.to_string();
+        let (id, seq): (String, i64) = connection
+            .query_row(
+                "SELECT d.deviceId, s.lastSeq FROM DeviceSelf s JOIN Device d ON d.localId = s.device",
+                [],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .unwrap();
+        assert!(seq >= 1);
+        assert!(text.contains(&id), "{text}");
+        assert!(written.as_object().unwrap().values().any(|v| v == seq));
+
+        drop(connection);
+        fs::remove_dir_all(directory).unwrap();
+    }
 }

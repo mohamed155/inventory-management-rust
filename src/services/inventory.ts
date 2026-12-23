@@ -1,5 +1,6 @@
 import { backend } from '@/lib/backend.ts';
 import { unwrap } from '@/lib/ipc.ts';
+import type { CurrencyCode } from '@/store/settings.store.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 import { hydrateDates } from '@/util/hydrate-dates.ts';
 
@@ -18,11 +19,14 @@ export const getInventoryById = (id: string) =>
 export const getInventoriesCount = () =>
   backend.getInventoriesCount().then(unwrap);
 
-export const createInventory = (name: string) =>
-  backend.createInventory(name, currentUserId()).then(unwrap).then(hydrateDates);
+export const createInventory = (name: string, currency: CurrencyCode | null = null) =>
+  backend.createInventory(name, currency, currentUserId()).then(unwrap).then(hydrateDates);
 
 export const updateInventory = (id: string, name: string) =>
-  backend.updateInventory(id, name, currentUserId()).then(unwrap).then(hydrateDates);
+  backend.updateInventory(id, name, null, currentUserId()).then(unwrap).then(hydrateDates);
+
+export const updateInventoryCurrency = (id: string, currency: CurrencyCode) =>
+  backend.updateInventory(id, null, currency, currentUserId()).then(unwrap).then(hydrateDates);
 
 export const deleteInventory = (id: string) =>
   backend.deleteInventory(id, currentUserId()).then(unwrap);

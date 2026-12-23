@@ -2014,6 +2014,7 @@ dependencies = [
  "bcrypt",
  "chacha20poly1305",
  "chrono",
+ "flate2",
  "proptest",
  "rusqlite",
  "sentry",

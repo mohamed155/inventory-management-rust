@@ -62,6 +62,16 @@ cargo run --manifest-path src-tauri/Cargo.toml --features sync-testing --example
 3. Exchange again. Expect 0 applied changes.
 4. Upgrade two copies of one old database separately and exchange. Expect `DATASET_MISMATCH` and no change.
 
+**Recorded 2026-12-23** (Mac):
+
+- Step 4 with the tool, on two copies of the `electron-sales.db` fixture: `DatasetMismatch`, and both files have the
+  same contents before and after the refused exchange. With two missing files the tool makes two new installs and
+  applies 0 changes.
+- Steps 1–3 were run as `tests/sync_quickstart.rs`, with the app's own save functions and the same library calls as
+  the tool: batch 0, two sales, one shortage of 3 with the same conflict ID, and 0 applied on the second exchange.
+- **Not checked by a person:** selling through the app's screens, signing in on the second database with a user that
+  arrived, what the screens show afterwards, and step 4 on copies of a real old database.
+
 ## 4. Upgrade of real databases
 
 ```sh
@@ -93,10 +103,27 @@ phone, restore each one from a backup. Both files stay outside the repository.
 | Phone model and Android version | mid-range (R13) | | |
 | 10,000 received changes on the phone | < 30 s, screen stays usable | n/a | |
 | Longest single change set on the phone | ≤ 1 s | n/a | |
-| Log size, typical year | ≤ 80 MB | n/a | |
+| Log size, typical year | ≤ 80 MB | n/a | 51.6 MB (Mac, 2026-12-23; 48.8 MB after VACUUM; payloads stored compressed) |
 | Upgrade time and file size, real database, Windows and phone | reported | | |
 | Save a sale / a purchase, Windows | reported (SC-008) | | |
 | Save a sale / a purchase, phone | reported (SC-008) | | |
 | Lists, dashboard, reports, Windows and phone | reported (SC-008) | | |
 
 **Decision before release** (Principle VIII, made by the user): not noticeably slower? Yes / No. Date:
+
+## 6. For the pull request: IPC and migration changes
+
+**IPC**
+
+- Every command that writes users, inventories, customers or providers now also takes `userId`.
+- `create_inventory` and `update_inventory` take `currency`; `Inventory` has `currency`.
+- New command `adopt_device_currency`. New event `data-changed` (`DataChanged`), sent only from `sync-testing` code.
+- New error codes: `SIGN_IN_BLOCKED`, `CHANGE_TOO_LARGE`, `DATASET_MISMATCH`, `SET_TOO_LARGE`, `SET_MALFORMED`.
+- No command lists, sends, receives, merges or resolves anything (FR-080).
+
+**Database**
+
+- One new migration, `20261222000000_change_log`: the sync tables, `Inventory.currency`, capture and protection
+  triggers, and replaced stock and payment triggers. A Rust step then records existing data as starting changes.
+- A development database that ran an earlier form of this migration must be recreated.
+- A later migration that writes business rows must set sync mode `apply`.

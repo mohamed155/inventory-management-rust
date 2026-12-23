@@ -65,8 +65,8 @@ describe('inventory service', () => {
     const service = await import('../../../src/services/inventory.ts');
     const created = await service.createInventory('Main');
     const updated = await service.updateInventory('inventory-1', 'Main');
-    expect(mock.createInventory).toHaveBeenCalledWith('Main', 'user-1');
-    expect(mock.updateInventory).toHaveBeenCalledWith('inventory-1', 'Main', 'user-1');
+    expect(mock.createInventory).toHaveBeenCalledWith('Main', null, 'user-1');
+    expect(mock.updateInventory).toHaveBeenCalledWith('inventory-1', 'Main', null, 'user-1');
     expectDates(created);
     expectDates(updated);
   });

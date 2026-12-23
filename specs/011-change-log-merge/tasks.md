@@ -113,13 +113,13 @@ the log alone.
 
 **Independent test**: three databases with offline work, exchanged in every order, end identical.
 
-- [ ] T036 [P] [US2] Write `src-tauri/tests/sync_merge.rs` with a small multi-database harness in `src-tauri/tests/common/sync.rs`: story 2 scenarios 1–7, relaying, wrong clocks, interruption between and inside sets, dataset refusal with both files unchanged, a new install joining, two new installs merging, and the quickstart §2 case of a waiting change. Its sales never exceed the stock; shortages are tested in US3
-- [ ] T037 [P] [US2] Write `src-tauri/tests/sync_properties.rs`: proptest over 3–5 databases with random operations, delivery order, repeats, splits and interruptions, checking everything listed in R15. Start with customers and products only; later tasks add operations
-- [ ] T038 [US2] Implement set parsing, the three whole-set refusals and readiness in `src-tauri/src/sync/receive.rs`, one transaction per set. Check waiting for an update before missing references, by the rule of R3 that uses only `seen`, the device's own earlier changes, `unapplied` and `touches` (data-model.md `Change.status`)
-- [ ] T039 [US2] Implement registers in `src-tauri/src/sync/replay/registers.rs`: branches from `replaces`, equal values joined, latest value of the applied branch, `updatedAt` latest wins (R5)
-- [ ] T040 [US2] Implement deletes in `src-tauri/src/sync/replay/deletes.rs`: held when an unseen change touches the record or its contents, equal deletes counted once (only the earliest one returns stock), and the closure that repeats until stable (R4)
-- [ ] T041 [US2] Implement affected-record selection in `src-tauri/src/sync/replay/mod.rs`, reading inventory `child` touches only for an inventory's delete, and prove incremental = `rebuild_all` in `src-tauri/tests/sync_properties.rs`
-- [ ] T042 [US2] Rebuild an empty database from each upgraded fixture's log in `src-tauri/tests/sync_upgrade.rs` with 0 differences, and add the same check to `src-tauri/tests/upgrade_real.rs` (SC-007). Include a batch with a negative baseline (R6)
+- [X] T036 [P] [US2] Write `src-tauri/tests/sync_merge.rs` with a small multi-database harness in `src-tauri/tests/common/sync.rs`: story 2 scenarios 1–7, relaying, wrong clocks, interruption between and inside sets, dataset refusal with both files unchanged, a new install joining, two new installs merging, and the quickstart §2 case of a waiting change. Its sales never exceed the stock; shortages are tested in US3
+- [X] T037 [P] [US2] Write `src-tauri/tests/sync_properties.rs`: proptest over 3–5 databases with random operations, delivery order, repeats, splits and interruptions, checking everything listed in R15. Start with customers and products only; later tasks add operations
+- [X] T038 [US2] Implement set parsing, the three whole-set refusals and readiness in `src-tauri/src/sync/receive.rs`, one transaction per set. Check waiting for an update before missing references, by the rule of R3 that uses only `seen`, the device's own earlier changes, `unapplied` and `touches` (data-model.md `Change.status`)
+- [X] T039 [US2] Implement registers in `src-tauri/src/sync/replay/registers.rs`: branches from `replaces`, equal values joined, latest value of the applied branch, `updatedAt` latest wins (R5)
+- [X] T040 [US2] Implement deletes in `src-tauri/src/sync/replay/deletes.rs`: held when an unseen change touches the record or its contents, equal deletes counted once (only the earliest one returns stock), and the closure that repeats until stable (R4)
+- [X] T041 [US2] Implement affected-record selection in `src-tauri/src/sync/replay/mod.rs`, reading inventory `child` touches only for an inventory's delete, and prove incremental = `rebuild_all` in `src-tauri/tests/sync_properties.rs`
+- [X] T042 [US2] Rebuild an empty database from each upgraded fixture's log in `src-tauri/tests/sync_upgrade.rs` with 0 differences, and add the same check to `src-tauri/tests/upgrade_real.rs` (SC-007). Include a batch with a negative baseline (R6)
 
 **Checkpoint**: names, prices, contacts, deletes and starting data converge.
 
@@ -132,13 +132,13 @@ the log alone.
 **Independent test**: sell the same last units on two databases, merge, and compare stock, sales and the
 shortage.
 
-- [ ] T043 [P] [US3] Write `src-tauri/tests/sync_stock.rs`: story 3 scenarios 1–6, a purchase deleted elsewhere after its stock was sold, one sale deleted on two devices, partly short sale edited and deleted locally, a negative baseline, and correction chains (7 → 5 → 4 must give 4)
-- [ ] T044 [US3] Implement the item unit in `src-tauri/src/sync/replay/registers.rs`: lines take the latest version of the applied branch, all its movements and correction payments count, and none of a held branch do (R5)
-- [ ] T045 [US3] Extend `src-tauri/src/sync/replay/stock.rs`: clamping at 0, shortage per source, returns cancelling the shortage first; write data-model.md `AppliedAmount.applied` and `AppliedAmount.held`, and shortage `Conflict.units`
-- [ ] T046 [US3] Use applied amounts in `src-tauri/src/ledger/check.rs` and `src-tauri/src/ledger/movements.rs` (local returns of a partly short sale write `AppliedAmount` before the movement; `batch_history` hides held rows and sums applied amounts). Update `src-tauri/tests/startup_check.rs` and `stock_movements.rs`
-- [ ] T047 [US3] Extend `src-tauri/src/sync/replay/payments.rs` with held correction payments, and switch `paid_cents` in `src-tauri/src/sales/write.rs` and `src-tauri/src/purchases/write.rs`, and payment history in `src-tauri/src/ledger/payments.rs` to applied amounts. Update `src-tauri/tests/payments.rs` (R7)
-- [ ] T048 [US3] Create missing "needs attention" rows for received starting data in `src-tauri/src/ledger/issues.rs` (negative stock, paid out of range, rounded). Acknowledgements stay local
-- [ ] T049 [US3] Add sales, purchases, corrections and payments to `src-tauri/tests/sync_properties.rs`, checking data-model.md invariants 1–6 after every step
+- [X] T043 [P] [US3] Write `src-tauri/tests/sync_stock.rs`: story 3 scenarios 1–6, a purchase deleted elsewhere after its stock was sold, one sale deleted on two devices, partly short sale edited and deleted locally, a negative baseline, and correction chains (7 → 5 → 4 must give 4)
+- [X] T044 [US3] Implement the item unit in `src-tauri/src/sync/replay/registers.rs`: lines take the latest version of the applied branch, all its movements and correction payments count, and none of a held branch do (R5)
+- [X] T045 [US3] Extend `src-tauri/src/sync/replay/stock.rs`: clamping at 0, shortage per source, returns cancelling the shortage first; write data-model.md `AppliedAmount.applied` and `AppliedAmount.held`, and shortage `Conflict.units`
+- [X] T046 [US3] Use applied amounts in `src-tauri/src/ledger/check.rs` and `src-tauri/src/ledger/movements.rs` (local returns of a partly short sale write `AppliedAmount` before the movement; `batch_history` hides held rows and sums applied amounts). Update `src-tauri/tests/startup_check.rs` and `stock_movements.rs`
+- [X] T047 [US3] Extend `src-tauri/src/sync/replay/payments.rs` with held correction payments, and switch `paid_cents` in `src-tauri/src/sales/write.rs` and `src-tauri/src/purchases/write.rs`, and payment history in `src-tauri/src/ledger/payments.rs` to applied amounts. Update `src-tauri/tests/payments.rs` (R7)
+- [X] T048 [US3] Create missing "needs attention" rows for received starting data in `src-tauri/src/ledger/issues.rs` (negative stock, paid out of range, rounded). Acknowledgements stay local
+- [X] T049 [US3] Add sales, purchases, corrections and payments to `src-tauri/tests/sync_properties.rs`, checking data-model.md invariants 1–6 after every step
 
 **Checkpoint**: stock and money converge and no batch goes below 0.
 
@@ -150,14 +150,14 @@ shortage.
 
 **Independent test**: create each conflict type on two databases, merge both ways, and compare.
 
-- [ ] T050 [P] [US4] Write `src-tauri/tests/sync_conflicts.rs`: one case per row of the story 4 table (SC-002), story 4 scenarios 1–12, and every named case of quickstart §2
-- [ ] T051 [US4] Implement `src-tauri/src/sync/conflicts.rs`: IDs from type kind, record, field and fork point; `Conflict` and `ConflictPart` rows (data-model.md `Conflict.type`, `Conflict.state`, `ConflictPart.role`); listing with passwords replaced by a marker; local notes in `ConflictNote.note` (R5)
-- [ ] T052 [P] [US4] Implement `src-tauri/src/sync/replay/unique.rs`: phone and username claims in agreed order, deterministic placeholder usernames, values cleared before they are set (R8)
-- [ ] T053 [P] [US4] Implement `src-tauri/src/sync/replay/rules.rs`: total ≥ 0 after combined edits, last admin, last inventory, count and paid corrections that are never equal (FR-024)
-- [ ] T054 [US4] Add payment-range conflicts in `src-tauri/src/sync/replay/payments.rs`, leaving values that were already out of range before the upgrade to the "needs attention" list (FR-046)
-- [ ] T055 [US4] Implement `src-tauri/src/sync/replay/access.rs`: write data-model.md `SignInBlock.reason`, apply held demotions, and keep one admin able to sign in. Check the block in `sign_in` in `src-tauri/src/users/repo.rs`, which the lock screen also uses. Test in `src-tauri/tests/users.rs` (FR-048)
-- [ ] T056 [US4] Implement `resolve` in `src-tauri/src/sync/conflicts.rs` as a logged change: settles only the branches it saw, reopens for unseen ones, two different resolutions conflict, and `needs_review` when a resolved shortage disappears. No command exposes it (FR-045)
-- [ ] T057 [US4] At commit in `src-tauri/src/sync/transaction.rs`, replay touched records that have a conflict or an `AppliedAmount` row. Test in `src-tauri/tests/sync_conflicts.rs` that other saves skip this (R5)
+- [X] T050 [P] [US4] Write `src-tauri/tests/sync_conflicts.rs`: one case per row of the story 4 table (SC-002), story 4 scenarios 1–12, and every named case of quickstart §2
+- [X] T051 [US4] Implement `src-tauri/src/sync/conflicts.rs`: IDs from type kind, record, field and fork point; `Conflict` and `ConflictPart` rows (data-model.md `Conflict.type`, `Conflict.state`, `ConflictPart.role`); listing with passwords replaced by a marker; local notes in `ConflictNote.note` (R5)
+- [X] T052 [P] [US4] Implement `src-tauri/src/sync/replay/unique.rs`: phone and username claims in agreed order, deterministic placeholder usernames, values cleared before they are set (R8)
+- [X] T053 [P] [US4] Implement `src-tauri/src/sync/replay/rules.rs`: total ≥ 0 after combined edits, last admin, last inventory, count and paid corrections that are never equal (FR-024)
+- [X] T054 [US4] Add payment-range conflicts in `src-tauri/src/sync/replay/payments.rs`, leaving values that were already out of range before the upgrade to the "needs attention" list (FR-046)
+- [X] T055 [US4] Implement `src-tauri/src/sync/replay/access.rs`: write data-model.md `SignInBlock.reason`, apply held demotions, and keep one admin able to sign in. Check the block in `sign_in` in `src-tauri/src/users/repo.rs`, which the lock screen also uses. Test in `src-tauri/tests/users.rs` (FR-048)
+- [X] T056 [US4] Implement `resolve` in `src-tauri/src/sync/conflicts.rs` as a logged change: settles only the branches it saw, reopens for unseen ones, two different resolutions conflict, and `needs_review` when a resolved shortage disappears. No command exposes it (FR-045)
+- [X] T057 [US4] At commit in `src-tauri/src/sync/transaction.rs`, replay touched records that have a conflict or an `AppliedAmount` row. Test in `src-tauri/tests/sync_conflicts.rs` that other saves skip this (R5)
 - [ ] T058 [US4] Add deletes, users, inventories, item edits and resolutions to `src-tauri/tests/sync_properties.rs`, including state = `rebuild_all` after every local save, and run it once with `PROPTEST_CASES=5000`
 
 **Checkpoint**: SC-001 and SC-002 pass at full size.
@@ -171,11 +171,11 @@ shortage.
 **Independent test**: feed malformed, oversized, newer and rule-breaking changes and compare the database
 before and after.
 
-- [ ] T059 [P] [US5] Extend `src-tauri/tests/change_format.rs` with one case per check in contracts/change-format.md "Checks", story 5 scenarios 1–6, size limits, reused IDs, a change after a rejected one, the newer-format cases of quickstart §2, and random byte damage by proptest
-- [ ] T060 [US5] Implement `src-tauri/src/sync/validate.rs`: the envelope, ready and body checks, each with the result the contract gives; recompute `touches`; reject as in the contract's result table. Mark version 1 as frozen in the module comment. Call the same validator from `LoggedTransaction::commit` (R1)
-- [ ] T061 [US5] Call the same validator from `LoggedTransaction::commit` in `src-tauri/src/sync/transaction.rs`, returning `CHANGE_TOO_LARGE` for one save above the limit. Test that every fixture's starting changes pass it
-- [ ] T062 [US5] Handle newer versions in `src-tauri/src/sync/receive.rs`: store, pass on, make dependent changes wait, set `updateNeeded`, and call `rebuild_all` from `src-tauri/src/startup/mod.rs` when the app can now read changes it had set aside (FR-052)
-- [ ] T063 [US5] Implement `src-tauri/src/sync/diagnostics.rs` (data-model.md `SyncDiagnostic.code`), and test in `src-tauri/tests/reporting.rs` that names, phones, amounts, password hashes and conflict IDs never reach the table, the log file or error reports (FR-008)
+- [X] T059 [P] [US5] Extend `src-tauri/tests/change_format.rs` with one case per check in contracts/change-format.md "Checks", story 5 scenarios 1–6, size limits, reused IDs, a change after a rejected one, the newer-format cases of quickstart §2, and random byte damage by proptest
+- [X] T060 [US5] Implement `src-tauri/src/sync/validate.rs`: the envelope, ready and body checks, each with the result the contract gives; recompute `touches`; reject as in the contract's result table. Mark version 1 as frozen in the module comment. Call the same validator from `LoggedTransaction::commit` (R1)
+- [X] T061 [US5] Call the same validator from `LoggedTransaction::commit` in `src-tauri/src/sync/transaction.rs`, returning `CHANGE_TOO_LARGE` for one save above the limit. Test that every fixture's starting changes pass it
+- [X] T062 [US5] Handle newer versions in `src-tauri/src/sync/receive.rs`: store, pass on, make dependent changes wait, set `updateNeeded`, and call `rebuild_all` from `src-tauri/src/startup/mod.rs` when the app can now read changes it had set aside (FR-052)
+- [X] T063 [US5] Implement `src-tauri/src/sync/diagnostics.rs` (data-model.md `SyncDiagnostic.code`), and test in `src-tauri/tests/reporting.rs` that names, phones, amounts, password hashes and conflict IDs never reach the table, the log file or error reports (FR-008)
 
 **Checkpoint**: SC-006 passes.
 
@@ -189,12 +189,12 @@ before and after.
 
 **Note**: needs only Phase 3. It can be done any time after it.
 
-- [ ] T064 [P] [US6] Write failing backend tests in `src-tauri/tests/inventories.rs`: handover fills only empty currencies, once, as one change marked "before upgrade"; a new inventory gets the given currency or EGP; new installs start with EGP and nothing pending
-- [ ] T065 [P] [US6] Write failing frontend tests in `tests/unit/hooks/use-currency.test.tsx`, `tests/unit/components/startup-gate.test.tsx` and `tests/unit/pages/settings.test.tsx`: no page renders before the handover, a failed handover is retried at the next start, only the active inventory changes, and reset leaves the currency alone
-- [ ] T066 [US6] Implement `adopt_device_currency` and the `currency` arguments and result in `src-tauri/src/inventories/repo.rs` and `commands.rs` (data-model.md `Inventory.currency`); register the command in `src-tauri/src/lib.rs`, `src-tauri/build.rs`, `src-tauri/capabilities/main.json` and `src-tauri/capabilities/mobile.json`; regenerate `src/lib/bindings.ts`. Add the command to the table in `src-tauri/tests/change_log.rs`
-- [ ] T067 [US6] Run the handover in `src/components/startup-gate.tsx` on every platform, after the preferences import and after startup is ready, and again after a restore in `src/components/settings/backup-section.tsx` and `src/pages/signup.tsx` (R12). On Windows it must not flash
-- [ ] T068 [US6] Add `src/hooks/use-currency.ts` and use it in `src/components/dashboard-card.tsx`, `src/components/dialogs/` (invoice, provider-details, customer-details, payment-history) and `src/pages/` (dashboard, inventory, purchases, sales, settings). Pass the active currency when creating an inventory in `src/components/dialogs/manage-inventories-dialog.tsx`
-- [ ] T069 [US6] In `src/store/settings.store.ts`, keep `currency` only as the handover source and leave it out of `resetSettings`; add a test that no other file reads it
+- [X] T064 [P] [US6] Write failing backend tests in `src-tauri/tests/inventories.rs`: handover fills only empty currencies, once, as one change marked "before upgrade"; a new inventory gets the given currency or EGP; new installs start with EGP and nothing pending
+- [X] T065 [P] [US6] Write failing frontend tests in `tests/unit/hooks/use-currency.test.tsx`, `tests/unit/components/startup-gate.test.tsx` and `tests/unit/pages/settings.test.tsx`: no page renders before the handover, a failed handover is retried at the next start, only the active inventory changes, and reset leaves the currency alone
+- [X] T066 [US6] Implement `adopt_device_currency` and the `currency` arguments and result in `src-tauri/src/inventories/repo.rs` and `commands.rs` (data-model.md `Inventory.currency`); register the command in `src-tauri/src/lib.rs`, `src-tauri/build.rs`, `src-tauri/capabilities/main.json` and `src-tauri/capabilities/mobile.json`; regenerate `src/lib/bindings.ts`. Add the command to the table in `src-tauri/tests/change_log.rs`
+- [X] T067 [US6] Run the handover in `src/components/startup-gate.tsx` on every platform, after the preferences import and after startup is ready, and again after a restore in `src/components/settings/backup-section.tsx` and `src/pages/signup.tsx` (R12). On Windows it must not flash
+- [X] T068 [US6] Add `src/hooks/use-currency.ts` and use it in `src/components/dashboard-card.tsx`, `src/components/dialogs/` (invoice, provider-details, customer-details, payment-history) and `src/pages/` (dashboard, inventory, purchases, sales, settings). Pass the active currency when creating an inventory in `src/components/dialogs/manage-inventories-dialog.tsx`
+- [X] T069 [US6] In `src/store/settings.store.ts`, keep `currency` only as the handover source and leave it out of `resetSettings`; add a test that no other file reads it
 
 **Checkpoint**: the app looks the same before and after the upgrade.
 
@@ -202,16 +202,16 @@ before and after.
 
 ## Phase 9: Polish and cross-cutting
 
-- [ ] T070 [P] Send the typed event `DataChanged` after a set is applied (`src-tauri/src/sync/receive.rs`, registered in `src-tauri/src/lib.rs`), only from code behind `sync-testing`
-- [ ] T071 Write failing tests, then add `src/hooks/use-data-changed.ts` (refresh all queries, used in `src/layout.tsx`) and `src/hooks/use-record-changed.ts` (refresh untouched fields, keep edited ones, warn before saving, and handle a deleted record), and use the second in the edit dialogs in `src/components/dialogs/`. Texts in `en` and `ar`. Tests in `tests/unit/hooks/` (FR-006, R14)
-- [ ] T072 [P] Write `src-tauri/examples/exchange_changes.rs` behind `sync-testing` (quickstart §3)
-- [ ] T073 [P] Write `src-tauri/tests/sync_not_exposed.rs`: no command, default feature or workflow in `.github/workflows/` reaches merging or enables `sync-testing` (FR-080)
-- [ ] T074 Add a phone benchmark for 10,000 received changes behind `sync-testing` in `src-tauri/src/smoke.rs`, checking that a read command answers between sets
-- [ ] T075 Review the plans of the new queries with `EXPLAIN QUERY PLAN` tests in `src-tauri/tests/sync_merge.rs`, so touch and agreed-order lookups stay on their indexes
-- [ ] T076 Run quickstart §3 and record the result in `specs/011-change-log-merge/quickstart.md`
+- [X] T070 [P] Send the typed event `DataChanged` after a set is applied (`src-tauri/src/sync/receive.rs`, registered in `src-tauri/src/lib.rs`), only from code behind `sync-testing`
+- [X] T071 Write failing tests, then add `src/hooks/use-data-changed.ts` (refresh all queries, used in `src/layout.tsx`) and `src/hooks/use-record-changed.ts` (refresh untouched fields, keep edited ones, warn before saving, and handle a deleted record), and use the second in the edit dialogs in `src/components/dialogs/`. Texts in `en` and `ar`. Tests in `tests/unit/hooks/` (FR-006, R14)
+- [X] T072 [P] Write `src-tauri/examples/exchange_changes.rs` behind `sync-testing` (quickstart §3)
+- [X] T073 [P] Write `src-tauri/tests/sync_not_exposed.rs`: no command, default feature or workflow in `.github/workflows/` reaches merging or enables `sync-testing` (FR-080)
+- [X] T074 Add a phone benchmark for 10,000 received changes behind `sync-testing` in `src-tauri/src/smoke.rs`, checking that a read command answers between sets
+- [X] T075 Review the plans of the new queries with `EXPLAIN QUERY PLAN` tests in `src-tauri/tests/sync_merge.rs`, so touch and agreed-order lookups stay on their indexes
+- [X] T076 Run quickstart §3 and record the result in `specs/011-change-log-merge/quickstart.md`
 - [ ] T077 Ask the user to run quickstart §4 on at least two real databases and record it in `specs/011-change-log-merge/quickstart.md` (SC-004, SC-007)
 - [ ] T078 Fill the "After" column of quickstart §5 on Windows and the phone in `specs/011-change-log-merge/quickstart.md`, including the log size of `after.db`. Give the user the SC-008 numbers and record their decision there (Principle VIII). Don't release without it
-- [ ] T079 [P] Update `CLAUDE.md`: the `sync/` module, `LoggedTransaction` as the only way to write, the rule for later migrations (R1), the frozen format, `sync-testing`, and per-inventory currency
+- [X] T079 [P] Update `CLAUDE.md`: the `sync/` module, `LoggedTransaction` as the only way to write, the rule for later migrations (R1), the frozen format, `sync-testing`, and per-inventory currency
 - [ ] T080 Run every gate in `CLAUDE.md`, and list the IPC and migration changes for the pull request in `specs/011-change-log-merge/quickstart.md`
 
 ---
@@ -248,3 +248,24 @@ Setup ─▶ Foundational ─▶ US1 ─┬─▶ US2 ─▶ US3 ─▶ US4 ─�
 3. **US6** next or beside US2. It is the only change users see, and must be in the same release as the migration.
 4. **US2 → US3 → US4 → US5**, growing the property test in each. Don't start a story while it fails.
 5. **Polish**, then the measurements and the real-database check, then release.
+
+---
+
+## Phase 10: Convergence
+
+- [X] T081 CRITICAL Stop a received change from setting a batch negative or inventing stock through `start: true` and `baseline`: allow a baseline only for stock its own starting data creates, and add rejection tests (`src-tauri/src/sync/validate.rs`, `sync/replay/`) per Constitution V, FR-053, FR-030, US5/AC5 (contradicts)
+- [X] T082 CRITICAL Make a change whose new ids already exist (record, line) rejected, held or ignored with a diagnostic, the same way in every arrival order, so it never fails the whole set; test each case per FR-050, FR-051, SC-006, US5/AC2 (missing)
+- [X] T083 CRITICAL Make an upgraded database with orphan rows still send its other data, report the orphan rows, and keep later edits, deletes, rebuild and receive working (`src-tauri/src/sync/start.rs`, `sync/replay/`) per FR-061, FR-005, SC-007, Constitution I (partial)
+- [X] T084 Make a resolution that settles a change set aside for an update wait with it (`needs_update`) instead of being rejected for good per FR-052, FR-020, FR-045 (contradicts)
+- [X] T085 Add the missing version 1 checks, or record why each is accepted: a delete's movements tied to the deleted record, movements against lines when `items.replaces` is a list, a resolution naming a real conflict, prices not below 0 (`src-tauri/src/sync/validate.rs`) per FR-050, FR-022, FR-053 (partial)
+- [X] T086 Fix `src-tauri/examples/make_typical_year.rs` (role `assistant`), and refuse an unknown role in `create_user`/`update_user` with a proper error code, not `INTERNAL` per SC-005, SC-008, T003 (contradicts)
+- [X] T087 Reject or report a movement or payment id reused with other content, decided the same way on every device per FR-050, FR-041, Constitution X (missing)
+- [X] T088 Apply access restrictions to an open session: re-read the signed-in user on start and on `data-changed`, sign out a blocked user (`src/hooks/use-data-changed.ts`, `src/store/user.store.ts`) per FR-048, US4/AC10-11 (partial)
+- [X] T089 Order batch history so a cause comes before its effect, show the applied amount of a partly applied movement, and test with two clocks (`src-tauri/src/ledger/movements.rs`) per Constitution V, FR-013, FR-030, research R6 (partial)
+- [X] T090 Measure the log of a full typical year and bring it to 80 MB or less, or get the user's agreement to a higher limit; record the number in quickstart §5 per SC-005, research R13 (contradicts)
+- [X] T091 Settle what a stock count does while earlier corrections are short (research R6 against FR-033); keep or change local save and replay, and add the case to `sync_stock` per FR-033, FR-032, Constitution II (partial)
+- [X] T092 Show the right applied claim when the kept admin takes back a held username (`src-tauri/src/sync/replay/unique.rs`, `access.rs`) per FR-042, FR-048 (partial)
+- [X] T093 Do not adopt a dataset ID from a set that stores no change (`src-tauri/src/sync/receive.rs`) per FR-047 (partial)
+- [X] T094 Call `record_outside` when a backup is exported (`src-tauri/src/backup/export.rs`) per research R11, FR-062 (partial)
+- [X] T095 Check invariant 3 at startup, or correct data-model.md (`src-tauri/src/ledger/check.rs`) per data-model.md Invariants (partial)
+- [X] T096 Warn in the user form when a received change altered the password, and stop the currency handover from overwriting a later choice after restoring a pre-upgrade backup, or record why both are accepted per FR-006, FR-072, US6 (partial)

@@ -7,6 +7,8 @@
 //! Failure messages name tables, ids and columns, never stored values.
 
 mod common;
+#[path = "common/rebuild.rs"]
+mod rebuild_check;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -16,9 +18,13 @@ use rusqlite::types::Value as SqlValue;
 use rusqlite::Connection;
 use serde_json::{Map, Value};
 
+use inventory_management::ledger::movements::{record_movement, MovementLink};
+use inventory_management::ledger::MovementType;
 use inventory_management::startup::{self, migrate};
+use inventory_management::sync::actor::Actor;
 use inventory_management::sync::format::{Change, Envelope, Operation};
 use inventory_management::sync::identity;
+use inventory_management::sync::transaction::LoggedTransaction;
 
 const CHANGE_LOG_MIGRATION: &str = "20261222000000_change_log";
 const MAX_MOVEMENTS_PER_CHANGE: usize = 1_000;
@@ -171,7 +177,7 @@ fn starting_changes(connection: &Connection, context: &str) -> Vec<Logged> {
     );
     rows.into_iter()
         .map(|(device, seq, status, payload)| {
-            let change = Change::parse(&payload)
+            let change = Change::from_stored(&payload)
                 .unwrap_or_else(|_| panic!("{context}: the envelope of seq {seq} does not parse"));
             let ops = change
                 .operations()
@@ -989,4 +995,302 @@ fn a_deleted_default_inventory_is_recorded_as_deleted() {
         ),
         "a deleted inventory is not created again"
     );
+}
+
+// ---- an empty database rebuilt from the log (T042, SC-007) ------------------------------------
+
+/// Removes a test folder when dropped.
+struct Folder(PathBuf);
+
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+/// A test database whose folder is removed with it.
+struct Database {
+    // Fields drop in this order, so the file is closed before its folder goes.
+    connection: Connection,
+    _folder: Folder,
+}
+
+impl Database {
+    fn new(connection: Connection) -> Self {
+        let path = Path::new(connection.path().expect("a database file"));
+        let folder = Folder(path.parent().expect("a folder").to_owned());
+        Self {
+            connection,
+            _folder: folder,
+        }
+    }
+}
+
+/// What differs between `source` and a new install rebuilt from its log.
+fn rebuilt_differences(source: &Connection) -> Vec<String> {
+    let folder = Folder(common::temp_dir().expect("temporary directory"));
+    rebuild_check::rebuild_from_log(source, &folder.0)
+        .unwrap_or_else(|error| panic!("rebuild from the log: {error}"))
+}
+
+#[test]
+fn an_empty_database_rebuilt_from_each_upgraded_fixture_has_no_differences() {
+    let mut failures = Vec::new();
+    for name in committed_fixtures() {
+        let database = Database::new(upgraded_fixture(&name));
+        for line in rebuilt_differences(&database.connection) {
+            failures.push(format!("{name}: {line}"));
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// The seed has a batch at -2 (research R6), a paid amount with a part below one cent, and a batch whose history
+/// is split over several changes.
+#[test]
+fn a_rebuild_keeps_a_negative_baseline_and_split_history() {
+    let database = Database::new(upgraded(SEED, MANY_MOVEMENTS));
+    assert_eq!(
+        rebuilt_differences(&database.connection),
+        Vec::<String>::new()
+    );
+}
+
+/// A batch that was below zero at the upgrade and has risen since, but is still below zero, cannot be
+/// inserted at its final quantity: it goes in at the baseline and is then raised.
+#[test]
+fn a_rebuild_keeps_a_negative_batch_that_has_risen_since_the_upgrade() {
+    let database = Database::new(upgraded(SEED, ""));
+    let connection = &database.connection;
+    let actor = Actor {
+        id: "user-ada".to_owned(),
+        user_name: "ada".to_owned(),
+        is_admin: true,
+    };
+    let logged = LoggedTransaction::begin(connection, &actor).expect("begin a change");
+    record_movement(
+        &logged,
+        &actor,
+        "batch-neg",
+        1,
+        MovementType::StockCorrection,
+        None,
+        MovementLink::None,
+    )
+    .expect("raise the negative batch");
+    logged.commit().expect("commit");
+    assert_eq!(
+        scalar(
+            connection,
+            "SELECT quantity FROM ProductBatch WHERE id = 'batch-neg'"
+        ),
+        -1
+    );
+
+    assert_eq!(rebuilt_differences(connection), Vec::<String>::new());
+}
+
+// ---- orphan rows (T083) -------------------------------------------------------------------------
+
+/// Old data with good records and rows whose references are missing: a customer and a product of a
+/// missing inventory, a batch of a missing product, a sale of a missing customer and a sale with a
+/// line of the orphan batch, and a sale of a missing user. The first and last sell from the good batch.
+/// The app cannot delete `sale-orphan` (it needs the customer's name), but it can `sale-no-user`.
+const ORPHANS: &str = "
+PRAGMA foreign_keys = OFF;
+INSERT INTO Inventory (id, name, createdAt, updatedAt) VALUES
+    ('inv-1', 'Main', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
+INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES
+    ('user-ada', 'Ada', 'Admin', 'ada', 'x', 'admin', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
+INSERT INTO Customer (id, firstname, lastname, phone, address, inventoryId, createdAt, updatedAt) VALUES
+    ('cust-ali', 'Ali', 'Hassan', NULL, NULL, 'inv-1', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00'),
+    ('cust-lost', 'Lost', 'One', NULL, NULL, 'gone', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
+INSERT INTO Product (id, name, description, unitPrice, inventoryId, createdAt, updatedAt) VALUES
+    ('prod-rice', 'Rice', NULL, 1, 'inv-1', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00'),
+    ('prod-lost', 'Lost', NULL, 1, 'gone', '2026-01-01T00:00:00.000+00:00', '2026-01-01T00:00:00.000+00:00');
+INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES
+    ('batch-good', 'prod-rice', NULL, NULL, 10, '2026-01-02T03:04:05.000+00:00'),
+    ('batch-lost', 'prod-lost', NULL, NULL, 3, '2026-01-02T03:04:05.000+00:00'),
+    ('batch-orphan', 'gone-prod', NULL, NULL, 4, '2026-01-02T03:04:05.000+00:00'),
+    ('batch-free', 'gone-prod', NULL, NULL, 5, '2026-01-02T03:04:05.000+00:00');
+INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, date, payDueDate, discount, createdAt, updatedAt) VALUES
+    ('sale-good', 'user-ada', 'cust-ali', 'inv-1', 1, '2026-03-01T10:00:00.000+00:00', '2026-03-01T10:00:00.000+00:00', 0, '2026-03-01T10:00:00.000+00:00', '2026-03-01T10:00:00.000+00:00'),
+    ('sale-orphan', 'user-ada', 'gone-cust', 'inv-1', 1, '2026-03-01T10:00:00.000+00:00', '2026-03-01T10:00:00.000+00:00', 0, '2026-03-01T10:00:00.000+00:00', '2026-03-01T10:00:00.000+00:00'),
+    ('sale-no-user', 'gone-user', 'cust-ali', 'inv-1', 0, '2026-03-01T10:00:00.000+00:00', '2026-03-01T10:00:00.000+00:00', 0, '2026-03-01T10:00:00.000+00:00', '2026-03-01T10:00:00.000+00:00'),
+    ('sale-bad-line', 'user-ada', 'cust-ali', 'inv-1', 0, '2026-03-01T10:00:00.000+00:00', '2026-03-01T10:00:00.000+00:00', 0, '2026-03-01T10:00:00.000+00:00', '2026-03-01T10:00:00.000+00:00');
+INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES
+    ('line-good', 'sale-good', 'prod-rice', 'batch-good', 2, 1),
+    ('line-orphan', 'sale-orphan', 'prod-rice', 'batch-good', 2, 1),
+    ('line-no-user', 'sale-no-user', 'prod-rice', 'batch-good', 3, 1),
+    ('line-bad', 'sale-bad-line', 'gone-prod', 'batch-orphan', 1, 1);
+";
+
+fn ids_of(connection: &Connection, table: &str) -> Vec<String> {
+    connection
+        .prepare(&format!("SELECT id FROM \"{table}\" ORDER BY id"))
+        .expect("prepare ids")
+        .query_map([], |row| row.get(0))
+        .expect("query ids")
+        .collect::<rusqlite::Result<_>>()
+        .expect("read ids")
+}
+
+/// A new install that received everything from `source` has its good rows, and nothing was rejected.
+fn received_without_orphans(source: &common::sync::Replica) -> common::sync::Replica {
+    let receiver = common::sync::Replica::new_install();
+    let report = receiver.pull(source);
+    assert_eq!(
+        (report.rejected, report.waiting, report.not_stored),
+        (0, 0, 0)
+    );
+    receiver
+}
+
+#[test]
+fn a_database_with_orphan_rows_sends_its_other_data() {
+    let source = common::sync::Replica::upgraded(ORPHANS);
+    let before = ids_of(&source, "Sale");
+
+    let receiver = received_without_orphans(&source);
+
+    assert_eq!(ids_of(&receiver, "User"), ["user-ada"]);
+    assert_eq!(ids_of(&receiver, "Customer"), ["cust-ali"]);
+    assert_eq!(ids_of(&receiver, "Product"), ["prod-rice"]);
+    assert_eq!(ids_of(&receiver, "ProductBatch"), ["batch-good"]);
+    assert_eq!(ids_of(&receiver, "Sale"), ["sale-good"]);
+    assert_eq!(
+        receiver.value::<i64>("ProductBatch", "batch-good", "quantity"),
+        10
+    );
+    common::sync::assert_invariants(&receiver);
+    assert_eq!(ids_of(&source, "Sale"), before, "no business row changed");
+}
+
+#[test]
+fn the_orphan_rows_of_an_upgrade_are_reported_by_table() {
+    let source = common::sync::Replica::upgraded(ORPHANS);
+
+    let reported: Vec<String> = source
+        .prepare("SELECT code FROM SyncDiagnostic ORDER BY code")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+
+    assert_eq!(
+        reported,
+        [
+            "orphan rows left out: Customer 1",
+            "orphan rows left out: Product 1",
+            "orphan rows left out: ProductBatch 3",
+            "orphan rows left out: Sale 3",
+        ]
+    );
+}
+
+#[test]
+fn later_edits_and_deletes_of_orphan_rows_keep_replay_and_exchange_working() {
+    use common::sync::{assert_invariants, Replica};
+    use inventory_management::products::repo as products;
+    use inventory_management::sales::{write as sale_write, SalePaymentInput};
+    use inventory_management::sync::replay::rebuild_all;
+
+    let source = Replica::upgraded(ORPHANS);
+    let peer = received_without_orphans(&source);
+
+    // What the app can still do with the orphan rows.
+    let pay = SalePaymentInput {
+        user_id: "user-ada".to_owned(),
+        amount: 1.0,
+        pay_due_date: "2026-12-31T00:00:00.000Z".to_owned(),
+    };
+    sale_write::update_payment(&source, "sale-orphan", &pay).expect("pay an orphan sale");
+    sale_write::delete(&source, "sale-no-user", "user-ada").expect("delete an orphan sale");
+    products::delete(&source, "batch-free", "user-ada").expect("delete an orphan batch");
+    products::delete(&source, "batch-lost", "user-ada").expect("delete a lost product's batch");
+    assert_eq!(
+        source.value::<i64>("ProductBatch", "batch-good", "quantity"),
+        13,
+        "the stock of the deleted orphan sale came back"
+    );
+
+    rebuild_all(&source).expect("rebuild after the edits");
+    peer.pull(&source);
+    assert_eq!(
+        peer.value::<i64>("ProductBatch", "batch-good", "quantity"),
+        13
+    );
+    assert_eq!(ids_of(&peer, "Sale"), ["sale-good"]);
+    assert_invariants(&peer);
+
+    // And the orphan database still receives.
+    peer.edit_at(
+        common::sync::now_ms() + 1_000,
+        "user-ada",
+        "Customer",
+        "cust-ali",
+        "address",
+        "Cairo",
+    );
+    let report = source.pull(&peer);
+    assert_eq!(report.rejected, 0);
+    assert_eq!(
+        source.value::<String>("Customer", "cust-ali", "address"),
+        "Cairo"
+    );
+    rebuild_all(&source).expect("rebuild after receiving");
+}
+
+#[test]
+fn deleting_the_inventory_that_holds_orphan_sales_keeps_working() {
+    use common::sync::{assert_invariants, Replica};
+    use inventory_management::inventories::repo as inventories;
+    use inventory_management::sync::replay::rebuild_all;
+
+    let source = Replica::upgraded(ORPHANS);
+    let peer = received_without_orphans(&source);
+
+    inventories::delete(&source, "inv-1", "user-ada").expect("delete the inventory");
+
+    rebuild_all(&source).expect("rebuild");
+    let report = peer.pull(&source);
+    assert_eq!(report.rejected, 0);
+    assert_eq!(ids_of(&peer, "Sale"), Vec::<String>::new());
+    assert_eq!(ids_of(&peer, "Customer"), Vec::<String>::new());
+    assert_invariants(&peer);
+}
+
+/// A peer does not know the left out rows, so it may delete what they refer to.
+#[test]
+fn a_peer_delete_of_what_an_orphan_row_refers_to_keeps_receiving_working() {
+    use common::sync::{converge, Replica};
+    use inventory_management::customers::repo as customers;
+    use inventory_management::inventories::repo as inventories;
+    use inventory_management::products::repo as products;
+    use inventory_management::sales::write as sale_write;
+    use inventory_management::sync::replay::rebuild_all;
+
+    let source = Replica::upgraded(ORPHANS);
+    let peer = received_without_orphans(&source);
+    // The orphan sales still refer to the customer's product and batch, the other one to the customer.
+    sale_write::delete(&peer, "sale-good", "user-ada").expect("delete the good sale");
+    products::delete(&peer, "batch-good", "user-ada").expect("delete the good batch");
+    customers::delete(&peer, "cust-ali", "user-ada").expect("delete the customer");
+
+    let report = source.pull(&peer);
+
+    assert_eq!(report.rejected, 0);
+    assert_eq!(
+        ids_of(&source, "Sale"),
+        ["sale-bad-line", "sale-no-user", "sale-orphan"]
+    );
+    rebuild_all(&source).expect("rebuild");
+    converge(&[&source, &peer]);
+
+    inventories::delete(&peer, "inv-1", "user-ada").expect("delete the inventory");
+    source.pull(&peer);
+    rebuild_all(&source).expect("rebuild without the inventory");
+    assert!(!ids_of(&source, "Inventory").contains(&"inv-1".to_owned()));
+    assert_eq!(ids_of(&source, "Sale"), Vec::<String>::new());
 }

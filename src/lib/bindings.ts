@@ -14,12 +14,13 @@ export const commands = {
 	getUsers: (options?: InvokeOptions) => __TAURI_INVOKE<SafeUser[]>("get_users", undefined, options),
 	updateUser: (id: string, data: UserUpdate_Deserialize, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser>("update_user", { id, data, userId }, options),
 	deleteUser: (id: string, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser>("delete_user", { id, userId }, options),
-	getAllInventories: (options?: InvokeOptions) => __TAURI_INVOKE<Inventory[]>("get_all_inventories", undefined, options),
-	createInventory: (name: string, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<Inventory>("create_inventory", { name, userId }, options),
-	getInventoryById: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Inventory | null>("get_inventory_by_id", { id }, options),
+	getAllInventories: (options?: InvokeOptions) => __TAURI_INVOKE<Inventory_Serialize[]>("get_all_inventories", undefined, options),
+	createInventory: (name: string, currency: CurrencyCode | null, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<Inventory_Serialize>("create_inventory", { name, currency, userId }, options),
+	getInventoryById: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Inventory_Serialize | null>("get_inventory_by_id", { id }, options),
 	getInventoriesCount: (options?: InvokeOptions) => __TAURI_INVOKE<number>("get_inventories_count", undefined, options),
-	updateInventory: (id: string, name: string, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<Inventory>("update_inventory", { id, name, userId }, options),
+	updateInventory: (id: string, name: string | null, currency: CurrencyCode | null, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<Inventory_Serialize>("update_inventory", { id, name, currency, userId }, options),
 	deleteInventory: (id: string, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_inventory", { id, userId }, options),
+	adoptDeviceCurrency: (currency: CurrencyCode, options?: InvokeOptions) => __TAURI_INVOKE<null>("adopt_device_currency", { currency }, options),
 	getCustomersPaginated: (inventoryId: string, params: CustomerListParams_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<Page<Customer_Serialize>>("get_customers_paginated", { inventoryId, params }, options),
 	getCustomers: (inventoryId: string, options?: InvokeOptions) => __TAURI_INVOKE<CustomerPick[]>("get_customers", { inventoryId }, options),
 	getCustomerById: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Customer_Serialize | null>("get_customer_by_id", { id }, options),
@@ -100,6 +101,7 @@ export const commands = {
 
 /** Events */
 export const events = {
+	dataChanged: makeEvent<DataChanged, DataChanged>("data-changed"),
 	updateAvailable: makeEvent<UpdateAvailable, UpdateAvailable>("update-available"),
 	updateDownloaded: makeEvent<UpdateDownloaded, UpdateDownloaded>("update-downloaded"),
 	updateError: makeEvent<UpdateError, UpdateError>("update-error"),
@@ -301,6 +303,14 @@ export type Customer_Serialize = {
 	updatedAt: string,
 };
 
+/**
+ *  Received changes altered these records, so open screens must refresh (FR-006, research R14). An empty
+ *  list means "everything". Only code behind `sync-testing` sends it: no release build receives changes.
+ */
+export type DataChanged = {
+	records: RecordRef[],
+};
+
 /**  An item of the "needs attention" list (contracts/ipc-commands.md). */
 export type DataIssue = DataIssue_Serialize | DataIssue_Deserialize;
 
@@ -340,7 +350,7 @@ export type DayRange = {
 };
 
 /**  Stable error codes returned across the backend boundary. */
-export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "CUSTOMER_NOT_IN_INVENTORY" | "SALE_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "NOT_SUPPORTED" | "NOT_ADMIN" | "BACKUP_PASSWORD_TOO_SHORT" | "BACKUP_WRONG_PASSWORD" | "BACKUP_DAMAGED" | "BACKUP_TOO_NEW" | "BACKUP_WRITE_FAILED" | "RESTORE_FAILED" | "DB_BUSY" | "DATABASE" | "INVALID_DASHBOARD_SETTING" | "PRODUCT_IN_USE" | "PAID_EXCEEDS_TOTAL" | "PAID_BELOW_ZERO" | "INVALID_PAYMENT_AMOUNT" | "ISSUE_NOT_ACKNOWLEDGEABLE" | "SIGN_IN_BLOCKED" | "CHANGE_TOO_LARGE" | "INTERNAL";
+export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "CUSTOMER_NOT_IN_INVENTORY" | "SALE_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "NOT_SUPPORTED" | "NOT_ADMIN" | "BACKUP_PASSWORD_TOO_SHORT" | "BACKUP_WRONG_PASSWORD" | "BACKUP_DAMAGED" | "BACKUP_TOO_NEW" | "BACKUP_WRITE_FAILED" | "RESTORE_FAILED" | "DB_BUSY" | "DATABASE" | "INVALID_DASHBOARD_SETTING" | "PRODUCT_IN_USE" | "PAID_EXCEEDS_TOTAL" | "PAID_BELOW_ZERO" | "INVALID_PAYMENT_AMOUNT" | "ISSUE_NOT_ACKNOWLEDGEABLE" | "SIGN_IN_BLOCKED" | "CHANGE_TOO_LARGE" | "DATASET_MISMATCH" | "SET_TOO_LARGE" | "SET_MALFORMED" | "INVALID_ROLE" | "PRICE_BELOW_ZERO" | "INTERNAL";
 
 /**  A product batch whose expiration date has passed. */
 export type ExpiredBatch = {
@@ -385,11 +395,26 @@ export type ImportedSettings = {
 };
 
 /**  An inventory returned across the IPC boundary. */
-export type Inventory = {
+export type Inventory = Inventory_Serialize | Inventory_Deserialize;
+
+/**  An inventory returned across the IPC boundary. */
+export type Inventory_Deserialize = {
 	id: string,
 	name: string,
 	createdAt: string,
 	updatedAt: string,
+	/**  Empty only between the upgrade and the currency handover (spec 011, research R12). */
+	currency?: CurrencyCode | null,
+};
+
+/**  An inventory returned across the IPC boundary. */
+export type Inventory_Serialize = {
+	id: string,
+	name: string,
+	createdAt: string,
+	updatedAt: string,
+	/**  Empty only between the upgrade and the currency handover (spec 011, research R12). */
+	currency: CurrencyCode | null,
 };
 
 /**  Kind of a "needs attention" item (data-model.md `DataIssue.kind`). */
@@ -933,6 +958,12 @@ export type PurchaseSort = "date" | "payDueDate" | "paidAmount" | "discount" | "
 /**  Payment state derived from a purchase's remaining amount. */
 export type PurchaseStatus = "paid" | "partial";
 
+/**  A record that a received change set altered. */
+export type RecordRef = {
+	type: string,
+	id: string,
+};
+
 export type RestoreCommandOutcome = { status: "restored"; counts: { [key in string]: number } } | { status: "cancelled" };
 
 /**  User fields safe to return to the frontend. */
@@ -944,6 +975,11 @@ export type SafeUser = {
 	role: string,
 	createdAt: string,
 	updatedAt: string,
+	/**
+	 *  Whether an open conflict stops this user from signing in (spec 011, FR-048). An open session of
+	 *  such a user ends.
+	 */
+	signInBlocked: boolean,
 };
 
 export type SafetyCopyInfo = {

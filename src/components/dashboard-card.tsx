@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { useCurrentSettings } from '@/store/settings.store.ts';
+import { useCurrency } from '@/hooks/use-currency.ts';
 
 function DashboardCard({
   title,
@@ -16,7 +16,7 @@ function DashboardCard({
   color?: 'info' | 'success' | 'warning' | 'error';
 }) {
   const { t } = useTranslation();
-  const currency = useCurrentSettings((s) => s.currency);
+  const currency = useCurrency();
   return (
     <div className="flex justify-between bg-white rounded-lg p-4 border border-solid">
       <div>

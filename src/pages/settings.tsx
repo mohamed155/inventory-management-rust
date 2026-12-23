@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
+import { useCurrency } from '@/hooks/use-currency.ts';
 import { ColorSwatch } from '@/components/color-swatch.tsx';
 import UserManagement from '@/components/settings/user-management/user-management.tsx';
 import BackupSection from '@/components/settings/backup-section.tsx';
@@ -21,6 +22,8 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select.tsx';
+import { inventoryKeys, updateInventoryCurrency } from '@/services/inventory.ts';
+import { useInventoryStore } from '@/store/inventory.store.ts';
 import { useCurrentLang } from '@/store/lang.store.ts';
 import {
   type CurrencyCode,
@@ -100,7 +103,18 @@ function Settings() {
   const setCurrentLang = useCurrentLang((s) => s.setLang);
 
   const primaryColor = useCurrentSettings((s) => s.primaryColor);
-  const currency = useCurrentSettings((s) => s.currency);
+  const currency = useCurrency();
+  const activeInventoryId = useInventoryStore((s) => s.activeInventoryId);
+  const changeCurrency = useMutation({
+    mutationFn: ({ id, code }: { id: string; code: CurrencyCode }) =>
+      updateInventoryCurrency(id, code),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: inventoryKeys.all });
+    },
+    onError: (error: unknown) => {
+      toast.error(error instanceof Error ? error.message : t('Update failed'));
+    },
+  });
   const dateFormat = useCurrentSettings((s) => s.dateFormat);
   const expiryWarningDays = useCurrentSettings((s) => s.expiryWarningDays);
   const lowStockThreshold = useCurrentSettings((s) => s.lowStockThreshold);
@@ -109,7 +123,6 @@ function Settings() {
   );
   const lockMinutes = useCurrentSettings((s) => s.lockMinutes);
   const setPrimaryColor = useCurrentSettings((s) => s.setPrimaryColor);
-  const setCurrency = useCurrentSettings((s) => s.setCurrency);
   const setDateFormat = useCurrentSettings((s) => s.setDateFormat);
   const setExpiryWarningDays = useCurrentSettings(
     (s) => s.setExpiryWarningDays,
@@ -183,7 +196,14 @@ function Settings() {
           </Field>
           <Field className={fieldWidth}>
             <FieldLabel>{t('Currency')}</FieldLabel>
-            <Select value={currency} onValueChange={setCurrency}>
+            <Select
+              value={currency}
+              onValueChange={(code) => {
+                if (activeInventoryId) {
+                  changeCurrency.mutate({ id: activeInventoryId, code: code as CurrencyCode });
+                }
+              }}
+            >
               <SelectTrigger className={triggerWidth}>
                 <SelectValue />
               </SelectTrigger>

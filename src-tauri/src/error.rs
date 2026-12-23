@@ -42,6 +42,11 @@ pub enum ErrorCode {
     IssueNotAcknowledgeable,
     SignInBlocked,
     ChangeTooLarge,
+    DatasetMismatch,
+    SetTooLarge,
+    SetMalformed,
+    InvalidRole,
+    PriceBelowZero,
     Internal,
 }
 
@@ -86,7 +91,12 @@ impl ErrorCode {
             | Self::InvalidPaymentAmount
             | Self::IssueNotAcknowledgeable
             | Self::SignInBlocked
-            | Self::ChangeTooLarge => false,
+            | Self::ChangeTooLarge
+            | Self::DatasetMismatch
+            | Self::SetTooLarge
+            | Self::SetMalformed
+            | Self::InvalidRole
+            | Self::PriceBelowZero => false,
         }
     }
 }

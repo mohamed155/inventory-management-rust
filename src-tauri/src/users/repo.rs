@@ -10,7 +10,7 @@ use crate::time;
 
 use super::password;
 
-const SAFE_COLUMNS: &str = "id, firstname, lastname, username, role, createdAt, updatedAt";
+const SAFE_COLUMNS: &str = "id, firstname, lastname, username, role, createdAt, updatedAt, EXISTS (SELECT 1 FROM SignInBlock WHERE userId = User.id)";
 
 /// User fields safe to return to the frontend.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Type)]
@@ -23,6 +23,9 @@ pub struct SafeUser {
     pub role: String,
     pub created_at: String,
     pub updated_at: String,
+    /// Whether an open conflict stops this user from signing in (spec 011, FR-048). An open session of
+    /// such a user ends.
+    pub sign_in_blocked: bool,
 }
 
 /// New user fields accepted by the create command.
@@ -57,6 +60,7 @@ struct UserRecord {
     role: String,
     created_at: String,
     updated_at: String,
+    sign_in_blocked: bool,
 }
 
 fn read_user(row: &Row<'_>, include_password: bool) -> rusqlite::Result<UserRecord> {
@@ -73,6 +77,8 @@ fn read_user(row: &Row<'_>, include_password: bool) -> rusqlite::Result<UserReco
         role: row.get(if include_password { 5 } else { 4 })?,
         created_at: row.get(if include_password { 6 } else { 5 })?,
         updated_at: row.get(if include_password { 7 } else { 6 })?,
+        // `sign_in` reads the password instead and asks about a block only after checking it.
+        sign_in_blocked: !include_password && row.get(7)?,
     })
 }
 
@@ -91,6 +97,7 @@ fn safe_user(record: UserRecord) -> Result<SafeUser, AppError> {
         role: record.role,
         created_at,
         updated_at,
+        sign_in_blocked: record.sign_in_blocked,
     })
 }
 
@@ -107,6 +114,14 @@ fn map_username_conflict(error: rusqlite::Error) -> AppError {
     }
 }
 
+/// The roles the app has. Old data may hold another, which an update may keep but not newly give.
+fn check_role(role: &str) -> Result<(), AppError> {
+    match role {
+        "admin" | "assistant" => Ok(()),
+        _ => Err(AppError::new(ErrorCode::InvalidRole)),
+    }
+}
+
 /// Inserts a user and returns only the public fields. `user_id` is the acting user; it is `None` only
 /// while no user exists, and the change then names the user it creates (spec 011, research R9).
 pub fn create(
@@ -114,6 +129,7 @@ pub fn create(
     user: NewUser,
     user_id: Option<&str>,
 ) -> Result<SafeUser, AppError> {
+    user.role.as_deref().map(check_role).transpose()?;
     let id = Uuid::new_v4().to_string();
     let actor = match user_id {
         Some(user_id) => acting_user(connection, user_id)?,
@@ -148,7 +164,8 @@ pub fn create(
     Ok(created)
 }
 
-/// Verifies one bcrypt hash for both known and unknown usernames.
+/// Verifies one bcrypt hash for both known and unknown usernames. `SIGN_IN_BLOCKED` when the password is
+/// right and the user is blocked; the lock screen uses this too.
 pub fn sign_in(
     connection: &Connection,
     username: &str,
@@ -167,11 +184,23 @@ pub fn sign_in(
         None => password::dummy_hash()?,
     };
     let verified = password::verify(plaintext_password, stored_hash)?;
-    if verified {
-        record.map(safe_user).transpose()
-    } else {
-        Ok(None)
+    let Some(user) = record.filter(|_| verified) else {
+        return Ok(None);
+    };
+    // Asked only after the password, so a wrong one says nothing about the account.
+    if is_blocked(connection, &user.id)? {
+        return Err(AppError::new(ErrorCode::SignInBlocked));
     }
+    safe_user(user).map(Some)
+}
+
+/// Whether a conflict about the user's access is open (spec 011, FR-048).
+fn is_blocked(connection: &Connection, user_id: &str) -> Result<bool, AppError> {
+    Ok(connection.query_row(
+        "SELECT EXISTS (SELECT 1 FROM SignInBlock WHERE userId = ?1)",
+        [user_id],
+        |row| row.get(0),
+    )?)
 }
 
 /// Returns the number of registered users.
@@ -247,6 +276,10 @@ pub fn update(
     let Some(current_role) = user_role(&transaction, id)? else {
         return Err(AppError::new(ErrorCode::NotFound));
     };
+
+    if let Some(role) = changes.role.as_deref().filter(|role| *role != current_role) {
+        check_role(role)?;
+    }
 
     if changes.role.as_deref().is_some_and(|role| role != "admin") && current_role == "admin" {
         let admin_count: i64 = transaction.query_row(

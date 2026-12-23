@@ -5,6 +5,8 @@
 
 mod common;
 
+use common::sync::{converge, Replica, Shop, INVENTORY as SHOP, PRICE};
+
 use std::fs;
 use std::path::PathBuf;
 
@@ -64,7 +66,7 @@ fn database() -> (TempDirGuard, Connection) {
         &connection,
         INVENTORY,
         &ProductBatchInput {
-            id: Some("batch-a".to_owned()),
+            id: Some("ba7c0000-0000-4000-8000-000000000001".to_owned()),
             product_id: Some(PRODUCT.to_owned()),
             name: None,
             description: None,
@@ -783,6 +785,90 @@ fn story_5_payment_history_is_newest_first_and_shows_corrections() {
             .expect("purchase history");
     assert_eq!(purchase_records.len(), 1);
     assert_eq!(purchase_records[0].amount, 600.0);
+}
+
+/// Spec 011 R7: a merge can hold a payment. Two devices correct the paid amount of one record, to 3
+/// and then to 5: the second correction, of 4, is held. Both databases are returned after the merge.
+fn corrected_twice(
+    record: impl FnOnce(&Replica, &Shop) -> String,
+    correct: impl Fn(&Replica, &Shop, &str, f64),
+) -> (Replica, Replica, Shop, String) {
+    let (a, b) = (Replica::new_install(), Replica::new_install());
+    let shop = Shop::open(&a, "owner");
+    let id = record(&a, &shop);
+    b.pull(&a);
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    correct(&a, &shop, &id, 3.0);
+    std::thread::sleep(std::time::Duration::from_millis(3));
+    correct(&b, &shop, &id, 5.0);
+    converge(&[&a, &b]);
+    (a, b, shop, id)
+}
+
+/// Ten units at [`PRICE`]: a total of 20.
+fn shop_sale(shop: &Shop, paid: f64) -> SaleInput {
+    SaleInput {
+        customer_id: Some(shop.customer.clone()),
+        products: vec![SaleLineInput {
+            id: shop.product.clone(),
+            quantity: 10,
+            unit_price: PRICE,
+        }],
+        ..sale_input(&shop.user, paid, 10, PRICE, None)
+    }
+}
+
+fn shop_purchase(shop: &Shop, paid: f64) -> PurchaseInput {
+    let mut input = purchase_input(&shop.user, paid, 10, PRICE);
+    input.provider_id = Some(shop.provider.clone());
+    input.products[0].id = Some(shop.product.clone());
+    input
+}
+
+#[test]
+fn a_held_payment_is_left_out_of_the_history_and_of_the_paid_amount() {
+    let (a, _b, shop, sale) = corrected_twice(
+        |replica, shop| replica.sell(shop, 10),
+        |replica, shop, sale, amount| {
+            sale_write::update_with_items(replica, SHOP, sale, &shop_sale(shop, amount))
+                .expect("correct the paid amount");
+        },
+    );
+    assert_eq!(paid(&a, "Sale", &sale), 3.0);
+
+    // Only 3 of 20 counts, so 17 can still be paid.
+    sale_write::update_payment(&a, &sale, &sale_payment(&shop.user, 17.0))
+        .expect("the held amount is still to pay");
+    assert_eq!(paid(&a, "Sale", &sale), 20.0);
+    let history: Vec<f64> = inventory_management::ledger::payments::sale_payments(&a, &sale)
+        .expect("history")
+        .iter()
+        .map(|record| record.amount)
+        .collect();
+    assert_eq!(history, vec![17.0, 2.0, 1.0]);
+}
+
+/// An edit of the paid amount of a purchase corrects what counts, not the held payment.
+#[test]
+fn a_held_payment_is_left_out_when_a_purchase_edit_corrects_the_paid_amount() {
+    let (a, _b, shop, purchase) = corrected_twice(
+        |replica, shop| replica.buy(shop, 10),
+        |replica, shop, purchase, amount| {
+            purchase_write::update_with_items(
+                replica,
+                SHOP,
+                purchase,
+                &shop_purchase(shop, amount),
+            )
+            .expect("correct the paid amount");
+        },
+    );
+    assert_eq!(paid(&a, "Purchase", &purchase), 3.0);
+
+    purchase_write::update_with_items(&a, SHOP, &purchase, &shop_purchase(&shop, 10.0))
+        .expect("edit the paid amount");
+
+    assert_eq!(paid(&a, "Purchase", &purchase), 10.0);
 }
 
 fn query_plan(connection: &Connection, sql: &str, value: &str) -> String {

@@ -31,6 +31,7 @@ use inventory_management::sales::{
 use inventory_management::startup::{self, migrate};
 use inventory_management::sync::actor::acting_user;
 use inventory_management::sync::clock::TimeSource;
+use inventory_management::sync::format::compress;
 use inventory_management::sync::format::{Change, Operation};
 use inventory_management::sync::receive::{self, Summary};
 use inventory_management::sync::replay;
@@ -44,7 +45,7 @@ const SPARE_INVENTORY: &str = "inv-2";
 const PRODUCT: &str = "prod-1";
 /// A product with no batch, so a purchase or a new batch of it creates one.
 const BARE_PRODUCT: &str = "prod-2";
-const BATCH: &str = "batch-a";
+const BATCH: &str = "ba7c0000-0000-4000-8000-000000000001";
 const CUSTOMER: &str = "cust-1";
 const PROVIDER: &str = "prov-1";
 const OWNER: &str = "owner";
@@ -127,6 +128,10 @@ const NOT_BUSINESS_WRITES: &[&str] = &[
     "delete_safety_copy",
 ];
 
+/// Commands that log a change without an acting user, so they cannot be a row of `CASES`. The
+/// handover's change is tested in `inventories.rs` (spec 011, research R12).
+const LOGGED_WITHOUT_USER: &[&str] = &["adopt_device_currency"];
+
 /// One write command.
 struct Case {
     command: &'static str,
@@ -158,7 +163,7 @@ const CASES: &[Case] = &[
                     lastname: "New".to_owned(),
                     username: "nora".to_owned(),
                     password: PLAIN_PASSWORD.to_owned(),
-                    role: Some("user".to_owned()),
+                    role: Some("assistant".to_owned()),
                 },
                 Some(user),
             )
@@ -170,7 +175,7 @@ const CASES: &[Case] = &[
                 "User",
                 id,
                 json!({"firstname": "Nora", "lastname": "New", "username": "nora", "password": "*",
-                       "role": "user", "createdAt": "*", "updatedAt": "*"}),
+                       "role": "assistant", "createdAt": "*", "updatedAt": "*"}),
             )]
         },
     },
@@ -220,14 +225,14 @@ const CASES: &[Case] = &[
         user: OLGA,
         setup: no_setup,
         run: |connection, _, user| {
-            inventories::create(connection, "Branch", user).map(|created| created.id)
+            inventories::create(connection, "Branch", None, user).map(|created| created.id)
         },
         record: "Inventory",
         expected: |id, _| {
             vec![create(
                 "Inventory",
                 id,
-                json!({"name": "Branch", "currency": null, "createdAt": "*", "updatedAt": "*"}),
+                json!({"name": "Branch", "currency": "EGP", "createdAt": "*", "updatedAt": "*"}),
             )]
         },
     },
@@ -236,7 +241,8 @@ const CASES: &[Case] = &[
         user: OLGA,
         setup: |_| INVENTORY.to_owned(),
         run: |connection, target, user| {
-            inventories::update(connection, target, "Central", user).map(|updated| updated.id)
+            inventories::update(connection, target, Some("Central"), None, user)
+                .map(|updated| updated.id)
         },
         record: "Inventory",
         expected: |id, _| {
@@ -266,7 +272,12 @@ const CASES: &[Case] = &[
             products::create(
                 connection,
                 SPARE_INVENTORY,
-                &batch_input("prod-spare", Some("batch-spare"), 3, OWNER),
+                &batch_input(
+                    "prod-spare",
+                    Some("ba7c0000-0000-4000-8000-000000000008"),
+                    3,
+                    OWNER,
+                ),
             )
             .expect("spare batch");
             let mut sale = sale_input(OWNER, "prod-spare", 1, 0.0, DUE_DATE);
@@ -1080,7 +1091,7 @@ fn check_success(case: &Case) -> Result<(), String> {
             },
         )
         .expect("the new change");
-    let change = Change::parse(&payload).map_err(|error| error.to_string())?;
+    let change = Change::from_stored(&payload).map_err(|error| error.to_string())?;
     let envelope = &change.envelope;
 
     let mut problems = Vec::new();
@@ -1110,7 +1121,7 @@ fn check_success(case: &Case) -> Result<(), String> {
     if envelope.start || status != "ready" {
         problems.push(format!("start {} status {status}", envelope.start));
     }
-    if String::from_utf8_lossy(&payload).contains(PLAIN_PASSWORD) {
+    if String::from_utf8_lossy(change.bytes()).contains(PLAIN_PASSWORD) {
         problems.push("the payload holds the plain password".to_owned());
     }
     if !envelope
@@ -1502,6 +1513,7 @@ fn every_command_is_a_logged_write_or_listed_as_not_writing_business_data() {
         .iter()
         .map(|case| case.command)
         .chain(NOT_BUSINESS_WRITES.iter().copied())
+        .chain(LOGGED_WITHOUT_USER.iter().copied())
         .collect();
     let unlisted: Vec<&&str> = commands
         .iter()
@@ -1544,9 +1556,9 @@ fn store(
         .expect("device");
     connection
         .execute(
-            "INSERT INTO \"Change\" (device, seq, clockMs, counter, formatVersion, appVersion, recordedAt, payload, status)
-             SELECT localId, ?2, ?3, 0, 1, '3.0.0', ?4, ?5, ?6 FROM Device WHERE deviceId = ?1",
-            params![device, i64::try_from(seq).expect("seq"), clock_ms, NOW, payload, status],
+            "INSERT INTO \"Change\" (device, seq, clockMs, counter, formatVersion, appVersion, recordedAt, resolves, payload, status)
+             SELECT localId, ?2, ?3, 0, 1, '3.0.0', ?4, 0, ?5, ?6 FROM Device WHERE deviceId = ?1",
+            params![device, i64::try_from(seq).expect("seq"), clock_ms, NOW, compress(payload).expect("compress"), status],
         )
         .expect("stored change");
 }
@@ -2013,8 +2025,8 @@ fn insert_or_replace_cannot_overwrite_a_logged_change() {
     };
     let before = stored(&connection);
     let columns =
-        "device, seq, clockMs, counter, formatVersion, appVersion, recordedAt, payload, status";
-    let values = "clockMs, counter, formatVersion, appVersion, recordedAt, x'00', status";
+        "device, seq, clockMs, counter, formatVersion, appVersion, recordedAt, resolves, payload, status";
+    let values = "clockMs, counter, formatVersion, appVersion, recordedAt, resolves, x'00', status";
 
     for (label, sql) in [
         (
@@ -2056,7 +2068,8 @@ const NEEDS_UPDATE_SEARCH: &str =
 
 #[test]
 fn the_search_for_changes_needing_an_update_uses_the_partial_index() {
-    let source = include_str!("../src/sync/transaction.rs");
+    // A Windows checkout has CRLF line endings.
+    let source = include_str!("../src/sync/transaction.rs").replace("\r\n", "\n");
     assert!(
         source.contains(&NEEDS_UPDATE_SEARCH.replace('"', "\\\"")),
         "this test must explain the query that commit runs"
@@ -2088,6 +2101,7 @@ fn the_log_tables_are_laid_out_as_measured() {
     );
     let position = |name: &str| columns.iter().position(|column| column == name);
     assert!(position("status") < position("payload"), "{columns:?}");
+    assert!(position("resolves") < position("payload"), "{columns:?}");
 
     assert_eq!(
         texts(

@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/dialog.tsx';
 import { Input } from '@/components/ui/input.tsx';
 import { isMobilePlatform } from '@/lib/backend.ts';
+import { BackendError } from '@/lib/backend-errors.ts';
 import { signIn } from '@/services/auth.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 import { useLockStore } from '@/store/lock.store.ts';
@@ -54,8 +55,10 @@ export function LockScreen() {
       }
       setPassword('');
       setUsername('');
-    } catch {
-      setError(t('lock.wrongPassword'));
+    } catch (error) {
+      const blocked =
+        error instanceof BackendError && error.code === 'SIGN_IN_BLOCKED';
+      setError(blocked ? error.message : t('lock.wrongPassword'));
     }
   };
 

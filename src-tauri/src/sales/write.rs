@@ -99,10 +99,12 @@ fn cents_to_units(cents: i64) -> f64 {
     cents as f64 / 100.0
 }
 
-/// The sum of the payments recorded for this sale, in cents. The payments are the source of truth.
+/// The sum of the applied payments of this sale, in cents. The payments are the source of truth; a
+/// merge can hold one, which `AppliedAmount` records.
 fn paid_cents(transaction: &Transaction<'_>, sale_id: &str) -> Result<i64, AppError> {
     Ok(transaction.query_row(
-        "SELECT COALESCE(SUM(amountCents), 0) FROM Payment WHERE saleId=?1",
+        "SELECT COALESCE(SUM(COALESCE(a.applied, p.amountCents)), 0) FROM Payment p
+         LEFT JOIN AppliedAmount a ON a.recordId = p.id WHERE p.saleId=?1",
         [sale_id],
         |row| row.get(0),
     )?)
@@ -124,6 +126,31 @@ fn require_admin_when_flagged(
     } else {
         Ok(())
     }
+}
+
+/// A negative price is allowed only on a line that the sale already holds for that product at that
+/// price: old data may have one, and editing the sale must not be refused for it.
+fn require_prices(
+    transaction: &Transaction<'_>,
+    sale_id: &str,
+    lines: &[SaleLineInput],
+) -> Result<(), AppError> {
+    if lines.iter().all(|line| line.unit_price >= 0.0) {
+        return Ok(());
+    }
+    let stored = stored_lines(transaction, sale_id)?;
+    let unchanged = |line: &SaleLineInput| {
+        stored
+            .iter()
+            .any(|(product, _, _, price)| *product == line.id && *price == line.unit_price)
+    };
+    if lines
+        .iter()
+        .any(|line| line.unit_price < 0.0 && !unchanged(line))
+    {
+        return Err(AppError::new(ErrorCode::PriceBelowZero));
+    }
+    Ok(())
 }
 
 /// The current and the requested paid amount in cents for an edit. A requested amount within
@@ -166,6 +193,9 @@ fn create_in_transaction(
     inventory_id: &str,
     input: &SaleInput,
 ) -> Result<Sale, AppError> {
+    if input.products.iter().any(|line| line.unit_price < 0.0) {
+        return Err(AppError::new(ErrorCode::PriceBelowZero));
+    }
     let paid_cents = to_cents(input.paid_amount)?;
     check_paid(paid_cents, total_of(input))?;
     let customer_id = match input
@@ -385,6 +415,7 @@ pub fn update_with_items(
     let transaction = LoggedTransaction::begin(connection, &actor)?;
     require_sale_in_inventory(&transaction, inventory_id, id)?;
     require_admin_when_flagged(&transaction, &actor, id)?;
+    require_prices(&transaction, id, &input.products)?;
     let (current_cents, requested_cents) = edited_paid_cents(&transaction, id, input)?;
 
     let customer_id = match input

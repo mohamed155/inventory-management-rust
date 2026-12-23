@@ -1,5 +1,5 @@
 import { zodResolver } from '@hookform/resolvers/zod';
-import { Activity, useEffect, useMemo } from 'react';
+import { Activity, useEffect, useMemo, useRef } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
@@ -28,6 +28,10 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select.tsx';
+import { RecordChangedNotice } from '@/components/record-changed-notice.tsx';
+import { mergeIntoForm, useRecordChanged } from '@/hooks/use-record-changed.ts';
+import { backend, type SafeUser } from '@/lib/backend.ts';
+import { unwrap } from '@/lib/ipc.ts';
 import type { CurrentUser, UserRole } from '@/models/user.ts';
 import { createUser, updateUser } from '@/services/auth.ts';
 import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
@@ -36,8 +40,20 @@ type UserFormDialogProps = {
   open: boolean;
   onClose: () => void;
   onSuccess: () => void;
-  user?: CurrentUser;
+  /** `updatedAt` tells a received password change apart: the password itself is never read. */
+  user?: CurrentUser & { updatedAt?: Date | string };
 };
+
+// The stored password is never read back, so the field always starts empty.
+const toValues = (
+  user?: Pick<CurrentUser, 'firstname' | 'lastname' | 'username' | 'role'>,
+) => ({
+  firstname: user?.firstname ?? '',
+  lastname: user?.lastname ?? '',
+  username: user?.username ?? '',
+  password: '',
+  role: (user?.role as UserRole) ?? 'assistant',
+});
 
 function UserFormDialog({
   open,
@@ -67,26 +83,34 @@ function UserFormDialog({
 
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
-    defaultValues: {
-      firstname: '',
-      lastname: '',
-      username: '',
-      password: '',
-      role: 'assistant',
-    },
+    defaultValues: toValues(),
   });
 
+  /** When the record the form is filled with was last saved. */
+  const savedAt = useRef<number | null>(null);
+
   useEffect(() => {
-    form.reset({
-      firstname: user?.firstname ?? '',
-      lastname: user?.lastname ?? '',
-      username: user?.username ?? '',
-      password: '',
-      role: (user?.role as UserRole) ?? 'assistant',
-    });
+    savedAt.current = user?.updatedAt ? new Date(user.updatedAt).getTime() : null;
+    form.reset(toValues(user));
   }, [form, user]);
 
+  const applyReceived = (fresh: SafeUser) => {
+    const updatedAt = new Date(fresh.updatedAt).getTime();
+    const savedElsewhere =
+      savedAt.current !== null && updatedAt !== savedAt.current;
+    savedAt.current = updatedAt;
+    return mergeIntoForm(form, toValues(fresh)) || savedElsewhere;
+  };
+
+  const record = useRecordChanged<SafeUser | null>({
+    records: open && user ? [{ type: 'User', id: user.id }] : null,
+    load: () => backend.getUserById(user?.id ?? '').then(unwrap),
+    apply: (fresh) => fresh !== null && applyReceived(fresh),
+  });
+
   const onSubmit = async () => {
+    // A received change may have refreshed the fields, so they are checked again.
+    if (isEdit && !((await record.canSave()) && (await form.trigger()))) return;
     const values = form.getValues();
     try {
       if (isEdit && user) {
@@ -136,6 +160,7 @@ function UserFormDialog({
               {isEdit ? t('Edit User') : t('Create User')}
             </DialogTitle>
           </DialogHeader>
+          <RecordChangedNotice notice={record.notice} />
           <FieldGroup>
             <div className="flex items-center gap-4">
               <Controller

@@ -27,6 +27,7 @@
     "allow-get-inventories-count",
     "allow-update-inventory",
     "allow-delete-inventory",
+    "allow-adopt-device-currency",
     "allow-get-customers-paginated",
     "allow-get-customers",
     "allow-get-customer-by-id",

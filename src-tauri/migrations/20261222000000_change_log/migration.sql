@@ -1,6 +1,6 @@
 -- Spec 011: change log, merging and conflict detection (data-model.md; research R1, R3, R5, R8, R11, R12).
 -- Tauri-only migration: it creates the append-only triggers on Change (research R8).
--- It also creates the capture triggers, which refuse unlogged writes (R1), and replaces four spec 010 triggers.
+-- It also creates the capture triggers, which refuse unlogged writes (R1), and replaces five spec 010 triggers.
 -- Singleton tables use id = 1 so that their one-row rule is enforced by the database.
 
 -- Changed table: currency per inventory (R12). Empty for existing inventories until the handover.
@@ -25,8 +25,11 @@ CREATE TABLE "Change" (
     "userId" TEXT,
     "userName" TEXT,
     "recordedAt" DATETIME NOT NULL,
-    -- Before "payload", so reading it does not walk the payload's overflow pages.
+    -- Before "payload", so reading them does not walk the payload's overflow pages.
     "status" TEXT NOT NULL CHECK ("status" IN ('waiting', 'ready', 'needs_update', 'rejected')),
+    -- Whether the uncompressed payload holds the text "resolve" (no default: every insert must say).
+    "resolves" INTEGER NOT NULL CHECK ("resolves" IN (0, 1)),
+    -- The change's JSON bytes, zlib-compressed (T090). Exchanged uncompressed.
     "payload" BLOB NOT NULL,
     CONSTRAINT "Change_device_seq_key" UNIQUE ("device", "seq"),
     CONSTRAINT "Change_device_fkey" FOREIGN KEY ("device") REFERENCES "Device" ("localId") ON DELETE RESTRICT ON UPDATE CASCADE
@@ -34,6 +37,10 @@ CREATE TABLE "Change" (
 CREATE INDEX "Change_clockMs_counter_idx" ON "Change"("clockMs", "counter");
 -- Every commit searches for the changes that need an update.
 CREATE INDEX "Change_needs_update_idx" ON "Change"("device", "seq") WHERE "status" = 'needs_update';
+-- A replay of part of the log first searches for a resolution.
+CREATE INDEX "Change_resolves_idx" ON "Change"("id") WHERE "resolves" = 1 AND "status" = 'ready';
+-- Every received set searches for the changes that wait.
+CREATE INDEX "Change_waiting_idx" ON "Change"("device", "seq") WHERE "status" = 'waiting';
 
 CREATE TABLE "ChangeTouch" (
     "recordType" TEXT NOT NULL,
@@ -92,6 +99,9 @@ CREATE TABLE "ConflictPart" (
     CONSTRAINT "ConflictPart_pkey" PRIMARY KEY ("conflictId", "device", "seq", "role", "recordType", "recordId"),
     CONSTRAINT "ConflictPart_conflictId_fkey" FOREIGN KEY ("conflictId") REFERENCES "Conflict" ("id") ON DELETE CASCADE ON UPDATE CASCADE
 );
+-- A save asks, for each record it touches, whether a conflict names it.
+CREATE INDEX "Conflict_scopeId_idx" ON "Conflict"("scopeId");
+CREATE INDEX "ConflictPart_recordId_idx" ON "ConflictPart"("recordId");
 
 CREATE TABLE "SignInBlock" (
     "userId" TEXT NOT NULL PRIMARY KEY,
@@ -144,7 +154,7 @@ BEGIN
     SELECT RAISE(ABORT, 'IMMUTABLE');
 END;
 
-CREATE TRIGGER "change_no_update" BEFORE UPDATE OF "id", "device", "seq", "clockMs", "counter", "formatVersion", "appVersion", "userId", "userName", "recordedAt", "payload" ON "Change"
+CREATE TRIGGER "change_no_update" BEFORE UPDATE OF "id", "device", "seq", "clockMs", "counter", "formatVersion", "appVersion", "userId", "userName", "recordedAt", "resolves", "payload" ON "Change"
 BEGIN
     SELECT RAISE(ABORT, 'IMMUTABLE');
 END;
@@ -171,6 +181,7 @@ DROP TRIGGER IF EXISTS "stock_movement_apply";
 DROP TRIGGER IF EXISTS "payment_apply_sale";
 DROP TRIGGER IF EXISTS "payment_apply_purchase";
 DROP TRIGGER IF EXISTS "product_batch_not_negative_insert";
+DROP TRIGGER IF EXISTS "product_batch_not_negative_update";
 
 -- A movement moves the batch by its applied amount (AppliedAmount) when that differs from its change.
 CREATE TRIGGER "stock_movement_apply" AFTER INSERT ON "StockMovement"
@@ -198,6 +209,14 @@ END;
 -- restored (research R6: a new device may receive a batch that is at -2).
 CREATE TRIGGER "product_batch_not_negative_insert" BEFORE INSERT ON "ProductBatch"
 WHEN NEW."quantity" < 0 AND NOT ((SELECT "mode" FROM "SyncState" WHERE "id" = 1) IS 'apply' AND EXISTS (SELECT 1 FROM "BatchBaseline" WHERE "batchId" = NEW."id" AND "quantity" = NEW."quantity"))
+BEGIN
+    SELECT RAISE(ABORT, 'NEGATIVE_STOCK');
+END;
+
+-- No batch is lowered below zero, except by replay: a batch whose baseline is negative may be written at
+-- any value from that baseline up, also one below the value it holds now (constitution 2.1.0).
+CREATE TRIGGER "product_batch_not_negative_update" BEFORE UPDATE OF "quantity" ON "ProductBatch"
+WHEN NEW."quantity" < 0 AND NEW."quantity" < OLD."quantity" AND NOT ((SELECT "mode" FROM "SyncState" WHERE "id" = 1) IS 'apply' AND EXISTS (SELECT 1 FROM "BatchBaseline" WHERE "batchId" = NEW."id" AND "quantity" < 0 AND NEW."quantity" >= "quantity"))
 BEGIN
     SELECT RAISE(ABORT, 'NEGATIVE_STOCK');
 END;

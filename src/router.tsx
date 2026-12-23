@@ -11,7 +11,12 @@ import Sales from '@/pages/sales.tsx';
 import Settings from '@/pages/settings.tsx';
 import Signup from '@/pages/signup.tsx';
 import { getUsersCount } from '@/services/auth.ts';
-import { createInventory, getAllInventories } from '@/services/inventory.ts';
+import { queryClient } from '@/lib/query-client.ts';
+import {
+  createInventory,
+  getAllInventories,
+  inventoryKeys,
+} from '@/services/inventory.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 
@@ -61,9 +66,12 @@ const router = createHashRouter([
       if (inventories.length === 0) {
         const created = await createInventory('المخزن الرئيسي');
         setActiveInventoryId(created.id);
+        inventories.push(created);
       } else if (!activeInventoryId || !inventories.some((inv) => inv.id === activeInventoryId)) {
         setActiveInventoryId(inventories[0].id);
       }
+      // The pages read the currency from here on their first render.
+      queryClient.setQueryData(inventoryKeys.all, inventories);
 
       return null;
     },

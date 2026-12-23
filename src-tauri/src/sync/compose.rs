@@ -226,7 +226,7 @@ fn creating_change(
     let mut rows = statement.query(params![record_type, id])?;
     while let Some(row) = rows.next()? {
         let payload: Vec<u8> = row.get(0)?;
-        let change = Change::parse(&payload)
+        let change = Change::from_stored(&payload)
             .map_err(|_| AppError::internal("a stored change cannot be read"))?;
         let operations = change
             .operations()
@@ -245,7 +245,7 @@ fn creating_change(
 /// What a write of `field` replaces: the newest write, else the creating change (data-model.md
 /// `FieldHead`), else `builtin` for the built-in inventory. Every other record has a creating change,
 /// written when it was made or by the upgrade's starting changes.
-fn replaces(
+pub(super) fn replaces(
     connection: &Connection,
     record_type: &str,
     id: &str,

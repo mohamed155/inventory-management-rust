@@ -13,6 +13,7 @@ import {
   FieldLabel,
 } from '@/components/ui/field.tsx';
 import { Input } from '@/components/ui/input.tsx';
+import { BackendError } from '@/lib/backend-errors.ts';
 import { getUsersCount, signIn } from '@/services/auth.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 
@@ -64,8 +65,10 @@ function Login() {
       } else {
         toast(t('Invalid username or password'));
       }
-    } catch {
-      toast(t('Invalid username or password'));
+    } catch (error) {
+      const blocked =
+        error instanceof BackendError && error.code === 'SIGN_IN_BLOCKED';
+      toast(blocked ? error.message : t('Invalid username or password'));
     }
   };
 

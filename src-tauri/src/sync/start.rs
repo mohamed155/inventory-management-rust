@@ -5,7 +5,7 @@
 //! It runs inside the migration runner's transaction, so it never begins, commits or rolls back. Its error
 //! texts reach the startup log and must never contain row data.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use chrono::{TimeZone, Utc};
 use rusqlite::types::Value;
@@ -13,11 +13,13 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value as Json;
 
 use crate::error::AppError;
+use crate::startup::report;
 use crate::sync::capture::{current_row, Row};
 use crate::sync::clock::{next_clock, Clock, SystemClock, TimeSource};
 use crate::sync::compose::{
     is_derived, lines, movement, payment, to_json, Touches, BUILTIN_INVENTORY,
 };
+use crate::sync::diagnostics;
 use crate::sync::format::{
     body_value, Baseline, Change, Delete, Envelope, FieldChange, Items, Movement, Operation,
     Replaces, Touch,
@@ -69,6 +71,8 @@ struct Writer<'a> {
     device_id: String,
     seq: u64,
     clock: Option<Clock>,
+    /// The `(table, id)` of the rows that no receiver could hold (see [`left_out`]).
+    left_out: HashSet<(&'static str, String)>,
     pending: Chunk<'a>,
     bytes: usize,
 }
@@ -86,6 +90,7 @@ impl<'a> Writer<'a> {
             device_id,
             seq: 0,
             clock: None,
+            left_out: HashSet::new(),
             pending: Chunk::new(connection),
             bytes: 0,
         })
@@ -147,8 +152,8 @@ impl<'a> Writer<'a> {
 
         let seq = i64::try_from(self.seq).map_err(|_| AppError::internal("seq is too large"))?;
         self.connection.execute(
-            "INSERT INTO \"Change\" (device, seq, clockMs, counter, formatVersion, appVersion, userId, userName, recordedAt, payload, status)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, ?7, ?8, 'ready')",
+            "INSERT INTO \"Change\" (device, seq, clockMs, counter, formatVersion, appVersion, userId, userName, recordedAt, resolves, payload, status)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, NULL, ?7, ?8, ?9, 'ready')",
             params![
                 self.local_id,
                 seq,
@@ -157,7 +162,10 @@ impl<'a> Writer<'a> {
                 BODY_VERSION,
                 env!("CARGO_PKG_VERSION"),
                 at,
-                change.bytes(),
+                change.mentions_resolve(),
+                change
+                    .to_stored()
+                    .map_err(|error| AppError::internal(error.to_string()))?,
             ],
         )?;
         for touch in &touches {
@@ -199,6 +207,8 @@ pub(crate) fn write_starting_changes(connection: &Connection) -> Result<(), AppE
         return set_builtin_values(connection);
     }
     let mut writer = Writer::new(connection)?;
+    writer.left_out = orphans(connection)?;
+    report_orphans(connection, &writer.left_out)?;
     records(&mut writer, "User")?;
     inventories(&mut writer)?;
     records(&mut writer, "Product")?;
@@ -208,6 +218,130 @@ pub(crate) fn write_starting_changes(connection: &Connection) -> Result<(), AppE
     transactions(&mut writer, "Purchase")?;
     transactions(&mut writer, "Sale")?;
     writer.finish()
+}
+
+/// The records of an old database that refer to a record that is not there, or to another such record,
+/// so no other device could hold them. They stay in this database as they are and get no starting
+/// change (FR-061). Each query may rely on the ones before it.
+fn orphans(connection: &Connection) -> Result<HashSet<(&'static str, String)>, AppError> {
+    let mut found: HashSet<(&'static str, String)> = HashSet::new();
+    for table in ["Customer", "Provider", "Product"] {
+        let sql = format!(
+            "SELECT id FROM \"{table}\" WHERE inventoryId NOT IN (SELECT id FROM Inventory)"
+        );
+        found.extend(ids(connection, &sql)?.into_iter().map(|id| (table, id)));
+    }
+    let batches = connection
+        .prepare("SELECT b.id, p.id FROM ProductBatch b LEFT JOIN Product p ON p.id = b.productId")?
+        .query_map([], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, Option<String>>(1)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for (batch, product) in batches {
+        if product.is_none_or(|product| found.contains(&("Product", product))) {
+            found.insert(("ProductBatch", batch));
+        }
+    }
+    for (table, contact, column) in [
+        ("Sale", "Customer", "customerId"),
+        ("Purchase", "Provider", "providerId"),
+    ] {
+        let sql = format!(
+            "SELECT id FROM \"{table}\" t WHERE t.inventoryId NOT IN (SELECT id FROM Inventory)
+             OR t.userId NOT IN (SELECT id FROM User)
+             OR t.{column} NOT IN (SELECT id FROM \"{contact}\")"
+        );
+        found.extend(ids(connection, &sql)?.into_iter().map(|id| (table, id)));
+        let referred = connection
+            .prepare(&format!("SELECT id, {column} FROM \"{table}\""))?
+            .query_map([], |row| {
+                Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+            })?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        for (id, contact_id) in referred {
+            if found.contains(&(contact, contact_id)) {
+                found.insert((table, id));
+            }
+        }
+        for id in all_ids(connection, table)? {
+            let broken = lines(connection, table, &id)?.into_iter().any(|line| {
+                [
+                    ("Product", line.product_id),
+                    ("ProductBatch", line.batch_id),
+                ]
+                .into_iter()
+                .any(|(kind, record)| {
+                    found.contains(&(kind, record.clone()))
+                        || current_row(connection, kind, &record).is_ok_and(|row| row.is_none())
+                })
+            });
+            if broken {
+                found.insert((table, id));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// Reports the rows that are left out, as counts by table: the orphans, and the lines, movements and
+/// payments whose own record is not there.
+fn report_orphans(
+    connection: &Connection,
+    orphans: &HashSet<(&'static str, String)>,
+) -> Result<(), AppError> {
+    let mut counts: BTreeMap<&str, i64> = BTreeMap::new();
+    for (table, _) in orphans {
+        *counts.entry(table).or_default() += 1;
+    }
+    for (table, condition) in [
+        ("SaleItem", "saleId NOT IN (SELECT id FROM Sale)"),
+        (
+            "PurchaseItem",
+            "purchaseId NOT IN (SELECT id FROM Purchase)",
+        ),
+        (
+            "StockMovement",
+            "batchId NOT IN (SELECT id FROM ProductBatch)",
+        ),
+        (
+            "Payment",
+            "saleId IS NOT NULL AND saleId NOT IN (SELECT id FROM Sale)
+             OR purchaseId IS NOT NULL AND purchaseId NOT IN (SELECT id FROM Purchase)",
+        ),
+    ] {
+        let count: i64 = connection.query_row(
+            &format!("SELECT COUNT(*) FROM \"{table}\" WHERE {condition}"),
+            [],
+            |row| row.get(0),
+        )?;
+        if count > 0 {
+            counts.insert(table, count);
+        }
+    }
+    for (table, count) in counts {
+        diagnostics::note_orphans(connection, table, count)?;
+        report::log_info("sync", &format!("orphan rows left out: {table} {count}"));
+    }
+    Ok(())
+}
+
+/// Whether the log does not hold this record, so it is this database's alone: a record that the upgrade
+/// left out. Every other record of these tables has a change that wrote it. An inventory is never left
+/// out.
+pub(super) fn left_out(connection: &Connection, table: &str, id: &str) -> Result<bool, AppError> {
+    if !matches!(
+        table,
+        "Customer" | "Provider" | "Product" | "ProductBatch" | "Sale" | "Purchase"
+    ) {
+        return Ok(false);
+    }
+    let logged: bool = connection
+        .prepare_cached(
+            "SELECT EXISTS (SELECT 1 FROM ChangeTouch
+             WHERE recordType = ?1 AND recordId = ?2 AND role = 'write')",
+        )?
+        .query_row([table, id], |row| row.get(0))?;
+    Ok(!logged)
 }
 
 /// Whether the database holds nothing but the untouched built-in inventory.
@@ -278,6 +412,9 @@ fn create(record_type: &str, id: &str, fields: BTreeMap<String, Json>) -> Operat
 fn records(writer: &mut Writer<'_>, table: &'static str) -> Result<(), AppError> {
     let connection = writer.connection;
     for id in all_ids(connection, table)? {
+        if writer.left_out.contains(&(table, id.clone())) {
+            continue;
+        }
         let row = row_of(connection, table, &id)?;
         let mut chunk = Chunk::new(connection);
         chunk.touches.add(table, &id, "write")?;
@@ -365,6 +502,9 @@ fn batches(writer: &mut Writer<'_>) -> Result<(), AppError> {
     let mut history = connection
         .prepare("SELECT id FROM StockMovement WHERE batchId = ?1 ORDER BY createdAt, rowid")?;
     for id in all_ids(connection, "ProductBatch")? {
+        if writer.left_out.contains(&("ProductBatch", id.clone())) {
+            continue;
+        }
         let row = row_of(connection, "ProductBatch", &id)?;
         let Some(Value::Integer(quantity)) = row.get("quantity") else {
             return Err(AppError::internal("a batch quantity is not a number"));
@@ -422,6 +562,9 @@ fn transactions(writer: &mut Writer<'_>, record_type: &'static str) -> Result<()
         "SELECT id FROM Payment WHERE {column} = ?1 ORDER BY createdAt, rowid"
     ))?;
     for id in all_ids(connection, record_type)? {
+        if writer.left_out.contains(&(record_type, id.clone())) {
+            continue;
+        }
         let row = row_of(connection, record_type, &id)?;
         let mut fields = fields_of(record_type, &row)?;
         let remainder: Option<f64> = connection
@@ -523,7 +666,7 @@ mod tests {
                 |row| row.get(0),
             )
             .unwrap();
-        let change = Change::parse(&payload).unwrap();
+        let change = Change::from_stored(&payload).unwrap();
         change.envelope.body["ops"][0]["fields"][column]["replaces"].clone()
     }
 

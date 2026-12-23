@@ -2,6 +2,7 @@ use tauri::State;
 
 use crate::db::{ipc_count, Db};
 use crate::error::AppError;
+use crate::handover::preferences::CurrencyCode;
 
 use super::repo::{self, Inventory};
 
@@ -16,10 +17,11 @@ pub async fn get_all_inventories(db: State<'_, Db>) -> Result<Vec<Inventory>, Ap
 pub async fn create_inventory(
     db: State<'_, Db>,
     name: String,
+    currency: Option<CurrencyCode>,
     user_id: String,
 ) -> Result<Inventory, AppError> {
     db.run("create_inventory", move |connection| {
-        repo::create(connection, &name, &user_id)
+        repo::create(connection, &name, currency, &user_id)
     })
     .await
 }
@@ -50,11 +52,12 @@ pub async fn get_inventories_count(db: State<'_, Db>) -> Result<i32, AppError> {
 pub async fn update_inventory(
     db: State<'_, Db>,
     id: String,
-    name: String,
+    name: Option<String>,
+    currency: Option<CurrencyCode>,
     user_id: String,
 ) -> Result<Inventory, AppError> {
     db.run("update_inventory", move |connection| {
-        repo::update(connection, &id, &name, &user_id)
+        repo::update(connection, &id, name.as_deref(), currency, &user_id)
     })
     .await
 }
@@ -68,6 +71,18 @@ pub async fn delete_inventory(
 ) -> Result<(), AppError> {
     db.run("delete_inventory", move |connection| {
         repo::delete(connection, &id, &user_id)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn adopt_device_currency(
+    db: State<'_, Db>,
+    currency: CurrencyCode,
+) -> Result<(), AppError> {
+    db.run("adopt_device_currency", move |connection| {
+        repo::adopt_device_currency(connection, currency)
     })
     .await
 }

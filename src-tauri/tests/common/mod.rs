@@ -1,5 +1,7 @@
 #![allow(dead_code)]
 
+pub mod sync;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io;
@@ -17,7 +19,6 @@ use inventory_management::dashboard::{figures, LocalClock};
 use inventory_management::db::Db;
 use inventory_management::purchases::{self, PurchaseFilter, PurchaseListParams};
 use inventory_management::sales::{self, SaleFilter, SaleListParams};
-use inventory_management::sync::actor::Actor;
 use inventory_management::sync::transaction::LoggedTransaction;
 use inventory_management::{products, startup::migrate, time};
 
@@ -411,21 +412,19 @@ pub fn dashboard_date_value(instant: DateTime<Utc>, form: DashboardDateForm) -> 
     }
 }
 
-/// Runs a test's setup writes as one logged change made by a test actor (spec 011, research R15). An
-/// error from `write` rolls everything back and is returned unchanged.
+/// Runs a test's setup writes as one logged change (spec 011, research R15). An error from `write`
+/// rolls everything back and is returned unchanged.
+///
+/// The change is a starting one, as for data from before the upgrade: tests set up records with
+/// readable ids and old date forms, which only a starting change may hold.
 ///
 /// The connection must be idle, migrated and in capture mode `none`.
 pub fn seed<T>(
     connection: &Connection,
     write: impl FnOnce(&Connection) -> rusqlite::Result<T>,
 ) -> rusqlite::Result<T> {
-    let actor = Actor {
-        id: "seed-actor".to_owned(),
-        user_name: "seed".to_owned(),
-        is_admin: true,
-    };
     let failed = |error| rusqlite::Error::ToSqlConversionFailure(format!("{error:?}").into());
-    let transaction = LoggedTransaction::begin(connection, &actor).map_err(failed)?;
+    let transaction = LoggedTransaction::begin_before_upgrade(connection).map_err(failed)?;
     let value = write(&transaction)?;
     transaction.commit().map_err(failed)?;
     Ok(value)

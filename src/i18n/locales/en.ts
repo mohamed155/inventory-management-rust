@@ -381,14 +381,23 @@ export default {
     'The paid amount cannot be more than the total',
   'The paid amount cannot be less than 0':
     'The paid amount cannot be less than 0',
+  'The price cannot be less than 0': 'The price cannot be less than 0',
   'Enter an amount above 0, no more than the amount remaining, with at most 2 decimal places':
     'Enter an amount above 0, no more than the amount remaining, with at most 2 decimal places',
   'This issue must be fixed by a correction. It cannot be acknowledged':
     'This issue must be fixed by a correction. It cannot be acknowledged',
+  'Choose a role: admin or assistant':
+    'Choose a role: admin or assistant',
   "This account can't sign in right now. Ask an admin for help.":
     "This account can't sign in right now. Ask an admin for help.",
   'This change is too large to save. Make it in smaller steps.':
     'This change is too large to save. Make it in smaller steps.',
+  'These changes belong to a different shop.':
+    'These changes belong to a different shop.',
+  'This set of changes is too large.':
+    'This set of changes is too large.',
+  'This set of changes is damaged or not supported.':
+    'This set of changes is damaged or not supported.',
   'Correction note (optional)': 'Correction note (optional)',
   'Note must be 500 characters or fewer': 'Note must be 500 characters or fewer',
   'Batch History': 'Batch History',
@@ -425,5 +434,11 @@ export default {
   'Open record': 'Open record',
   History: 'History',
   Payments: 'Payments',
+  'This record changed while you were editing it. Check the values before saving.':
+    'This record changed while you were editing it. Check the values before saving.',
+  'This record changed while you were editing it. Save anyway?':
+    'This record changed while you were editing it. Save anyway?',
+  'This record was deleted and cannot be saved.':
+    'This record was deleted and cannot be saved.',
   'Inventory Management System': 'Inventory Management System',
 };

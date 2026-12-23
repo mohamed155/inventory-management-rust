@@ -180,7 +180,13 @@ fn snapshot(
 #[test]
 fn story_3_ac1_a_batch_used_on_a_sale_is_refused_and_the_invoice_is_unchanged() {
     let (_guard, connection) = database();
-    stock_batch(&connection, "batch-a", PRODUCT, INVENTORY, 10);
+    stock_batch(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        PRODUCT,
+        INVENTORY,
+        10,
+    );
     let sale =
         sale_write::create(&connection, INVENTORY, &sale_input(0.0, 2, 100.0)).expect("sale");
     let items_before =
@@ -189,14 +195,18 @@ fn story_3_ac1_a_batch_used_on_a_sale_is_refused_and_the_invoice_is_unchanged() 
     let before = snapshot(&connection);
 
     assert_eq!(
-        code(products::delete(&connection, "batch-a", OWNER)),
+        code(products::delete(
+            &connection,
+            "ba7c0000-0000-4000-8000-000000000001",
+            OWNER
+        )),
         ErrorCode::BatchInUse
     );
     assert_eq!(
         refused_by_database(
             &connection,
             "DELETE FROM ProductBatch WHERE id = ?1",
-            "batch-a"
+            "ba7c0000-0000-4000-8000-000000000001"
         ),
         ErrorCode::BatchInUse
     );
@@ -260,24 +270,31 @@ fn story_3_ac2_a_product_with_a_batch_used_on_a_purchase_is_refused_by_every_pat
 #[test]
 fn story_3_ac3_an_unused_batch_with_stock_deletes_together_with_its_movements() {
     let (_guard, connection) = database();
-    stock_batch(&connection, "batch-unused", PRODUCT, INVENTORY, 5);
+    stock_batch(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000009",
+        PRODUCT,
+        INVENTORY,
+        5,
+    );
     assert_eq!(
         count_where(
             &connection,
             "SELECT COUNT(*) FROM StockMovement WHERE batchId = ?1",
-            "batch-unused"
+            "ba7c0000-0000-4000-8000-000000000009"
         ),
         1,
         "the starting stock is one movement"
     );
 
-    products::delete(&connection, "batch-unused", OWNER).expect("an unused batch deletes");
+    products::delete(&connection, "ba7c0000-0000-4000-8000-000000000009", OWNER)
+        .expect("an unused batch deletes");
 
     assert_eq!(
         count_where(
             &connection,
             "SELECT COUNT(*) FROM StockMovement WHERE batchId = ?1",
-            "batch-unused"
+            "ba7c0000-0000-4000-8000-000000000009"
         ),
         0,
         "its movements leave with it"
@@ -286,7 +303,7 @@ fn story_3_ac3_an_unused_batch_with_stock_deletes_together_with_its_movements() 
         count_where(
             &connection,
             "SELECT COUNT(*) FROM ProductBatch WHERE id = ?1",
-            "batch-unused"
+            "ba7c0000-0000-4000-8000-000000000009"
         ),
         0
     );
@@ -296,28 +313,40 @@ fn story_3_ac3_an_unused_batch_with_stock_deletes_together_with_its_movements() 
 #[test]
 fn story_3_ac4_deleting_an_inventory_removes_its_movements_payments_and_issues_only() {
     let (_guard, connection) = database();
-    stock_batch(&connection, "batch-a", PRODUCT, INVENTORY, 10);
-    stock_batch(&connection, "batch-b", OTHER_PRODUCT, OTHER_INVENTORY, 7);
+    stock_batch(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000001",
+        PRODUCT,
+        INVENTORY,
+        10,
+    );
+    stock_batch(
+        &connection,
+        "ba7c0000-0000-4000-8000-000000000002",
+        OTHER_PRODUCT,
+        OTHER_INVENTORY,
+        7,
+    );
     sale_write::create(&connection, INVENTORY, &sale_input(600.0, 10, 100.0))
         .expect("a sale with a payment");
     purchase_write::create(&connection, INVENTORY, &purchase_input(0.0, 3, 50.0))
         .expect("a purchase");
     connection
         .execute(
-            "INSERT INTO DataIssue (id, inventoryId, kind, batchId, detectedAt) VALUES ('issue-a', ?1, 'mismatch', 'batch-a', ?2)",
+            "INSERT INTO DataIssue (id, inventoryId, kind, batchId, detectedAt) VALUES ('issue-a', ?1, 'mismatch', 'ba7c0000-0000-4000-8000-000000000001', ?2)",
             params![INVENTORY, NOW],
         )
         .expect("issue in the first inventory");
     connection
         .execute(
-            "INSERT INTO DataIssue (id, inventoryId, kind, batchId, detectedAt) VALUES ('issue-b', ?1, 'mismatch', 'batch-b', ?2)",
+            "INSERT INTO DataIssue (id, inventoryId, kind, batchId, detectedAt) VALUES ('issue-b', ?1, 'mismatch', 'ba7c0000-0000-4000-8000-000000000002', ?2)",
             params![OTHER_INVENTORY, NOW],
         )
         .expect("issue in the second inventory");
     let other_movements_before = count_where(
         &connection,
         "SELECT COUNT(*) FROM StockMovement WHERE batchId = ?1",
-        "batch-b",
+        "ba7c0000-0000-4000-8000-000000000002",
     );
     assert!(count_all(&connection, "Payment") > 0);
     consistent(&connection);
@@ -335,7 +364,7 @@ fn story_3_ac4_deleting_an_inventory_removes_its_movements_payments_and_issues_o
         count_where(
             &connection,
             "SELECT COUNT(*) FROM StockMovement WHERE batchId = ?1",
-            "batch-b"
+            "ba7c0000-0000-4000-8000-000000000002"
         ),
         other_movements_before,
         "the second inventory keeps its movements"

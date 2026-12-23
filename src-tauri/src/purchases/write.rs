@@ -38,6 +38,8 @@ struct NewPurchaseKey {
     production_date: Option<String>,
     expiration_date: Option<String>,
     quantity: i32,
+    /// The batch the group's lines go to, set while its stock is moved.
+    batch_id: String,
 }
 
 /// The stored content of one `PurchaseItem`, without its id.
@@ -193,8 +195,10 @@ fn record_paid_change(
     if (paid - stored).abs() < 1e-9 {
         return Ok(());
     }
+    // The applied amounts: a merge can hold a payment, which `AppliedAmount` records.
     let recorded: i64 = transaction.query_row(
-        "SELECT COALESCE(SUM(amountCents), 0) FROM Payment WHERE purchaseId = ?1",
+        "SELECT COALESCE(SUM(COALESCE(a.applied, p.amountCents)), 0) FROM Payment p
+         LEFT JOIN AppliedAmount a ON a.recordId = p.id WHERE p.purchaseId = ?1",
         [purchase_id],
         |row| row.get(0),
     )?;
@@ -231,6 +235,9 @@ fn create_in_transaction(
         .iter()
         .map(|line| line.unit_price * f64::from(line.quantity))
         .sum();
+    if input.products.iter().any(|line| line.unit_price < 0.0) {
+        return Err(AppError::new(ErrorCode::PriceBelowZero));
+    }
     if input.paid_amount < 0.0 {
         return Err(AppError::new(ErrorCode::PaidBelowZero));
     }
@@ -426,6 +433,17 @@ fn line_key(
     })
 }
 
+/// The instant of a date as stored. Data from before the upgrade may write it as other text than
+/// this app does, or as milliseconds.
+fn stored_millis(value: &Value) -> Result<Option<i64>, AppError> {
+    match value {
+        Value::Null => Ok(None),
+        value => time::parse_db(value)
+            .map(|parsed| Some(parsed.timestamp_millis()))
+            .map_err(|error| AppError::internal(error.to_string())),
+    }
+}
+
 fn read_old_purchase_keys(
     transaction: &Transaction<'_>,
     purchase_id: &str,
@@ -438,19 +456,19 @@ fn read_old_purchase_keys(
             Ok((
                 row.get::<_, String>(0)?,
                 row.get::<_, String>(1)?,
-                row.get::<_, Option<String>>(2)?,
-                row.get::<_, Option<String>>(3)?,
+                row.get::<_, Value>(2)?,
+                row.get::<_, Value>(3)?,
                 row.get::<_, i32>(4)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     let mut groups: Vec<OldPurchaseKey> = Vec::new();
     for (product_id, batch_id, production_date, expiration_date, quantity) in rows {
-        let key = line_key(
-            &product_id,
-            production_date.as_deref(),
-            expiration_date.as_deref(),
-        )?;
+        let key = PurchaseLineKey {
+            product_id,
+            production_millis: stored_millis(&production_date)?,
+            expiration_millis: stored_millis(&expiration_date)?,
+        };
         if let Some(group) = groups.iter_mut().find(|group| group.key == key) {
             group.quantity = group
                 .quantity
@@ -485,6 +503,32 @@ fn read_stored_lines(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(lines)
+}
+
+/// A negative price is allowed only on a line that the purchase already holds for that product at
+/// that price: old data may have one, and editing the purchase must not be refused for it. A line
+/// that makes a new product has no old price.
+fn require_prices(
+    transaction: &Transaction<'_>,
+    purchase_id: &str,
+    lines: &[PurchaseLineInput],
+) -> Result<(), AppError> {
+    if lines.iter().all(|line| line.unit_price >= 0.0) {
+        return Ok(());
+    }
+    let stored = read_stored_lines(transaction, purchase_id)?;
+    let unchanged = |line: &PurchaseLineInput| {
+        stored.iter().any(|old| {
+            line.id.as_deref() == Some(old.product_id.as_str()) && old.unit_price == line.unit_price
+        })
+    };
+    if lines
+        .iter()
+        .any(|line| line.unit_price < 0.0 && !unchanged(line))
+    {
+        return Err(AppError::new(ErrorCode::PriceBelowZero));
+    }
+    Ok(())
 }
 
 fn create_product_for_edit(
@@ -533,6 +577,7 @@ fn update_with_items_in_transaction(
     if !exists {
         return Err(AppError::new(ErrorCode::PurchaseNotInInventory));
     }
+    require_prices(transaction, purchase_id, &input.products)?;
 
     let provider_id = match input
         .provider_id
@@ -645,26 +690,41 @@ fn update_with_items_in_transaction(
                 production_date: resolved.production_date.clone(),
                 expiration_date: resolved.expiration_date.clone(),
                 quantity: resolved.line.quantity,
+                batch_id: String::new(),
             });
         }
     }
 
-    for group in &new_groups {
-        let old_quantity = old_groups
-            .iter()
-            .find(|old| old.key == group.key)
-            .map_or(0, |old| old.quantity);
+    for group in &mut new_groups {
+        let old_group = old_groups.iter().find(|old| old.key == group.key);
+        let old_quantity = old_group.map_or(0, |old| old.quantity);
         let delta = group
             .quantity
             .checked_sub(old_quantity)
             .ok_or_else(|| AppError::internal("purchase stock delta overflow"))?;
-        let existing_batch_id = find_batch_id(
-            transaction,
-            &group.key.product_id,
-            group.production_date.as_deref(),
-            group.expiration_date.as_deref(),
-        )?;
+        // The lines already name their batch. A search by date text misses one whose dates are
+        // stored differently, so it is only for dates the purchase did not have.
+        let old_batch_id = match old_group {
+            Some(old) => transaction
+                .query_row(
+                    "SELECT id FROM ProductBatch WHERE id = ?1",
+                    [&old.batch_id],
+                    |row| row.get::<_, String>(0),
+                )
+                .optional()?,
+            None => None,
+        };
+        let existing_batch_id = match old_batch_id {
+            Some(batch_id) => Some(batch_id),
+            None => find_batch_id(
+                transaction,
+                &group.key.product_id,
+                group.production_date.as_deref(),
+                group.expiration_date.as_deref(),
+            )?,
+        };
         if let Some(batch_id) = existing_batch_id {
+            group.batch_id.clone_from(&batch_id);
             if delta == 0 {
                 continue;
             }
@@ -694,6 +754,7 @@ fn update_with_items_in_transaction(
             )?;
         } else {
             let batch_id = Uuid::new_v4().to_string();
+            group.batch_id.clone_from(&batch_id);
             transaction.execute(
                 "INSERT INTO ProductBatch (id, productId, productionDate, expirationDate, quantity, createdAt) VALUES (?1, ?2, ?3, ?4, 0, ?5)",
                 params![batch_id, group.key.product_id, group.production_date, group.expiration_date, now],
@@ -749,13 +810,11 @@ fn update_with_items_in_transaction(
             .id
             .as_deref()
             .ok_or_else(|| AppError::internal("resolved purchase product id is missing"))?;
-        let batch_id = find_batch_id(
-            transaction,
-            product_id,
-            resolved.production_date.as_deref(),
-            resolved.expiration_date.as_deref(),
-        )?
-        .ok_or_else(|| AppError::internal("resolved purchase batch is missing"))?;
+        let batch_id = new_groups
+            .iter()
+            .find(|group| group.key == resolved.key)
+            .map(|group| group.batch_id.clone())
+            .ok_or_else(|| AppError::internal("resolved purchase batch is missing"))?;
         lines.push(StoredLine {
             product_id: product_id.to_owned(),
             batch_id,
@@ -787,7 +846,8 @@ fn update_with_items_in_transaction(
             )?;
         }
         transaction.execute(
-            "UPDATE Product SET unitPrice = ?1, isExpirable = COALESCE(?2, isExpirable), updatedAt = ?3 WHERE id = ?4",
+            // An old negative line keeps the product's own price, which may be a later one.
+            "UPDATE Product SET unitPrice = CASE WHEN ?1 < 0 THEN unitPrice ELSE ?1 END, isExpirable = COALESCE(?2, isExpirable), updatedAt = ?3 WHERE id = ?4",
             params![
                 line.unit_price,
                 resolved.line.is_expirable,
