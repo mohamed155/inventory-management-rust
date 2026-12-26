@@ -25,6 +25,7 @@ export function LockScreen() {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
+  const [pending, setPending] = useState(false);
   const [unfinishedForm, setUnfinishedForm] = useState(false);
   const usernameId = useId();
   const passwordId = useId();
@@ -47,8 +48,10 @@ export function LockScreen() {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!currentUser || (otherUserMode && !username)) return;
+    if (pending || !currentUser || (otherUserMode && !username)) return;
     setError('');
+    // The answer belongs to this form, so the form stays until it arrives.
+    setPending(true);
     try {
       // By id for the signed-in user, whose username may have changed since (spec 012, FR-061).
       const user = otherUserMode
@@ -72,6 +75,8 @@ export function LockScreen() {
         error instanceof BackendError &&
         (error.code === 'SIGN_IN_BLOCKED' || error.code === 'USERNAME_HELD');
       setError(explained ? error.message : t('lock.wrongPassword'));
+    } finally {
+      setPending(false);
     }
   };
 
@@ -129,8 +134,8 @@ export function LockScreen() {
             />
           </div>
           {error && <p role="alert" className="text-destructive">{error}</p>}
-          <Button type="submit">{t('lock.unlock')}</Button>
-          <Button type="button" variant="outline" onClick={() => chooseMode(!otherUserMode)}>
+          <Button type="submit" disabled={pending}>{t('lock.unlock')}</Button>
+          <Button type="button" variant="outline" disabled={pending} onClick={() => chooseMode(!otherUserMode)}>
             {otherUserMode ? t('lock.back') : t('lock.otherUser')}
           </Button>
         </form>

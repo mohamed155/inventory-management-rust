@@ -213,4 +213,22 @@ describe('LockScreen', () => {
     expect(next.textContent).toContain('Omar Ali');
     expect(next.querySelector('input[autocomplete="username"]')).toBeNull();
   });
+
+  it('holds the form still while a sign-in is being checked', async () => {
+    let answer: (user: CurrentUser | null) => void = () => {};
+    auth.signIn.mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    renderLock();
+    const lockDialog = await dialog();
+    press(lockDialog, 'Sign in as someone else');
+    fireEvent.change(lockDialog.querySelector('input[autocomplete="username"]') as HTMLInputElement, { target: { value: 'omar' } });
+    await submitPassword('secret123');
+    const buttons = () => Array.from(lockDialog.querySelectorAll('button'));
+    await waitFor(() => expect(buttons().every((button) => button.disabled)).toBe(true));
+    press(lockDialog, 'Back');
+    await submitPassword('secret123');
+    expect(lockDialog.querySelector('input[autocomplete="username"]')).toBeTruthy();
+    expect(auth.signIn).toHaveBeenCalledOnce();
+    answer(null);
+    await waitFor(() => expect(buttons().some((button) => button.disabled)).toBe(false));
+  });
 });
