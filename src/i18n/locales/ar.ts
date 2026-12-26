@@ -29,6 +29,7 @@ export default {
   'lock.wrongPassword': 'كلمة المرور غير صحيحة.',
   'lock.password': 'كلمة المرور',
   'lock.unlock': 'إلغاء القفل',
+  'lock.back': 'رجوع',
   'settings.lockTime': 'القفل بعد',
   'settings.lockTimeMinutes': '{{count}} دقيقة',
   'menu.open': 'القائمة',
