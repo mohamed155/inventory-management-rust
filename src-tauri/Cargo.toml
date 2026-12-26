@@ -73,3 +73,17 @@ required-features = ["sync-testing"]
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+
+# Tests spend their time inside SQLite, password hashing, compression and test-case generation.
+# Optimising only these keeps the crate itself quick to rebuild.
+[profile.dev.package]
+libsqlite3-sys.opt-level = 3
+rusqlite.opt-level = 3
+bcrypt.opt-level = 3
+blowfish.opt-level = 3
+argon2.opt-level = 3
+zlib-rs.opt-level = 3
+miniz_oxide.opt-level = 3
+flate2.opt-level = 3
+sha2.opt-level = 3
+proptest.opt-level = 3
