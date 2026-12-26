@@ -3,6 +3,8 @@ import { Printer } from 'lucide-react';
 import { useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { ReviewMark } from '@/components/conflicts/review-mark.tsx';
+import DecisionEntries from '@/components/dialogs/decision-entries.tsx';
 import { useCurrency } from '@/hooks/use-currency.ts';
 import { Button } from '@/components/ui/button.tsx';
 import {
@@ -109,8 +111,14 @@ function InvoiceDialog({ open, type, data, close }: InvoiceDialogProps) {
         <DialogContent>
           <DialogHeader>
             <DialogTitle>{invoice.title}</DialogTitle>
+            {/* Here and not in the document, which the print root shares. */}
+            <ReviewMark
+              records={[{ type: type === 'sale' ? 'Sale' : 'Purchase', id: data.id }]}
+              className="self-start"
+            />
           </DialogHeader>
           <InvoiceDocument invoice={invoice} />
+          {open && <DecisionEntries type={type} recordId={data.id} />}
           {isError && (
             <div role="alert" className="space-y-2">
               <p>{t('invoice.loadFailed')}</p>

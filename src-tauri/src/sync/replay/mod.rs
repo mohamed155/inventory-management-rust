@@ -14,6 +14,8 @@
 mod access;
 mod deletes;
 mod payments;
+pub mod permission;
+mod picks;
 mod registers;
 mod resolutions;
 mod reuse;
@@ -26,7 +28,7 @@ mod write;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use rusqlite::types::Value as SqlValue;
-use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde_json::Value as Json;
 
 use crate::error::AppError;
@@ -34,18 +36,42 @@ use crate::ledger::issues::{
     close_fixed_negative_stock, close_fixed_paid_out_of_range, raise_starting_issue, StartingIssue,
 };
 use crate::ledger::payments::PaymentTarget;
-use crate::sync::compose::{is_derived, BUILTIN_INVENTORY, ITEMS};
-use crate::sync::conflicts::{self, ConflictType, Found, Part, Role};
+use crate::sync::capture::current_row;
+use crate::sync::compose::{
+    is_derived, BUILTIN_INVENTORY, COUNT_CORRECTION, ITEMS, PAID_CORRECTION,
+};
+use crate::sync::conflicts::{self, Cause, ConflictType, Found, Part, Role};
 use crate::sync::format::{
-    Change, Envelope, FieldChange, Items, Line, Movement, MovementOp, Operation, PaymentOp,
-    Replaces, Touch, WriteRef,
+    v2, Change, Envelope, FieldChange, Items, Line, Mark, Movement, MovementOp, Operation,
+    PaymentOp, Replaces, Touch, WriteRef,
 };
 use crate::sync::replay::deletes::Deletes;
-use crate::sync::replay::registers::{Register, UnitValue, Write};
+use crate::sync::replay::registers::{Register, Step, UnitValue, Write};
 use crate::sync::replay::reuse::Reuse;
 use crate::sync::replay::scope::Scope;
 use crate::sync::replay::stock::Stock;
 use crate::sync::start::{BUILTIN_CURRENCY, BUILTIN_DATE, BUILTIN_NAME, PAID_REMAINDER};
+
+/// Counts the replays made on each thread, for the speed tests (spec 012, research R7). Debug
+/// builds only.
+#[cfg(debug_assertions)]
+pub mod replays {
+    use std::cell::Cell;
+
+    thread_local! {
+        static MADE: Cell<(usize, usize)> = const { Cell::new((0, 0)) };
+    }
+
+    pub(super) fn count(full: usize, partial: usize) {
+        let (all, part) = MADE.get();
+        MADE.set((all + full, part + partial));
+    }
+
+    /// The replays of the whole log and of part of it since the last call.
+    pub fn take() -> (usize, usize) {
+        MADE.take()
+    }
+}
 
 /// The tables whose rows are records, each after the tables its rows are contained in or refer to.
 const RECORD_TABLES: [&str; 8] = [
@@ -80,6 +106,10 @@ struct Moved {
     /// The change that made it, and its position in [`Deletes`].
     write: Write,
     position: usize,
+    /// What a resolution writes beside it.
+    mark: Mark,
+    /// An increase that a resolution makes on a batch it covers.
+    covering: bool,
 }
 
 /// The `items` of one sale or purchase.
@@ -118,7 +148,7 @@ struct State {
     positions: HashMap<Write, usize>,
     claims: unique::Claims,
     /// Who cannot sign in, filled by [`access::settle`].
-    blocks: BTreeMap<String, access::Reason>,
+    blocks: BTreeMap<String, access::Block>,
     /// The records whose delete applies, filled by [`deletes::settle`].
     deleted: HashSet<Key>,
     /// The lines of each sale and purchase that apply, in the order their first `items` came.
@@ -130,20 +160,26 @@ struct State {
     /// The first movement with each id.
     movement_index: HashMap<String, usize>,
     payments: Vec<PaymentOp>,
+    /// What a resolution writes beside each of `payments`.
+    payment_marks: Vec<Mark>,
     /// The first payment with each id.
     payment_index: HashMap<String, usize>,
     /// What is kept to find and leave out changes that use a taken id.
     reuse: Reuse,
     held_payments: HashSet<String>,
-    /// The record, replaced write, change and ID of each paid correction, in agreed order.
-    corrections: Vec<(Key, Option<Write>, Write, String)>,
-    /// The batch, replaced write, change and movement of each count correction, in agreed order.
-    counts: Vec<(String, Option<Write>, Write, String)>,
+    /// The picks that count, in agreed order.
+    picks: Vec<picks::Picked>,
+    /// The record, change and ID of each paid correction and pick of one, in agreed order.
+    corrections: Vec<(Key, Step, Write, Option<String>)>,
+    /// The batch, change and movement of each count correction and pick of one, in agreed order.
+    counts: Vec<(String, Step, Write, Option<String>)>,
     /// The record, change and ID of every payment.
     payment_writes: Vec<(Key, Write, String)>,
     /// What applies of each movement.
     stock: Stock,
     conflicts: Vec<Found>,
+    /// What [`permission::role_at`] found.
+    roles: permission::Roles,
     /// The resolutions of the log, and what they close (see [`resolutions`]).
     resolutions: resolutions::Resolutions,
     baselines: BTreeMap<String, i64>,
@@ -183,16 +219,19 @@ impl Money {
 /// written, so it changes nothing when the database already agrees.
 pub fn rebuild_all(connection: &Connection) -> Result<(), AppError> {
     let transaction = Transaction::new_unchecked(connection, TransactionBehavior::Immediate)?;
-    rebuild_in(&transaction)?;
+    rebuild_in(&transaction, Cause::Received)?;
     transaction.commit()?;
     Ok(())
 }
 
 /// [`rebuild_all`] inside the caller's transaction, so what changed the log is applied with it.
-pub(super) fn rebuild_in(transaction: &Transaction<'_>) -> Result<(), AppError> {
+/// `cause` is what a note says about a conflict that this closes.
+pub(super) fn rebuild_in(transaction: &Transaction<'_>, cause: Cause) -> Result<(), AppError> {
     let mut state = State::from_log(transaction)?;
-    resolutions::vanished(transaction, &mut state)?;
-    store(transaction, &state)
+    if !resolutions::vanished(transaction, &mut state)? {
+        return Err(invalid("a conflict cannot be checked"));
+    }
+    store(transaction, &state, cause)
 }
 
 /// [`rebuild_in`] for the records that changes touching `touches` affect, which reads and writes only
@@ -201,37 +240,48 @@ pub(super) fn rebuild_in(transaction: &Transaction<'_>) -> Result<(), AppError> 
 pub(super) fn replay_touching<'a>(
     transaction: &Transaction<'_>,
     touches: impl IntoIterator<Item = &'a Touch>,
+    cause: Cause,
 ) -> Result<(), AppError> {
     if !reuse::any_ignored(transaction)? {
         if let Some(scope) = scope::select(transaction, touches)? {
-            let state = State::from_scope(transaction, scope)?;
-            if !state.meets_reuse(transaction)? {
-                return store(transaction, &state);
+            let mut state = State::from_scope(transaction, scope)?;
+            if !state.meets_reuse(transaction)?
+                && !state.moves_a_phone(transaction)?
+                && resolutions::vanished(transaction, &mut state)?
+            {
+                return store(transaction, &state, cause);
             }
         }
     }
-    rebuild_in(transaction)
+    rebuild_in(transaction, cause)
 }
 
-fn store(transaction: &Transaction<'_>, state: &State) -> Result<(), AppError> {
+fn store(transaction: &Transaction<'_>, state: &State, cause: Cause) -> Result<(), AppError> {
+    // Read before the rows change.
+    let names = conflicts::open_names(transaction)?;
     let kept_users = write::apply(transaction, state)?;
     // Users are only replayed with everything.
     if state.affected.is_none() {
         let mut blocks = state.blocks.clone();
         for user in kept_users {
-            blocks.entry(user).or_insert(access::Reason::DeleteHeld);
+            blocks.insert(user, access::Reason::DeleteHeld.into());
         }
         access::store(transaction, &blocks)?;
         reuse::store(transaction, state)?;
     }
     // After the rows, which the capture mode does not guard: these tables are not business data.
     applied_amounts(transaction, state)?;
+    let listed = resolutions::listed(transaction, state)?;
+    resolutions::store_decisions(transaction, state, &listed)?;
     let within = state.affected.as_ref().map(|_| &state.affected_ids);
     conflicts::store(
         transaction,
         &state.conflicts,
         &state.resolutions.closed,
+        &listed,
         within,
+        &names,
+        cause,
     )?;
     starting_issues(transaction, state)
 }
@@ -377,9 +427,38 @@ impl State {
     ) -> Result<Self, AppError> {
         // Who uses an id that a surviving record holds shows only once everything is settled, so the
         // log is read again without them, until nobody does.
+        Self::from_log_shared(connection, &keep, &permission::Roles::default(), false)
+    }
+
+    /// The admins after the user changes `changes`, for [`permission::role_at`].
+    fn admins_of(
+        connection: &Connection,
+        roles: &permission::Roles,
+        changes: &BTreeSet<Write>,
+    ) -> Result<HashSet<String>, AppError> {
+        let keep = |write| changes.contains(&write);
+        let state = Self::from_log_shared(connection, &keep, roles, true)?;
+        let admin = SqlValue::Text("admin".to_owned());
+        Ok(state
+            .records
+            .iter()
+            .filter(|record| record.key.0 == "User")
+            .filter(|record| record.fields.get("role") == Some(&admin))
+            .map(|record| record.key.1.clone())
+            .collect())
+    }
+
+    /// [`Self::from_log_of`] with the roles already found. With `users_only` the changes are those
+    /// that write a user, and what they write beside is left out, since its records may be unknown.
+    fn from_log_shared(
+        connection: &Connection,
+        keep: &impl Fn(Write) -> bool,
+        roles: &permission::Roles,
+        users_only: bool,
+    ) -> Result<Self, AppError> {
         let mut left_out = HashSet::new();
         loop {
-            let state = Self::read_log(connection, &keep, &left_out)?;
+            let state = Self::read_log(connection, keep, &left_out, roles, users_only)?;
             let found = state.reusers();
             if found.is_empty() {
                 return Ok(state);
@@ -393,9 +472,20 @@ impl State {
         connection: &Connection,
         keep: &impl Fn(Write) -> bool,
         left_out: &HashSet<Write>,
+        roles: &permission::Roles,
+        users_only: bool,
     ) -> Result<Self, AppError> {
+        #[cfg(debug_assertions)]
+        if !users_only {
+            replays::count(1, 0);
+        }
         let mut state = Self::new(connection)?;
+        state.roles = roles.clone();
+        if users_only {
+            state.affected = Some(HashSet::new());
+        }
         state.reuse.left_out = left_out.clone();
+        state.resolutions.verdicts = state.read_resolutions(connection, keep)?;
         let mut statement = connection.prepare(
             "SELECT c.payload, c.device, c.seq FROM \"Change\" c JOIN Device d ON d.localId = c.device
              WHERE c.status = 'ready' ORDER BY c.clockMs, c.counter, d.deviceId",
@@ -411,10 +501,13 @@ impl State {
             }
             let change =
                 Change::from_stored(&payload).map_err(|_| invalid("a change cannot be read"))?;
-            let operations = change
-                .operations()
-                .map_err(|_| invalid("a change body cannot be read"))?;
-            state.replay(change.envelope, operations, write, &mut writes)?;
+            let unreadable = |_| invalid("a change body cannot be read");
+            let operations = change.operations().map_err(unreadable)?;
+            let resolve = match change.envelope.v {
+                v2::VERSION => Some(change.envelope.resolution().map_err(unreadable)?),
+                _ => None,
+            };
+            state.replay(change.envelope, operations, resolve, write, &mut writes)?;
         }
         state.settle(writes)?;
         Ok(state)
@@ -422,14 +515,35 @@ impl State {
 
     /// The state of the changes `scope` selected, of which only the affected records are complete.
     fn from_scope(connection: &Connection, scope: Scope) -> Result<Self, AppError> {
+        #[cfg(debug_assertions)]
+        replays::count(0, 1);
         let mut state = Self::new(connection)?;
         state.affected_ids = scope.affected.iter().map(|key| key.1.clone()).collect();
         state.affected = Some(scope.affected);
         let mut writes = HashMap::new();
+        let made = scope.changes.iter().map(|change| {
+            let resolve = change.resolve.as_ref();
+            (
+                &change.envelope,
+                change.write,
+                &change.operations[..],
+                resolve,
+            )
+        });
+        let is_admin = |envelope: &Envelope, user: &str| {
+            permission::role_at(connection, &state.roles, &state.devices, envelope, user)
+        };
+        let names_text = |envelope: &Envelope, conflict: &str| {
+            permission::names_text(connection, &state.roles, &state.devices, envelope, conflict)
+        };
+        state.resolutions.verdicts =
+            resolutions::read_first(&state.devices, is_admin, names_text, made)?;
         for change in scope.changes {
+            // Only a version 2 resolution is ever part of a part.
             state.replay(
                 change.envelope,
                 change.operations,
+                change.resolve,
                 change.write,
                 &mut writes,
             )?;
@@ -438,11 +552,79 @@ impl State {
         Ok(state)
     }
 
+    /// [`resolutions::read_first`] for the resolutions of the log that `keep` chooses.
+    fn read_resolutions(
+        &self,
+        connection: &Connection,
+        keep: &impl Fn(Write) -> bool,
+    ) -> Result<resolutions::Verdicts, AppError> {
+        let mut statement = connection.prepare(
+            "SELECT c.payload, c.device, c.seq FROM \"Change\" c JOIN Device d ON d.localId = c.device
+             WHERE c.status = 'ready' AND c.resolves = 1 ORDER BY c.clockMs, c.counter, d.deviceId",
+        )?;
+        let mut rows = statement.query([])?;
+        let mut made = Vec::new();
+        while let Some(row) = rows.next()? {
+            let payload: Vec<u8> = row.get(0)?;
+            let write: Write = (row.get(1)?, row.get(2)?);
+            if !keep(write) {
+                continue;
+            }
+            let change =
+                Change::from_stored(&payload).map_err(|_| invalid("a change cannot be read"))?;
+            let unreadable = |_| invalid("a change body cannot be read");
+            let operations = change.operations().map_err(unreadable)?;
+            let resolve = match change.envelope.v {
+                v2::VERSION => Some(change.envelope.resolution().map_err(unreadable)?),
+                _ => None,
+            };
+            made.push((change.envelope, write, operations, resolve));
+        }
+        let made = made.iter().map(|(envelope, write, operations, resolve)| {
+            (envelope, *write, &operations[..], resolve.as_ref())
+        });
+        let is_admin = |envelope: &Envelope, user: &str| {
+            permission::role_at(connection, &self.roles, &self.devices, envelope, user)
+        };
+        let names_text = |envelope: &Envelope, conflict: &str| {
+            permission::names_text(connection, &self.roles, &self.devices, envelope, conflict)
+        };
+        resolutions::read_first(&self.devices, is_admin, names_text, made)
+    }
+
+    /// Whether the phone of an affected customer or provider would change. A phone also depends on
+    /// what others hold, which part of the log does not say (spec 012, research R7).
+    fn moves_a_phone(&self, connection: &Connection) -> Result<bool, AppError> {
+        let contacts = self.affected.iter().flatten();
+        for (table, id) in contacts.filter(|key| matches!(key.0, "Customer" | "Provider")) {
+            let Some(record) = self.record(table, id) else {
+                continue;
+            };
+            let wanted = record.fields.get("phone").unwrap_or(&SqlValue::Null);
+            let stored = current_row(connection, table, id)?;
+            let stored = stored.as_ref().and_then(|row| row.get("phone"));
+            if stored.unwrap_or(&SqlValue::Null) != wanted {
+                return Ok(true);
+            }
+            let head: Option<(i64, i64)> = connection
+                .prepare_cached(
+                    "SELECT device, seq FROM FieldHead WHERE recordId = ?1 AND field = 'phone'",
+                )?
+                .query_row([id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .optional()?;
+            if head != self.heads.get(&(id.clone(), "phone".to_owned())).copied() {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
     /// Adds one change, the next in agreed order.
     fn replay(
         &mut self,
         mut envelope: Envelope,
-        operations: Vec<Operation>,
+        mut operations: Vec<Operation>,
+        resolve: Option<v2::Resolve>,
         write: Write,
         writes: &mut HashMap<usize, Write>,
     ) -> Result<(), AppError> {
@@ -451,18 +633,108 @@ impl State {
         let position = self.deletes.change(envelope);
         writes.insert(position, write);
         self.positions.insert(write, position);
-        if self.reuse.left_out.contains(&write) || self.uses_a_taken_record(&operations, position) {
+        // A version 2 resolution is replayed as the operations it makes.
+        if let Some(resolve) = &resolve {
+            operations = resolve.ops.iter().filter_map(v2::Op::operation).collect();
+        }
+        // A decision that was made before, or one that is not allowed, is skipped, so what it names
+        // again is not taken.
+        let refused = resolutions::is_refused(self, write);
+        let same = match &resolve {
+            Some(resolve) => resolutions::is_same(self, resolve, write, position)?,
+            None => false,
+        };
+        if self.reuse.left_out.contains(&write)
+            || (!same && !refused && self.uses_a_taken_record(&operations, position))
+        {
             self.leave_out(operations, write, position);
             return Ok(());
         }
-        self.deletes.touches(position, touches);
-        let operations = resolutions::open(self, operations, write, position);
-        if self.resolutions.current != Some(true) {
-            self.follow_money(start, &operations);
+        let unapplied = resolve.is_none() && resolutions::note_edit(self, write, &operations);
+        let mut opened = resolutions::open(self, operations, resolve, write, position)?;
+        // An edit on top of a decision that is not allowed applies nothing and holds no delete.
+        if unapplied {
+            resolutions::hold(self);
+            opened.touches = false;
         }
-        for operation in operations {
+        if opened.touches {
+            self.deletes.touches(position, touches);
+        }
+        if !self.lost() {
+            self.follow_money(start, &opened.operations);
+        }
+        for operation in opened.operations {
             if self.reads(&operation) {
                 self.apply(operation, write, position)?;
+            }
+        }
+        for pick in opened.picks {
+            self.pick(pick, write);
+        }
+        self.join_picks(&opened.joined, write);
+        for restore in opened.restores {
+            self.restore(restore)?;
+        }
+        Ok(())
+    }
+
+    /// Whether the change being replayed is a resolution that lost to another one.
+    fn lost(&self) -> bool {
+        self.resolutions
+            .current
+            .as_ref()
+            .is_some_and(|current| current.lost)
+    }
+
+    /// Whether the change being replayed is a version 2 resolution.
+    fn resolving_v2(&self) -> bool {
+        self.resolutions
+            .current
+            .as_ref()
+            .is_some_and(|current| current.marks.is_some())
+    }
+
+    /// What the change being replayed writes beside the movement or payment `id`.
+    fn mark(&self, id: &str) -> Mark {
+        self.resolutions
+            .current
+            .as_ref()
+            .and_then(|current| current.marks.as_ref())
+            .and_then(|marks| marks.get(id))
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// Whether the change being replayed is a resolution that covers missing units of `batch`.
+    fn covers(&self, batch: &str) -> bool {
+        self.resolutions
+            .current
+            .as_ref()
+            .is_some_and(|current| !current.lost && current.covers.contains(batch))
+    }
+
+    /// The entry a correction that replaces `replaces` makes in its register.
+    fn step(&self, replaces: &Replaces) -> Step {
+        if self.resolving_v2() {
+            Step::Resolution
+        } else {
+            Step::Write(self.replaced(replaces))
+        }
+    }
+
+    /// A skipped decision's writes are those of the one that counts (spec 012, research R3).
+    fn counting(&self, write: Write) -> Write {
+        let alias = self.resolutions.aliases.get(&write);
+        alias.copied().unwrap_or(write)
+    }
+
+    /// A version 2 `restore`: the deletes it names never applied.
+    fn restore(&mut self, restore: resolutions::Restore) -> Result<(), AppError> {
+        let table = record_table(&restore.record_type)?;
+        for WriteRef(device, seq) in restore.deletes {
+            if let (Some(&device), Ok(seq)) = (self.devices.get(&device), i64::try_from(seq)) {
+                self.deletes
+                    .restore((table, restore.id.clone()), (device, seq));
             }
         }
         Ok(())
@@ -521,6 +793,7 @@ impl State {
     /// its change.
     fn settle(&mut self, writes: HashMap<usize, Write>) -> Result<(), AppError> {
         let state = self;
+        state.take_picked_out();
         state.add_left_out();
         state.floor_reused_stock();
         // What the rules bar, before anything is settled.
@@ -549,6 +822,7 @@ impl State {
             .collect();
         let mut removed = removed.into_iter();
         state.conflicts.retain(|_| !removed.next().unwrap_or(false));
+        payments::removals(state);
         payments::out_of_range(state)?;
         stock::settle(state)?;
         resolutions::settle(state);
@@ -750,16 +1024,22 @@ impl State {
         let first = self.movement_index.get(&movement.id).copied();
         // The same row again counts once. Another one under its id is kept until it is known whether
         // both batches survive ([`Self::reusers`]).
-        if first.is_none_or(|first| self.movements[first].movement != movement) {
+        let mark = self.mark(&movement.id);
+        if first.is_none_or(|first| {
+            self.movements[first].movement != movement || self.movements[first].mark != mark
+        }) {
             self.movement_index
                 .entry(movement.id.clone())
                 .or_insert(self.movements.len());
+            let covering = movement.change > 0 && self.covers(&movement.batch_id);
             self.movements.push(Moved {
                 movement,
                 counted,
                 held: false,
                 write,
                 position,
+                mark,
+                covering,
             });
         }
         Ok(())
@@ -782,24 +1062,28 @@ impl State {
             return Ok(());
         }
         self.require(table, &id)?;
-        let lost = self.resolutions.current == Some(true);
+        let lost = self.lost();
         if lost {
             self.held_payments.insert(payment.id.clone());
         }
         if let Some(replaces) = payment.replaces.take().filter(|_| !lost) {
-            let replaced = self.replaced(&replaces);
+            let step = self.step(&replaces);
             self.corrections
-                .push(((table, id.clone()), replaced, write, payment.id.clone()));
+                .push(((table, id.clone()), step, write, Some(payment.id.clone())));
         }
         self.payment_writes
             .push(((table, id), write, payment.id.clone()));
         let first = self.payment_index.get(&payment.id).copied();
-        if first.is_none_or(|first| self.payments[first] != payment) {
+        let mark = self.mark(&payment.id);
+        if first.is_none_or(|first| {
+            self.payments[first] != payment || self.payment_marks[first] != mark
+        }) {
             self.payment_index
                 .entry(payment.id.clone())
                 .or_insert(self.payments.len());
             self.reuse.payments.push(write);
             self.payments.push(payment);
+            self.payment_marks.push(mark);
         }
         Ok(())
     }
@@ -837,12 +1121,13 @@ impl State {
         if let Some(payment) = items.payment {
             self.payment(payment, write)?;
         }
-        if self.resolutions.current == Some(true) {
+        if self.lost() {
             for movement in &edit.movements {
                 self.hold_movement(movement);
             }
         }
-        let created = items.replaces == Replaces::Writes(Vec::new());
+        // A resolution creates no sale or purchase.
+        let created = !self.resolving_v2() && items.replaces == Replaces::Writes(Vec::new());
         let replaced = self.replaced(&items.replaces);
         let key = (table, items.id);
         let unit = match self.unit_index.get(&key) {
@@ -865,7 +1150,12 @@ impl State {
         if !created {
             let unit = &mut self.unit_edits[unit];
             let seen = seen_by(&self.deletes, &self.positions, write);
-            match self.resolutions.current {
+            match self
+                .resolutions
+                .current
+                .as_ref()
+                .map(|current| current.lost)
+            {
                 Some(lost) => unit.register.resolve(value, write, seen, lost),
                 None => unit.register.write(replaced, value, write, seen),
             }
@@ -973,7 +1263,8 @@ impl State {
         let Replaces::Write(WriteRef(device, seq)) = replaces else {
             return None;
         };
-        Some((*self.devices.get(device)?, i64::try_from(*seq).ok()?))
+        let write = (*self.devices.get(device)?, i64::try_from(*seq).ok()?);
+        Some(self.counting(write))
     }
 
     /// A `set`: each column is a register, but the latest `updatedAt` wins without a conflict.
@@ -996,7 +1287,11 @@ impl State {
                 .map(|(column, change)| (column.clone(), change.value.clone())),
         )?;
         // Both maps have the same columns in the same order.
-        let resolving = self.resolutions.current;
+        let resolving = self
+            .resolutions
+            .current
+            .as_ref()
+            .map(|current| current.lost);
         for ((column, value), change) in values.into_iter().zip(changes.into_values()) {
             if column == "updatedAt" && resolving != Some(true) {
                 self.head(&key.1, &column, write);
@@ -1085,11 +1380,11 @@ impl State {
                 before_upgrade,
                 replaces,
             }) => {
-                let lost = self.resolutions.current == Some(true);
+                let lost = self.lost();
                 if let Some(replaces) = replaces.as_ref().filter(|_| !lost) {
-                    let replaced = self.replaced(replaces);
+                    let step = self.step(replaces);
                     self.counts
-                        .push((batch_id.clone(), replaced, write, id.clone()));
+                        .push((batch_id.clone(), step, write, Some(id.clone())));
                 }
                 let movement = Movement {
                     id,
@@ -1123,7 +1418,7 @@ impl State {
                 for movement in delete.movements {
                     self.movement(movement, true, write, position)?;
                 }
-                if self.resolutions.current == Some(true) {
+                if self.lost() {
                     for movement in &movements {
                         self.hold_movement(movement);
                     }

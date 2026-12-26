@@ -46,6 +46,7 @@ fn main() -> io::Result<()> {
     tauri_build::try_build(tauri_build::Attributes::new().app_manifest(
         tauri_build::AppManifest::new().commands(&[
             "sign_in",
+            "unlock_session",
             "get_users_count",
             "get_user_by_id",
             "get_user_by_username",
@@ -127,6 +128,16 @@ fn main() -> io::Result<()> {
             "get_safety_copy",
             "restore_safety_copy",
             "delete_safety_copy",
+            "get_conflict_summary",
+            "get_conflict_marks",
+            "list_conflicts",
+            "list_conflict_history",
+            "get_conflict_history",
+            "get_record_history",
+            "get_conflict",
+            "get_uncovered_units",
+            "preview_resolution",
+            "resolve_conflict",
         ]),
     ))
     .map_err(io::Error::other)?;

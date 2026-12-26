@@ -180,4 +180,72 @@ describe('router loaders', () => {
       expect(useInventoryStore.getState().activeInventoryId).toBe('oldest-inventory');
     });
   });
+
+  describe('conflicts loader', () => {
+    const load = () => {
+      const root = (routeConfig.value as RouteObject[]).find((route) => route.path === '/');
+      const route = root?.children?.find((child) => child.path === 'conflicts');
+      if (!route || typeof route.loader !== 'function') {
+        throw new Error('No conflicts route');
+      }
+      const url = new URL('http://localhost/conflicts');
+      return route.loader({
+        request: new Request(url),
+        url,
+        pattern: '/conflicts',
+        params: {},
+        context: new RouterContextProvider(),
+      } as LoaderFunctionArgs);
+    };
+    const summary = (everHad: boolean) =>
+      vi.fn().mockResolvedValue({
+        success: true,
+        data: { unresolved: 0, resolvableIds: [], updateNeeded: 0, everHad },
+      });
+
+    it('sends an unsigned user to login without reading conflicts', async () => {
+      const getConflictSummary = summary(true);
+      stubBackend({ getConflictSummary });
+
+      expectRedirectTo(await load(), '/login');
+      expect(getConflictSummary).not.toHaveBeenCalled();
+    });
+
+    it('leads to the dashboard while there has never been a conflict', async () => {
+      useCurrentUserStore.setState({ currentUser });
+      stubBackend({ getConflictSummary: summary(false) });
+
+      expectRedirectTo(await load(), '/dashboard');
+    });
+
+    it('opens once there is or was a conflict', async () => {
+      useCurrentUserStore.setState({ currentUser });
+      const getConflictSummary = summary(true);
+      stubBackend({ getConflictSummary });
+
+      expect(await load()).toBeNull();
+      expect(getConflictSummary).toHaveBeenCalledWith(currentUser.id);
+    });
+
+    it('is not read again when only a filter changes', () => {
+      const root = (routeConfig.value as RouteObject[]).find((route) => route.path === '/');
+      const route = root!.children!.find((child) => child.path === 'conflicts')!;
+      const revalidate = (from: string, to: string) =>
+        route.shouldRevalidate!({
+          currentUrl: new URL(from, 'http://localhost'),
+          nextUrl: new URL(to, 'http://localhost'),
+          defaultShouldRevalidate: true,
+        } as never);
+
+      expect(revalidate('/conflicts', '/conflicts?type=field')).toBe(false);
+      expect(revalidate('/sales', '/conflicts')).toBe(true);
+    });
+
+    it('leads to the dashboard when the summary cannot be read', async () => {
+      useCurrentUserStore.setState({ currentUser });
+      stubBackend({ getConflictSummary: vi.fn().mockRejectedValue(new Error('down')) });
+
+      expectRedirectTo(await load(), '/dashboard');
+    });
+  });
 });

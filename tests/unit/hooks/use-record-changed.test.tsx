@@ -57,6 +57,25 @@ describe('useRecordChanged', () => {
     expect(confirm).toHaveBeenCalledTimes(2);
   });
 
+  it('asks once when saving again while the question is open, and lets only one save go on', async () => {
+    let answer: (accepted: boolean) => void = () => {};
+    confirm.mockImplementation(() => new Promise<boolean>((resolve) => { answer = resolve; }));
+    const { result } = setup(() => Promise.resolve({ ...start, phone: '2' }));
+    await emit();
+
+    let first!: Promise<boolean>;
+    let second!: Promise<boolean>;
+    await act(async () => {
+      first = result.current.changed.canSave();
+      second = result.current.changed.canSave();
+    });
+    await act(async () => answer(true));
+
+    expect(confirm).toHaveBeenCalledTimes(1);
+    expect(await second).toBe(false);
+    expect(await first).toBe(true);
+  });
+
   it('keeps an edited list of lines whole', async () => {
     const { result } = setup(() =>
       Promise.resolve({ ...start, products: [{ id: 'b', quantity: 9 }] }),

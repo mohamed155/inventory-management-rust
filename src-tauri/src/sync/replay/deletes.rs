@@ -8,17 +8,33 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use rusqlite::types::Value as SqlValue;
 
 use crate::sync::conflicts::{ConflictType, Found, Part, Role};
-use crate::sync::format::{Envelope, Touch, WriteRef};
+use crate::sync::format::{v2, Envelope, Touch, WriteRef};
 use crate::sync::replay::registers::Write;
 use crate::sync::replay::{parent_of, rules, Key, State};
 
 /// What a change had seen when it was made.
+/// Whether the change of `envelope` had seen, and applied, the change `seq` of `device`.
+pub(super) fn had_seen(envelope: &Envelope, device: &str, seq: u64) -> bool {
+    let highest = if device == envelope.device {
+        envelope.seq.saturating_sub(1)
+    } else {
+        envelope.seen.get(device).copied().unwrap_or(0)
+    };
+    seq <= highest
+        && !envelope
+            .unapplied
+            .iter()
+            .any(|write| write.0 == device && write.1 == seq)
+}
+
 #[derive(Debug)]
 struct Made {
     device: String,
     seq: u64,
     seen: BTreeMap<String, u64>,
     unapplied: Vec<WriteRef>,
+    /// Whether it is a version 2 resolution. One never holds a delete that it had seen (spec 012).
+    resolves: bool,
     /// Whether it creates a record, so what it does to another one is an addition.
     creates: bool,
     /// The records it writes itself, not only something in them.
@@ -58,6 +74,12 @@ pub(super) struct Deletes {
     /// The changes that touch each record, by type and id.
     touched: HashMap<(String, String), Vec<usize>>,
     deletions: Vec<Deletion>,
+    /// The decisions that count as one with the one at a position (spec 012, research R3).
+    joined: HashMap<usize, Vec<usize>>,
+    /// The deletes that a `restore` names, by record and change. They never applied.
+    restored: HashSet<(Key, Write)>,
+    /// Those deletes, taken out of `deletions` by [`settle`].
+    cancelled: Vec<Deletion>,
 }
 
 impl Deletes {
@@ -71,6 +93,7 @@ impl Deletes {
             seq: envelope.seq,
             seen: envelope.seen,
             unapplied: envelope.unapplied,
+            resolves: envelope.v == v2::VERSION,
             creates: false,
             writes: HashSet::new(),
         });
@@ -108,6 +131,39 @@ impl Deletes {
         });
     }
 
+    /// Notes that the delete of `key` made by the change `write` never applied (spec 012, R8).
+    pub(super) fn restore(&mut self, key: Key, write: Write) {
+        self.restored.insert((key, write));
+    }
+
+    /// The changes that made a delete of `key` that is cancelled.
+    fn cancelled_of<'a>(&'a self, key: &'a Key) -> impl Iterator<Item = usize> + 'a {
+        self.cancelled
+            .iter()
+            .filter(move |deletion| deletion.key == *key)
+            .map(|deletion| deletion.change)
+    }
+
+    /// Notes that the decision at `other` counts as one with the one at `position`.
+    pub(super) fn join(&mut self, position: usize, other: usize) {
+        self.joined.entry(position).or_default().push(other);
+    }
+
+    /// Whether the change that deletes at `delete` had seen the one at `other`, itself or through a
+    /// decision that counts as one with it.
+    fn delete_had_seen(&self, delete: usize, other: usize) -> bool {
+        let joined = self.joined.get(&delete).into_iter().flatten();
+        std::iter::once(&delete)
+            .chain(joined)
+            .any(|&one| self.had_seen(one, other))
+    }
+
+    /// Whether the change at `position` is a version 2 resolution. Only one that counts has a delete
+    /// or an operation here.
+    pub(super) fn resolves(&self, position: usize) -> bool {
+        self.changes[position].resolves
+    }
+
     /// Whether the change at position `later` had seen, and applied, the one at `earlier`.
     pub(super) fn had_seen(&self, later: usize, earlier: usize) -> bool {
         later == earlier || self.changes[later].had_seen(&self.changes[earlier])
@@ -122,6 +178,7 @@ impl Deletes {
             .iter()
             .filter(|deletion| deletion.key == *key)
             .collect();
+        let cancelled: HashSet<usize> = self.cancelled_of(key).collect();
         let part = |(device, seq): Write, role| Part {
             device,
             seq,
@@ -136,10 +193,12 @@ impl Deletes {
         // With nothing unseen, something that survives refers to it: that is an addition.
         let mut conflict_type = ConflictType::AddDelete;
         for &other in self.touched.get(&touched).into_iter().flatten() {
-            let own = deletions.iter().any(|deletion| deletion.change == other);
+            let own = cancelled.contains(&other)
+                || deletions.iter().any(|deletion| deletion.change == other);
             // A later change, made knowing of the delete, is not part of the conflict.
             let concurrent = deletions.iter().any(|deletion| {
-                !self.had_seen(deletion.change, other) && !self.had_seen(other, deletion.change)
+                !self.delete_had_seen(deletion.change, other)
+                    && !self.had_seen(other, deletion.change)
             });
             if own || !concurrent {
                 continue;
@@ -203,14 +262,21 @@ impl Deletes {
             by_record.entry(&deletion.key).or_default().push(deletion);
         }
         for (key, deletions) in &mut by_record {
-            let own: HashSet<usize> = deletions.iter().map(|deletion| deletion.change).collect();
+            // A cancelled delete holds no other one.
+            let own: HashSet<usize> = deletions
+                .iter()
+                .map(|deletion| deletion.change)
+                .chain(self.cancelled_of(key))
+                .collect();
             let touching = self.touched.get(&(key.0.to_owned(), key.1.clone()));
             deletions.retain(|deletion| {
                 let delete = &self.changes[deletion.change];
-                touching
-                    .into_iter()
-                    .flatten()
-                    .all(|other| own.contains(other) || delete.had_seen(&self.changes[*other]))
+                touching.into_iter().flatten().all(|other| {
+                    let touching = &self.changes[*other];
+                    own.contains(other)
+                        || self.delete_had_seen(deletion.change, *other)
+                        || (touching.resolves && touching.had_seen(delete))
+                })
             });
         }
         by_record.retain(|_, deletions| !deletions.is_empty());
@@ -221,7 +287,15 @@ impl Deletes {
 /// Fills `state.deleted` with the records whose delete applies, and holds the movements of every delete
 /// that does not count. The fields must be settled first, since they name what a record refers to.
 pub(super) fn settle(state: &mut State, changes: &HashMap<usize, Write>) {
-    let deletes = std::mem::take(&mut state.deletes);
+    let mut deletes = std::mem::take(&mut state.deletes);
+    if !deletes.restored.is_empty() {
+        let restored = &deletes.restored;
+        let (cancelled, deletions) = std::mem::take(&mut deletes.deletions)
+            .into_iter()
+            .partition(|one| restored.contains(&(one.key.clone(), one.write)));
+        deletes.cancelled = cancelled;
+        deletes.deletions = deletions;
+    }
     let unheld = deletes.unheld();
     state.deleted = unheld.keys().map(|&key| key.clone()).collect();
     keep_referred(state);
@@ -260,6 +334,7 @@ pub(super) fn settle(state: &mut State, changes: &HashMap<usize, Write>) {
     for movement in deletes
         .deletions
         .iter()
+        .chain(&deletes.cancelled)
         .flat_map(|deletion| &deletion.movements)
     {
         if !counted.contains(movement.as_str()) {

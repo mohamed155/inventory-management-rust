@@ -10,6 +10,7 @@ import type { PurchaseItem, Product, ProductBatch } from '../../generated/prisma
 import type { PurchaseFormData } from '@/models/purchase-form.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
+import { afterWrite } from '@/lib/local-writes.ts';
 
 const getInventoryId = () =>
   useInventoryStore.getState().activeInventoryId ?? '';
@@ -171,6 +172,20 @@ export const getAllPurchasesPaginated = (
     }));
 };
 
+/**
+ * The list row of one purchase, wherever it is in the list. There is no command that reads one by its
+ * ID, so this walks the pages. `undefined` when it is gone.
+ */
+export const findPurchase = async (id: string) => {
+  let read = 0;
+  for (let page = 1; ; page++) {
+    const { data, total } = await getAllPurchasesPaginated({ page, filter: {} });
+    const found = data.find((row) => row.id === id);
+    read += data.length;
+    if (found || !data.length || read >= total) return found;
+  }
+};
+
 export const getAllPurchases = () =>
   backend.getAllPurchases(getInventoryId()).then(unwrap);
 
@@ -204,6 +219,7 @@ export const createPurchase = (purchase: PurchaseFormData) =>
   backend
     .createPurchase(getInventoryId(), toPurchaseInput(purchase))
     .then(unwrap)
+    .then(afterWrite)
     .then(hydratePurchase);
 
 export const updatePurchase = (
@@ -217,6 +233,7 @@ export const updatePurchase = (
       payDueDate: payment.payDueDate.toISOString(),
     })
     .then(unwrap)
+    .then(afterWrite)
     .then(hydratePurchase);
 
 export const updatePurchaseWithItems = (
@@ -226,10 +243,12 @@ export const updatePurchaseWithItems = (
   backend
     .updatePurchaseWithItems(getInventoryId(), id, toPurchaseInput(purchase))
     .then(unwrap)
+    .then(afterWrite)
     .then(hydratePurchase);
 
 export const deletePurchase = (id: string) =>
   backend
     .deletePurchase(id, useCurrentUserStore.getState().currentUser?.id ?? '')
     .then(unwrap)
+    .then(afterWrite)
     .then(hydratePurchase);

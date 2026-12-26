@@ -17,7 +17,16 @@ import { useInventoryStore } from '@/store/inventory.store.ts';
 // `header` is for the phone header: the wrapper disappears so the dropdown and the manage button
 // become cells of the header grid (dropdown in the middle, manage button at the end). `drawer` is
 // for the phone side menu: the dropdown sits at the start and the manage button at the end.
-function InventorySwitcher({ variant = 'inline' }: { variant?: 'inline' | 'header' | 'drawer' }) {
+function InventorySwitcher({
+  variant = 'inline',
+  editId,
+  onEditClosed,
+}: {
+  variant?: 'inline' | 'header' | 'drawer';
+  /** Opens the manage dialog on this inventory. */
+  editId?: string;
+  onEditClosed?: () => void;
+}) {
   const { t } = useTranslation();
   const { activeInventoryId, setActiveInventoryId } = useInventoryStore();
   const [manageOpen, setManageOpen] = useState(false);
@@ -60,8 +69,12 @@ function InventorySwitcher({ variant = 'inline' }: { variant?: 'inline' | 'heade
         <Settings2 size={16} />
       </Button>
       <ManageInventoriesDialog
-        open={manageOpen}
-        onClose={() => setManageOpen(false)}
+        open={manageOpen || !!editId}
+        onClose={() => {
+          setManageOpen(false);
+          onEditClosed?.();
+        }}
+        editId={editId}
         inventories={inventories}
       />
     </div>

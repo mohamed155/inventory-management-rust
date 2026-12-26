@@ -11,6 +11,8 @@ import { Activity, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 import { toast } from 'sonner';
+import { ReviewMark } from '@/components/conflicts/review-mark.tsx';
+import { useLinkedRecord } from '@/hooks/use-linked-record.ts';
 import { useCurrency } from '@/hooks/use-currency.ts';
 import DataTable from '@/components/data-table.tsx';
 import InvoiceDialog from '@/components/dialogs/invoice-dialog.tsx';
@@ -35,6 +37,7 @@ import {
   getAllPurchasesPaginated,
   updatePurchase,
   updatePurchaseWithItems,
+  findPurchase,
 } from '@/services/purchases.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 import { isPhoneConflictError } from '@/util/phone.ts';
@@ -202,6 +205,11 @@ function Purchases() {
     [editMode, openEditDialog, openUpdatePaymentDialog],
   );
 
+  useLinkedRecord(['Purchase'], async ({ id }) => {
+    const purchase = await findPurchase(id);
+    if (purchase) handleEditAction(purchase);
+  });
+
   const columns = useMemo<ColumnDef<PurchasesListResult>[]>(
     () => [
       {
@@ -254,6 +262,7 @@ function Purchases() {
               {hasOpenIssue(info.row.original) && (
                 <Badge variant="destructive">{t('Needs attention')}</Badge>
               )}
+              <ReviewMark records={[{ type: 'Purchase', id: info.row.original.id }]} />
             </span>
           );
         },

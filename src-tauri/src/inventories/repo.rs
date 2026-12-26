@@ -1,4 +1,4 @@
-use rusqlite::{Connection, OptionalExtension, Row};
+use rusqlite::{Connection, OptionalExtension, Row, Transaction};
 use serde::Serialize;
 use specta::Type;
 use uuid::Uuid;
@@ -74,15 +74,25 @@ pub fn create(
     user_id: &str,
 ) -> Result<Inventory, AppError> {
     let actor = acting_user(connection, user_id)?;
+    let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let inventory = create_in(&transaction, name, currency)?;
+    transaction.commit()?;
+    Ok(inventory)
+}
+
+/// The inner part of [`create`], in the caller's change (spec 012, research R6).
+pub fn create_in(
+    transaction: &Transaction<'_>,
+    name: &str,
+    currency: Option<CurrencyCode>,
+) -> Result<Inventory, AppError> {
     let id = Uuid::new_v4().to_string();
     let timestamp = time::current_db_time();
     let currency = currency.unwrap_or(CurrencyCode::Egp).code();
-    let transaction = LoggedTransaction::begin(connection, &actor)?;
     transaction.execute(
         "INSERT INTO Inventory (id, name, createdAt, updatedAt, currency) VALUES (?1, ?2, ?3, ?4, ?5)",
         rusqlite::params![id, name, timestamp, timestamp, currency],
     )?;
-    transaction.commit()?;
     bridge_inventory(InventoryRecord {
         id,
         name: name.to_owned(),
@@ -120,6 +130,23 @@ pub fn update(
 ) -> Result<Inventory, AppError> {
     let actor = acting_user(connection, user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let updated = update_in(&transaction, id, name, currency)?;
+    transaction.commit()?;
+    Ok(updated)
+}
+
+/// The inner part of [`update`], in the caller's change (spec 012, research R6).
+pub fn update_in(
+    transaction: &Transaction<'_>,
+    id: &str,
+    name: Option<&str>,
+    currency: Option<CurrencyCode>,
+) -> Result<Inventory, AppError> {
+    // A resolution writes through here, so the rule of the normal rename form is checked here too.
+    let name = name.map(str::trim);
+    if name == Some("") {
+        return Err(AppError::new(ErrorCode::ChoiceNotAvailable));
+    }
     let changed = transaction.execute(
         "UPDATE Inventory SET name = COALESCE(?1, name), currency = COALESCE(?2, currency), updatedAt = ?3 WHERE id = ?4",
         rusqlite::params![name, currency.map(CurrencyCode::code), time::current_db_time(), id],
@@ -127,8 +154,7 @@ pub fn update(
     if changed == 0 {
         return Err(AppError::new(ErrorCode::NotFound));
     }
-    let updated = get_by_id(&transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
-    transaction.commit()?;
+    let updated = get_by_id(transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
     Ok(updated)
 }
 
@@ -164,11 +190,24 @@ pub fn adopt_device_currency(
 pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<(), AppError> {
     let actor = acting_user(connection, user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
+    delete_in(&transaction, id)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+/// The inner part of [`delete`], in the caller's change (spec 012, research R6).
+pub fn delete_in(transaction: &Transaction<'_>, id: &str) -> Result<(), AppError> {
     let inventory_count: i64 =
         transaction.query_row("SELECT count(*) FROM Inventory", [], |row| row.get(0))?;
     if inventory_count <= 1 {
         return Err(AppError::new(ErrorCode::LastInventory));
     }
+    delete_rows_in(transaction, id)
+}
+
+/// [`delete_in`] without the check that another inventory stays, for a resolution that brings one back
+/// in the same change (spec 012).
+pub(crate) fn delete_rows_in(transaction: &Transaction<'_>, id: &str) -> Result<(), AppError> {
     // Sales and purchases restrict the deletion of their customers and providers, so they go
     // first. Their items cascade with them, and the rest cascades with the inventory itself.
     transaction.execute("DELETE FROM Sale WHERE inventoryId = ?1", [id])?;
@@ -177,6 +216,5 @@ pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<(), Ap
     if deleted == 0 {
         return Err(AppError::new(ErrorCode::NotFound));
     }
-    transaction.commit()?;
     Ok(())
 }

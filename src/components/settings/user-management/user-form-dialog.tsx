@@ -28,6 +28,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select.tsx';
+import { ReviewMark } from '@/components/conflicts/review-mark.tsx';
 import { RecordChangedNotice } from '@/components/record-changed-notice.tsx';
 import { mergeIntoForm, useRecordChanged } from '@/hooks/use-record-changed.ts';
 import { backend, type SafeUser } from '@/lib/backend.ts';
@@ -149,7 +150,21 @@ function UserFormDialog({
     }
   };
 
-  const openChange = useUnsavedGuard(form, onClose);
+  // Set while a review mark waits for the close: its page opens only if the form does close.
+  const leaveRef = useRef<(() => void) | null>(null);
+  const guardedClose = useUnsavedGuard(form, () => {
+    onClose();
+    leaveRef.current?.();
+    leaveRef.current = null;
+  });
+  const openChange = (next: boolean) => {
+    leaveRef.current = null;
+    guardedClose(next);
+  };
+  const leaveFor = (go: () => void) => {
+    leaveRef.current = go;
+    guardedClose(false);
+  };
 
   return (
     <Dialog open={open} onOpenChange={openChange}>
@@ -159,6 +174,13 @@ function UserFormDialog({
             <DialogTitle>
               {isEdit ? t('Edit User') : t('Create User')}
             </DialogTitle>
+            {user && (
+              <ReviewMark
+                records={[{ type: 'User', id: user.id }]}
+                onOpen={leaveFor}
+                className="self-start"
+              />
+            )}
           </DialogHeader>
           <RecordChangedNotice notice={record.notice} />
           <FieldGroup>

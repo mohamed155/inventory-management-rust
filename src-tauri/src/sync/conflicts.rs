@@ -17,6 +17,8 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
+use crate::conflicts::history::logged_name;
+use crate::conflicts::view::current_name;
 use crate::error::{AppError, ErrorCode};
 use crate::sync::actor::Actor;
 use crate::sync::capture::current_row;
@@ -75,6 +77,28 @@ impl ConflictType {
             Self::Shortage => "shortage",
             Self::Resolution => "resolution",
         }
+    }
+
+    /// The type a stored or logged name means.
+    pub(crate) fn parse(name: &str) -> Option<Self> {
+        [
+            Self::Field,
+            Self::EditDelete,
+            Self::Items,
+            Self::CountCorrection,
+            Self::PaidCorrection,
+            Self::DuplicateUsername,
+            Self::DuplicatePhone,
+            Self::LastAdmin,
+            Self::LastInventory,
+            Self::PaymentRange,
+            Self::AddDelete,
+            Self::CombinedRule,
+            Self::Shortage,
+            Self::Resolution,
+        ]
+        .into_iter()
+        .find(|known| known.as_str() == name)
     }
 
     /// The type as the ID holds it.
@@ -157,6 +181,227 @@ pub(crate) struct Found {
     pub parts: BTreeSet<Part>,
 }
 
+/// What a list needs about a conflict besides what it was found with, as the replay knows it
+/// (spec 012 data-model.md `Conflict`).
+#[derive(Debug, Default)]
+pub(crate) struct Listed {
+    /// The type of the record in `scope_id`.
+    pub record_type: String,
+    /// `None` for a conflict about a user.
+    pub inventory_id: Option<String>,
+    /// For a `resolution` conflict only.
+    pub original: Option<Original>,
+}
+
+/// The conflict whose resolutions differ. Its type and field are `None` when the replay does not show
+/// it.
+#[derive(Debug)]
+pub(crate) struct Original {
+    pub id: String,
+    pub conflict_type: Option<&'static str>,
+    pub field: Option<String>,
+}
+
+/// When the conflict began: the time of the first held change. A conflict that holds nothing, as
+/// payments out of range, began with the latest change that takes part in it.
+fn since_ms(connection: &Connection, parts: &BTreeSet<Part>) -> Result<i64, AppError> {
+    let mut statement = connection
+        .prepare_cached("SELECT clockMs FROM \"Change\" WHERE device = ?1 AND seq = ?2")?;
+    let mut first_held: Option<i64> = None;
+    let mut latest = 0;
+    for part in parts.iter().filter(|part| part.role != Role::Involved) {
+        let at: i64 = statement.query_row(params![part.device, part.seq], |row| row.get(0))?;
+        latest = latest.max(at);
+        if part.role == Role::Held {
+            first_held = Some(first_held.map_or(at, |first| first.min(at)));
+        }
+    }
+    Ok(first_held.unwrap_or(latest))
+}
+
+/// What the replay follows: a save of this device, or the log as a whole or with changes received.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Cause {
+    Local,
+    Received,
+}
+
+/// An open conflict as it is named before the replay writes, for the note it leaves when it closes by
+/// itself. A record that a save of this device deleted is gone already, and has its logged name.
+#[derive(Debug)]
+pub(crate) struct Named {
+    conflict_type: String,
+    field: Option<String>,
+    record_type: String,
+    record_id: String,
+    inventory_id: Option<String>,
+    label: Option<String>,
+    inventory_name: Option<String>,
+    /// The records whose deletion closes it, by type and id.
+    records: Vec<(String, String)>,
+    /// For a dispute, the type and field of the original it began with: its note says those, as
+    /// its decisions do, so that who may see the original sees the note (FR-014).
+    original: Option<(String, Option<String>)>,
+}
+
+/// The name a record has, or else the one the log last gave it.
+fn name_of(
+    connection: &Connection,
+    record_type: &str,
+    id: &str,
+) -> Result<Option<String>, AppError> {
+    match current_name(connection, record_type, id)? {
+        Some(name) => Ok(Some(name)),
+        None => logged_name(connection, record_type, id),
+    }
+}
+
+/// The type and field of the original a dispute began with: a dispute over a dispute follows
+/// `originalId`. `None` when that can't be followed, and the note then stays a dispute's, which is
+/// for admins. 8 is the deepest the format allows.
+fn original_of(
+    connection: &Connection,
+    id: &str,
+) -> Result<Option<(String, Option<String>)>, AppError> {
+    let mut statement = connection.prepare_cached(
+        "SELECT originalId, originalType, originalField FROM Conflict WHERE id = ?1",
+    )?;
+    let mut at = id.to_owned();
+    for _ in 0..8 {
+        let found = statement
+            .query_row([&at], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<String>>(1)?,
+                    row.get::<_, Option<String>>(2)?,
+                ))
+            })
+            .optional()?;
+        match found {
+            Some((_, Some(kind), field)) if kind != ConflictType::Resolution.as_str() => {
+                return Ok(Some((kind, field)));
+            }
+            Some((Some(original), Some(_), _)) => at = original,
+            _ => break,
+        }
+    }
+    Ok(None)
+}
+
+/// The open conflicts by id, with their names.
+pub(crate) fn open_names(connection: &Connection) -> Result<BTreeMap<String, Named>, AppError> {
+    // The type of a dispute's original says what it is about.
+    let open = connection
+        .prepare_cached(
+            "SELECT id, type, field, recordType, scopeId, inventoryId,
+                 COALESCE(originalType, type) FROM Conflict WHERE state = ?1",
+        )?
+        .query_map([OPEN], |row| {
+            let id: String = row.get(0)?;
+            let named = Named {
+                conflict_type: row.get(1)?,
+                field: row.get(2)?,
+                record_type: row.get(3)?,
+                record_id: row.get(4)?,
+                inventory_id: row.get(5)?,
+                label: None,
+                inventory_name: None,
+                records: Vec::new(),
+                original: None,
+            };
+            Ok((id, named, row.get::<_, String>(6)?))
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    open.into_iter()
+        .map(|(id, mut named, about)| {
+            // Duplicates, the last admin and the last inventory are about no single record: those of
+            // their sides name them. Of the last inventory, only the kept one is still to be lost.
+            let between = [
+                ConflictType::DuplicatePhone,
+                ConflictType::DuplicateUsername,
+                ConflictType::LastAdmin,
+                ConflictType::LastInventory,
+            ]
+            .iter()
+            .any(|one| one.as_str() == about);
+            let ids = if between {
+                let held = about == ConflictType::LastInventory.as_str();
+                connection
+                    .prepare_cached(
+                        "SELECT DISTINCT recordId FROM ConflictPart
+                         WHERE conflictId = ?1 AND recordType = ?2 AND (?3 = 0 OR role = 'held')",
+                    )?
+                    .query_map(params![id, named.record_type, held], |row| row.get(0))?
+                    .collect::<rusqlite::Result<Vec<String>>>()?
+            } else {
+                vec![named.record_id.clone()]
+            };
+            let mut names = Vec::new();
+            for record in ids {
+                names.extend(name_of(connection, &named.record_type, &record)?);
+                named.records.push((named.record_type.clone(), record));
+            }
+            names.sort();
+            if named.conflict_type == ConflictType::Resolution.as_str() {
+                named.original = original_of(connection, &id)?;
+            }
+            named.label = (!names.is_empty()).then(|| names.join(", "));
+            if let Some(inventory) = &named.inventory_id {
+                named.inventory_name = name_of(connection, "Inventory", inventory)?;
+                named
+                    .records
+                    .push(("Inventory".to_owned(), inventory.clone()));
+            }
+            Ok((id, named))
+        })
+        .collect()
+}
+
+/// Leaves a note about a conflict that closed by itself (data-model.md `ConflictNote`).
+fn note(
+    connection: &Connection,
+    id: &str,
+    named: Option<&Named>,
+    cause: Cause,
+) -> Result<(), AppError> {
+    let mut deleted = false;
+    for (record_type, record) in named.iter().flat_map(|named| &named.records) {
+        deleted |= current_name(connection, record_type, record)?.is_none();
+    }
+    let reason = if deleted {
+        "record_deleted"
+    } else if cause == Cause::Local {
+        "changed_here"
+    } else {
+        "changes_received"
+    };
+    connection.execute(
+        "INSERT INTO ConflictNote (conflictId, note, createdAt, type, field, recordType, recordId,
+             inventoryId, label, inventoryName, reason)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+        params![
+            id,
+            CLOSED_AUTOMATICALLY,
+            time::current_db_time(),
+            named.map(|named| match &named.original {
+                Some((kind, _)) => kind,
+                None => &named.conflict_type,
+            }),
+            named.and_then(|named| match &named.original {
+                Some((_, field)) => field.as_ref(),
+                None => named.field.as_ref(),
+            }),
+            named.map(|named| &named.record_type),
+            named.map(|named| &named.record_id),
+            named.and_then(|named| named.inventory_id.as_ref()),
+            named.and_then(|named| named.label.as_ref()),
+            named.and_then(|named| named.inventory_name.as_ref()),
+            reason
+        ],
+    )?;
+    Ok(())
+}
+
 /// Makes the conflict tables hold what the replay found, writing only what differs. `closed` gives the
 /// state of those that are not open. An open conflict that was not found again is removed and leaves a
 /// note on this device. With `within`, only the conflicts of those records or scopes are touched.
@@ -164,7 +409,10 @@ pub(crate) fn store(
     connection: &Connection,
     found: &[Found],
     closed: &BTreeMap<String, &'static str>,
+    listed: &BTreeMap<String, Listed>,
     within: Option<&HashSet<String>>,
+    names: &BTreeMap<String, Named>,
+    cause: Cause,
 ) -> Result<(), AppError> {
     let inside = |scope: &str| within.is_none_or(|within| within.contains(scope));
     let found: BTreeMap<String, &Found> = found
@@ -200,28 +448,45 @@ pub(crate) fn store(
         connection.execute("DELETE FROM ConflictPart WHERE conflictId = ?1", [id])?;
         connection.execute("DELETE FROM Conflict WHERE id = ?1", [id])?;
         if state == OPEN {
-            connection.execute(
-                "INSERT INTO ConflictNote (conflictId, note, createdAt) VALUES (?1, ?2, ?3)",
-                params![id, CLOSED_AUTOMATICALLY, time::current_db_time()],
-            )?;
+            note(connection, id, names.get(id), cause)?;
         }
     }
 
     for (id, conflict) in &found {
+        let about = listed
+            .get(id)
+            .ok_or_else(|| AppError::internal("a conflict cannot be listed"))?;
+        let original = about.original.as_ref();
         connection.execute(
-            "INSERT INTO Conflict (id, type, scopeId, field, state, units)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+            "INSERT INTO Conflict (id, type, scopeId, field, state, units, recordType, inventoryId,
+                 fork, originalId, originalType, originalField, sinceMs)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
              ON CONFLICT(id) DO UPDATE SET type = excluded.type, state = excluded.state,
-                 units = excluded.units
+                 units = excluded.units, recordType = excluded.recordType,
+                 inventoryId = excluded.inventoryId, fork = excluded.fork,
+                 originalId = excluded.originalId, originalType = excluded.originalType,
+                 originalField = excluded.originalField, sinceMs = excluded.sinceMs
              WHERE type IS NOT excluded.type OR state IS NOT excluded.state
-                 OR units IS NOT excluded.units",
+                 OR units IS NOT excluded.units OR recordType IS NOT excluded.recordType
+                 OR inventoryId IS NOT excluded.inventoryId OR fork IS NOT excluded.fork
+                 OR originalId IS NOT excluded.originalId
+                 OR originalType IS NOT excluded.originalType
+                 OR originalField IS NOT excluded.originalField
+                 OR sinceMs IS NOT excluded.sinceMs",
             params![
                 id,
                 conflict.conflict_type.as_str(),
                 conflict.scope_id,
                 conflict.field,
                 closed.get(id).copied().unwrap_or(OPEN),
-                conflict.units
+                conflict.units,
+                about.record_type,
+                about.inventory_id,
+                conflict.fork,
+                original.map(|original| &original.id),
+                original.and_then(|original| original.conflict_type),
+                original.and_then(|original| original.field.as_ref()),
+                since_ms(connection, &conflict.parts)?
             ],
         )?;
         let stored = connection
@@ -379,7 +644,7 @@ fn written(
     let unreadable = || AppError::internal("a stored change cannot be read");
     let operations = Change::from_stored(payload)
         .map_err(|_| unreadable())?
-        .operations()
+        .effects()
         .map_err(|_| unreadable())?;
     let operations = operations
         .into_iter()

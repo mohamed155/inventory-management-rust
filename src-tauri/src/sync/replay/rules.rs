@@ -7,7 +7,8 @@
 //!
 //! A rule is decided at the place of a write in agreed order, so no later write releases what it held:
 //! the write that would break it is barred in its register, and a delete that would break it does not
-//! apply. The items of an edit, their movements and its correction are one unit (FR-022).
+//! apply. A version 2 resolution that writes the same again (spec 012, R8) is judged at its own place:
+//! what was held stays held, and what the resolution wrote applies if the rule then allows it. The items of an edit, their movements and its correction are one unit (FR-022).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -16,8 +17,8 @@ use rusqlite::types::Value as SqlValue;
 use crate::sync::compose::{BUILTIN_INVENTORY, COUNT_CORRECTION, PAID_CORRECTION};
 use crate::sync::conflicts::{ConflictType, Found, Part, Role};
 use crate::sync::replay::deletes::Deletes;
-use crate::sync::replay::registers::{Correction, Register, Write};
-use crate::sync::replay::{Key, State};
+use crate::sync::replay::registers::{Correction, Register, Step, Value, Write};
+use crate::sync::replay::{seen_by, Key, State};
 
 /// The rounding the app allows in money (spec 010).
 pub(super) const MONEY_TOLERANCE: f64 = 0.005;
@@ -54,8 +55,8 @@ pub(super) fn settle_edits(state: &mut State, changes: &HashMap<usize, Write>) {
     counts(state);
     let at = positions(changes);
     let mut paid: BTreeMap<Key, Corrected> = BTreeMap::new();
-    for (key, replaced, write, payment) in std::mem::take(&mut state.corrections) {
-        add_correction(paid.entry(key).or_default(), replaced, write, payment);
+    for (key, step, write, payment) in std::mem::take(&mut state.corrections) {
+        add_correction(paid.entry(key).or_default(), step, write, payment);
     }
     let keys: BTreeSet<Key> = state
         .units
@@ -69,30 +70,47 @@ pub(super) fn settle_edits(state: &mut State, changes: &HashMap<usize, Write>) {
     }
 }
 
-/// The corrections of one register: in agreed order, what each change replaced and recorded. A change
-/// is one write, however many corrections it made.
-type Corrected = Vec<(Option<Write>, Write, Vec<String>)>;
+/// The corrections of one register: in agreed order, what each change did and recorded. A change is
+/// one write, however many corrections it made. A pick records none.
+type Corrected = Vec<(Step, Write, Vec<String>)>;
 
-fn add_correction(corrected: &mut Corrected, replaced: Option<Write>, write: Write, id: String) {
+fn add_correction(corrected: &mut Corrected, step: Step, write: Write, id: Option<String>) {
     match corrected.last_mut() {
-        Some((_, last, ids)) if *last == write => ids.push(id),
-        _ => corrected.push((replaced, write, vec![id])),
+        Some((_, last, ids)) if *last == write => ids.extend(id),
+        _ => corrected.push((step, write, id.into_iter().collect())),
+    }
+}
+
+/// Applies one entry to the register of corrections.
+fn correct(
+    register: &mut Register<Correction>,
+    state: &State,
+    step: Step,
+    write: Write,
+    ids: &[String],
+) {
+    let value = || Correction(ids.join(" "));
+    match step {
+        // No two are equal, so what a write had seen does not matter.
+        Step::Write(replaced) => register.write(replaced, value(), write, |_| false),
+        Step::Resolution => {
+            let seen = seen_by(&state.deletes, &state.positions, write);
+            register.resolve(value(), write, seen, false);
+        }
+        Step::Pick(chosen) => register.pick(chosen, write),
     }
 }
 
 /// One register per batch of its stock counts: the movements of a count that does not apply are held.
 fn counts(state: &mut State) {
     let mut batches: BTreeMap<String, Corrected> = BTreeMap::new();
-    for (batch, replaced, write, movement) in std::mem::take(&mut state.counts) {
-        add_correction(batches.entry(batch).or_default(), replaced, write, movement);
+    for (batch, step, write, movement) in std::mem::take(&mut state.counts) {
+        add_correction(batches.entry(batch).or_default(), step, write, movement);
     }
     for (batch, counted) in batches {
         let mut register = Register::new(Correction(String::new()));
-        for (replaced, write, movements) in &counted {
-            // No two are equal, so what a write had seen does not matter.
-            register.write(*replaced, Correction(movements.join(" ")), *write, |_| {
-                false
-            });
+        for (step, write, movements) in &counted {
+            correct(&mut register, state, *step, *write, movements);
         }
         let path = register.path();
         for (_, write, movements) in &counted {
@@ -132,7 +150,7 @@ struct Broken {
 fn settle_record(
     state: &mut State,
     key: &Key,
-    corrections: &[(Option<Write>, Write, Vec<String>)],
+    corrections: &[(Step, Write, Vec<String>)],
     at: &HashMap<Write, usize>,
 ) {
     let unit = state.unit_index.get(key).copied();
@@ -142,15 +160,17 @@ fn settle_record(
     let mut lost: HashSet<Write> = HashSet::new();
     loop {
         if let Some(broken) = broken_total(state, key, unit, at) {
+            let deletes = &state.deletes;
+            let decides = |write| at.get(&write).is_some_and(|&place| deletes.resolves(place));
             if let (true, Some(unit)) = (broken.items, unit) {
                 let register = &mut state.unit_edits[unit].register;
-                combined.insert(part(key, register.latest_under(broken.write), Role::Held));
-                register.bar(broken.write);
+                let held = hold(register, broken.write, decides);
+                combined.insert(part(key, held, Role::Held));
             }
             if broken.discount {
                 if let Some(register) = state.registers.get_mut(&discount) {
-                    combined.insert(part(key, register.latest_under(broken.write), Role::Held));
-                    register.bar(broken.write);
+                    let held = hold(register, broken.write, decides);
+                    combined.insert(part(key, held, Role::Held));
                 }
             }
             combined.extend(
@@ -174,8 +194,8 @@ fn settle_record(
             .filter_map(|edit| edit.correction.as_deref())
             .collect();
         let mut register = Register::new(Correction(String::new()));
-        for (replaced, write, payments) in corrections {
-            register.write(*replaced, Correction(payments.join(" ")), *write, |_| false);
+        for (step, write, payments) in corrections {
+            correct(&mut register, state, *step, *write, payments);
             if payments
                 .iter()
                 .any(|payment| held_with_items.contains(payment.as_str()))
@@ -196,7 +216,10 @@ fn settle_record(
         });
         if let (Some(loser), Some(unit)) = (loser, unit) {
             lost.insert(loser);
-            state.unit_edits[unit].register.bar(loser);
+            let deletes = &state.deletes;
+            hold(&mut state.unit_edits[unit].register, loser, |write| {
+                at.get(&write).is_some_and(|&place| deletes.resolves(place))
+            });
             continue;
         }
 
@@ -229,8 +252,35 @@ fn settle_record(
     }
 }
 
+/// Holds `broken` and what replaced it, and returns the latest of those writes. What a version 2
+/// resolution wrote on top, as `decides` says of its write, goes under the value before, to be judged
+/// at its own place (spec 012, R8).
+fn hold<V: Value>(
+    register: &mut Register<V>,
+    broken: Write,
+    decides: impl Fn(Write) -> bool,
+) -> Write {
+    let replaced_by = register
+        .path()
+        .into_iter()
+        .skip_while(|&write| write != broken)
+        .skip(1)
+        .take_while(|&write| !decides(write))
+        .collect::<Vec<_>>();
+    let held = replaced_by.last().copied().unwrap_or(broken);
+    // The latest first, so that a resolution on top moves down one value at a time.
+    for &write in replaced_by.iter().rev().chain([&broken]) {
+        register.bar_keeping(write, &decides);
+    }
+    held
+}
+
 /// The first change, in agreed order, that takes the total of the record from 0 or more to below 0
 /// while it had not seen an applied write of the other side. One that had seen them all meant it.
+///
+/// A pick of a side of the items (spec 012, FR-025) must not leave the total below 0 at its own place,
+/// whatever its device had seen. A side it switches to is judged there and not where its items were
+/// written; the other writes keep being judged where they are.
 fn broken_total(
     state: &State,
     key: &Key,
@@ -248,10 +298,24 @@ fn broken_total(
             .map(|line| line.quantity as f64 * line.unit_price)
             .sum()
     };
+    // Where the items of a side that a later pick switched to were written.
+    let mut switched = BTreeSet::new();
     for (write, value) in items.steps() {
         let position = *at.get(&write)?;
+        let pick = items.switched_by(write).and_then(|pick| at.get(&pick));
+        if pick.is_some_and(|&pick| pick > position) {
+            switched.insert(position);
+        }
         events.entry(position).or_insert((write, None, None)).1 = Some(gross(&value.lines));
     }
+    let picked = match items.latest_pick() {
+        Some((pick, held)) => {
+            let place = *at.get(&pick)?;
+            events.entry(place).or_insert((held, None, None));
+            Some((place, held))
+        }
+        None => None,
+    };
     for (write, value) in discounts.map(Register::steps).unwrap_or_default() {
         let position = *at.get(&write)?;
         events.entry(position).or_insert((write, None, None)).2 = Some(number(Some(value)));
@@ -268,7 +332,9 @@ fn broken_total(
         let before = lines - discount;
         lines = new_lines.unwrap_or(lines);
         discount = new_discount.unwrap_or(discount);
-        if before >= -MONEY_TOLERANCE && lines - discount < -MONEY_TOLERANCE {
+        // The items alone of a switched side are judged at the place of the pick.
+        let later = new_discount.is_none() && switched.contains(&position);
+        if !later && before >= -MONEY_TOLERANCE && lines - discount < -MONEY_TOLERANCE {
             let other = match (new_lines, new_discount) {
                 (Some(_), None) => &wrote_discount[..],
                 (None, Some(_)) => &wrote_items[..],
@@ -294,6 +360,22 @@ fn broken_total(
         if new_discount.is_some() {
             wrote_discount.push((position, write));
         }
+        if let Some((_, held)) = picked.filter(|&(place, _)| place == position) {
+            // A pick writes the items: a discount that had not seen it is judged against them.
+            wrote_items.push((position, held));
+            if lines - discount < -MONEY_TOLERANCE {
+                return Some(Broken {
+                    write: held,
+                    items: true,
+                    discount: false,
+                    others: wrote_discount
+                        .last()
+                        .map(|&(_, one)| one)
+                        .into_iter()
+                        .collect(),
+                });
+            }
+        }
     }
     None
 }
@@ -306,52 +388,120 @@ pub(super) fn keep_last_inventory(
     changes: &HashMap<usize, Write>,
 ) -> BTreeSet<Key> {
     let deleting = deletes.deleting();
-    // (position, whether it is a delete, the record).
-    let mut events: Vec<(usize, bool, Key)> = Vec::new();
+    // (position, whether it is a delete, the record), taken in this order.
+    let mut events: BTreeSet<(usize, bool, Key)> = BTreeSet::new();
     let mut present: BTreeSet<Key> = BTreeSet::new();
     for record in state.records.iter().filter(|one| one.key.0 == "Inventory") {
         let key = &record.key;
         if key.1 == BUILTIN_INVENTORY {
             present.insert(key.clone());
         } else if let Some(position) = deletes.first_touching(key) {
-            events.push((position, false, key.clone()));
+            events.insert((position, false, key.clone()));
         }
         if state.deleted.contains(key) {
-            if let Some(&position) = deleting.get(key).and_then(|all| all.iter().min()) {
-                events.push((position, true, key.clone()));
+            for position in all_places(deletes, deleting.get(key)) {
+                events.insert((position, true, key.clone()));
             }
         }
     }
-    events.sort();
 
+    // The held records, with where each was first held and the parts that list it.
+    let mut held: BTreeMap<Key, (usize, BTreeSet<_>)> = BTreeMap::new();
     let mut kept = BTreeSet::new();
     let mut gone: Vec<usize> = Vec::new();
     let mut parts = BTreeSet::new();
-    for (position, delete, key) in events {
+    // It ends: what is added while taking them comes after the one taken, and a log has an end.
+    while let Some((position, delete, key)) = events.pop_first() {
+        // Of the deletes after the first, only one made knowing that it was held is judged again.
+        let after = held.get(&key).map(|held| held.0);
+        if delete
+            && !deletes.resolves(position)
+            && after.is_some_and(|first| !deletes.had_seen(position, first))
+        {
+            continue;
+        }
         if !delete {
             present.insert(key);
         } else if present.len() == 1 && present.contains(&key) {
-            state.deleted.remove(&key);
+            // A decision that deletes it again comes later, and is judged there.
+            let decision = decision_after(deletes, deleting.get(&key), position);
+            let again = decision.is_some();
+            if let Some(decision) = decision {
+                events.insert((decision, true, key.clone()));
+            }
+            let (_, listed) = held
+                .entry(key.clone())
+                .or_insert((position, BTreeSet::new()));
             for &own in deleting.get(&key).into_iter().flatten() {
+                if again && deletes.resolves(own) && own > position {
+                    continue;
+                }
                 if let Some(&write) = changes.get(&own) {
-                    parts.insert(part(&key, write, Role::Held));
+                    listed.insert(part(&key, write, Role::Held));
                 }
             }
             // The deletes it had not seen: each was fine by itself.
             for &earlier in gone.iter().filter(|&&one| !deletes.had_seen(position, one)) {
                 for (other, all) in &deleting {
                     if let (true, Some(&write)) = (all.contains(&earlier), changes.get(&earlier)) {
-                        parts.insert(part(other, write, Role::Applied));
+                        listed.insert(part(other, write, Role::Applied));
                     }
                 }
             }
-            kept.insert(key);
+            if !again {
+                kept.insert(key);
+            }
         } else if present.remove(&key) {
             gone.push(position);
+            // Deleted after all, by a delete made later: nothing is held, and the conflict closes.
+            if !deletes.resolves(position) && held.remove(&key).is_some() {
+                kept.remove(&key);
+            }
         }
     }
+    for key in &kept {
+        state.deleted.remove(key);
+    }
+    parts.extend(held.into_values().flat_map(|(_, listed)| listed));
     push_rule(state, ConflictType::LastInventory, "Inventory", parts);
     kept
+}
+
+/// The places in agreed order where the delete of a record is judged: its first, and that of the
+/// first decision that deletes it.
+fn places(deletes: &Deletes, all: Option<&Vec<usize>>) -> BTreeSet<usize> {
+    let all = || all.into_iter().flatten().copied();
+    let ordinary = all().filter(|&one| !deletes.resolves(one)).min();
+    let decided = all().filter(|&one| deletes.resolves(one)).min();
+    ordinary.into_iter().chain(decided).collect()
+}
+
+/// [`places`], with every later ordinary delete: a held one can be deleted again.
+fn all_places(deletes: &Deletes, all: Option<&Vec<usize>>) -> BTreeSet<usize> {
+    let mut found = places(deletes, all);
+    found.extend(
+        all.into_iter()
+            .flatten()
+            .filter(|&&one| !deletes.resolves(one)),
+    );
+    found
+}
+
+/// The place of the first decision that had the delete at `position` before it and deletes the record
+/// again.
+fn decision_after(deletes: &Deletes, all: Option<&Vec<usize>>, position: usize) -> Option<usize> {
+    all.into_iter()
+        .flatten()
+        .copied()
+        .filter(|&one| one > position && deletes.resolves(one) && deletes.had_seen(one, position))
+        .min()
+}
+
+/// Whether an ordinary delete that had the delete at `position` before it deletes the record again.
+fn deleted_again(deletes: &Deletes, all: Option<&Vec<usize>>, position: usize) -> bool {
+    all.into_iter()
+        .flatten()
+        .any(|&one| one > position && !deletes.resolves(one) && deletes.had_seen(one, position))
 }
 
 /// What changes who is an admin.
@@ -375,7 +525,11 @@ pub(super) fn keep_last_admin(
     let mut kept = BTreeSet::new();
     let mut barred: Vec<(Key, Write)> = Vec::new();
     let mut parts = BTreeSet::new();
-    // Each round bars a write or keeps a delete from applying, and then starts over.
+    // The users whose held delete a decision makes again later, and where.
+    let mut answered: BTreeMap<Key, usize> = BTreeMap::new();
+    // Each round does one of three things that are not undone, and then starts over: it bars a role
+    // write that applied, keeps a user in `state.deleted` from being deleted, or moves the delete of
+    // one to a later decision. A log has only so many of each, so it ends.
     loop {
         let mut events: Vec<(usize, Key, Admin<'_>)> = Vec::new();
         for record in state.records.iter().filter(|one| one.key.0 == "User") {
@@ -395,15 +549,27 @@ pub(super) fn keep_last_admin(
                 }
             }
             if state.deleted.contains(key) {
-                if let Some(&position) = deleting.get(key).and_then(|all| all.iter().min()) {
-                    events.push((position, key.clone(), Admin::Deleted));
+                // The delete is judged at that decision, and nothing before it is.
+                let by = answered.get(key).copied();
+                let mut judged = all_places(deletes, deleting.get(key));
+                judged.extend(by);
+                for position in judged {
+                    if by.is_none_or(|by| position >= by) {
+                        events.push((position, key.clone(), Admin::Deleted));
+                    }
                 }
             }
         }
-        events.sort_by_key(|(position, key, _)| (*position, key.clone()));
+        // A decision makes its new admin before it demotes or deletes one, in one change.
+        events.sort_by_key(|(position, key, event)| {
+            let takes = !matches!(event, Admin::Created(_) | Admin::Role(_, "admin"));
+            (*position, takes && deletes.resolves(*position), key.clone())
+        });
 
         let mut admins: BTreeSet<Key> = BTreeSet::new();
         let mut lost: Vec<(usize, Key, Write)> = Vec::new();
+        // The users whose delete has applied by the place being judged.
+        let mut gone: BTreeSet<Key> = BTreeSet::new();
         let mut broken = None;
         for (position, key, event) in events {
             let demotes = match event {
@@ -414,15 +580,29 @@ pub(super) fn keep_last_admin(
                     continue;
                 }
                 Admin::Role(_, "admin") => {
-                    admins.insert(key);
+                    // A decision that had seen the delete of a user makes no admin of them.
+                    if !(deletes.resolves(position) && gone.contains(&key)) {
+                        admins.insert(key);
+                    }
                     continue;
                 }
                 Admin::Role(write, _) => Some(write),
                 Admin::Deleted => None,
             };
             if admins.len() == 1 && admins.contains(&key) {
+                // One that was deleted again by someone who saw this delete is judged there.
+                let all = deleting.get(&key);
+                if demotes.is_none()
+                    && decision_after(deletes, all, position).is_none()
+                    && deleted_again(deletes, all, position)
+                {
+                    continue;
+                }
                 broken = Some((position, key, demotes));
                 break;
+            }
+            if demotes.is_none() {
+                gone.insert(key.clone());
             }
             if admins.remove(&key) {
                 let write = demotes.or_else(|| changes.get(&position).copied());
@@ -442,19 +622,29 @@ pub(super) fn keep_last_admin(
         match demotion {
             Some(write) => {
                 if let Some(register) = state.registers.get_mut(&(key.clone(), "role".to_owned())) {
-                    register.bar(write);
+                    hold(register, write, |other| {
+                        at.get(&other).is_some_and(|&place| deletes.resolves(place))
+                    });
                 }
                 parts.insert(part(&key, write, Role::Held));
                 barred.push((key, write));
             }
             None => {
-                state.deleted.remove(&key);
-                for own in deleting.get(&key).into_iter().flatten() {
-                    if let Some(&write) = changes.get(own) {
+                let decision = decision_after(deletes, deleting.get(&key), position);
+                for &own in deleting.get(&key).into_iter().flatten() {
+                    if decision.is_some() && deletes.resolves(own) && own > position {
+                        continue;
+                    }
+                    if let Some(&write) = changes.get(&own) {
                         parts.insert(part(&key, write, Role::Held));
                     }
                 }
-                kept.insert(key);
+                if let Some(decision) = decision {
+                    answered.insert(key, decision);
+                } else {
+                    state.deleted.remove(&key);
+                    kept.insert(key);
+                }
             }
         }
     }

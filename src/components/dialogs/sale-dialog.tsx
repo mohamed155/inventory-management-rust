@@ -1,8 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { QueryClientContext, useQuery } from '@tanstack/react-query';
-import { Plus, X } from 'lucide-react';
 import { Activity, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Controller, useFieldArray, useForm } from 'react-hook-form';
+import { Controller, useForm, type UseFormReturn } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import z from 'zod';
@@ -14,6 +13,8 @@ import {
 import Combobox from '@/components/combobox.tsx';
 import DatePicker from '@/components/date-picker.tsx';
 import { ArithmeticInput } from '@/components/ui/arithmetic-input.tsx';
+import { discountSchema, saleLineSchema } from '@/components/dialogs/line-schemas.ts';
+import { SaleLineFields, type SaleLinesValues } from '@/components/dialogs/sale-line-fields.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import {
   Dialog,
@@ -159,18 +160,9 @@ function SaleDialog({
                 customerPhone: z.string(),
                 customerAddress: z.string(),
               }),
-          products: z.array(
-            z.object({
-              id: z.string().min(1, t('Product is required')),
-              quantity: z.number({ error: t('number.invalid') }).min(1, t('Quantity must be at least 1')),
-              unitPrice: z.number({ error: t('number.invalid') }).min(0, t('Unit Price must be positive')),
-            }),
-          ),
+          products: z.array(saleLineSchema(t)),
           paidAmount: z.number({ error: t('number.invalid') }).min(0, t('Paid amount cannot be negative')),
-          discount: z
-            .number({ error: t('number.invalid') })
-            .min(0, t('Discount cannot be negative'))
-            .optional(),
+          discount: discountSchema(t),
           payDueDate: z.date().optional(),
           date: z.date(),
         })
@@ -197,15 +189,6 @@ function SaleDialog({
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: buildDefaultValues(customerStatus, initialData),
-  });
-
-  const {
-    fields: productFields,
-    append: appendProduct,
-    remove: removeProduct,
-  } = useFieldArray({
-    control: form.control,
-    name: 'products',
   });
 
   const record = useRecordChanged<SaleEditData>({
@@ -285,13 +268,6 @@ function SaleDialog({
     productBatches ?? [],
     held?.held ?? [],
   );
-  const watchedDiscount = form.watch('discount');
-  const subtotal = watchedProducts.reduce(
-    (sum, p) => sum + (p.unitPrice || 0) * (p.quantity || 0),
-    0,
-  );
-  const totalAfterDiscount = subtotal - (watchedDiscount ?? 0);
-
   const onSubmit = async () => {
     if (onClose) {
       if (!currentUser) return;
@@ -318,14 +294,6 @@ function SaleDialog({
   };
 
   const openChange = useUnsavedGuard(form, () => onClose?.());
-
-  const addProduct = () => {
-    appendProduct({
-      id: '',
-      quantity: 1,
-      unitPrice: 0,
-    });
-  };
 
   const availableProducts = useMemo(
     () => (products || []).filter((product) => getProductStock(product.id) > 0),
@@ -455,151 +423,23 @@ function SaleDialog({
                 />
               </Activity>
               <div className="flex flex-col gap-2 mt-4">
-                <div className="flex justify-between items-center">
-                  <h6>{t('Products')}</h6>
-                  <Button type="button" onClick={addProduct}>
-                    <Plus size={30} />
-                    {t('Add Product')}
-                  </Button>
-                </div>
-                {productFields.map((product, index) => {
-                  const productId = form.watch(`products.${index}.id`);
-                  const stock = productId ? getProductStock(productId) : 0;
-                  return (
-                    <div key={product.id} className="p-3 border-2 rounded-md">
-                      <div className="flex justify-between items-center mb-2">
-                        <h6>
-                          {t('Product')} {index + 1}
-                        </h6>
-                        <div>
-                          <Activity
-                            mode={
-                              productFields.length === 1 ? 'hidden' : 'visible'
-                            }
-                          >
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              onClick={() => removeProduct(index)}
-                            >
-                              <X />
-                            </Button>
-                          </Activity>
-                        </div>
-                      </div>
-                      <Controller
-                        name={`products.${index}.id` as const}
-                        control={form.control}
-                        render={({ field, fieldState }) => (
-                          <Field data-invalid={fieldState.invalid}>
-                            <FieldLabel>{t('Choose Product')}</FieldLabel>
-                            <Combobox
-                              {...field}
-                              list={availableProducts}
-                              valueProp="id"
-                              labelProp="name"
-                            />
-                            {productId && (
-                              <p className="text-sm text-muted-foreground">
-                                {t('Available Stock')}: {stock}
-                              </p>
-                            )}
-                            {expiredUnits[index] > 0 && (
-                              <p className="text-sm text-amber-600">
-                                {t('Expired units to be sold')}: {expiredUnits[index]}
-                              </p>
-                            )}
-                            <Activity
-                              mode={fieldState.invalid ? 'visible' : 'hidden'}
-                            >
-                              <FieldError errors={[fieldState.error]} />
-                            </Activity>
-                          </Field>
-                        )}
-                      />
-                      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                        <Controller
-                          name={`products.${index}.quantity` as const}
-                          control={form.control}
-                          render={({ field, fieldState }) => (
-                            <Field data-invalid={fieldState.invalid}>
-                              <FieldLabel>{t('Quantity')}</FieldLabel>
-                              <ArithmeticInput
-                                value={field.value}
-                                onChange={field.onChange}
-                                onBlur={field.onBlur}
-                                name={field.name}
-                                ref={field.ref}
-                                aria-invalid={fieldState.invalid}
-                                autoComplete="off"
-                              />
-                              <Activity
-                                mode={fieldState.invalid ? 'visible' : 'hidden'}
-                              >
-                                <FieldError errors={[fieldState.error]} />
-                              </Activity>
-                            </Field>
-                          )}
-                        />
-                        <Controller
-                          name={`products.${index}.unitPrice` as const}
-                          control={form.control}
-                          render={({ field, fieldState }) => (
-                            <Field data-invalid={fieldState.invalid}>
-                              <FieldLabel>{t('Unit Price')}</FieldLabel>
-                              <ArithmeticInput
-                                value={field.value}
-                                onChange={field.onChange}
-                                onBlur={field.onBlur}
-                                name={field.name}
-                                ref={field.ref}
-                                aria-invalid={fieldState.invalid}
-                                autoComplete="off"
-                              />
-                              <Activity
-                                mode={fieldState.invalid ? 'visible' : 'hidden'}
-                              >
-                                <FieldError errors={[fieldState.error]} />
-                              </Activity>
-                            </Field>
-                          )}
-                        />
-                      </div>
-                    </div>
-                  );
-                })}
-                <Button type="button" className="w-full" onClick={addProduct}>
-                  <Plus size={16} />
-                  {t('Add Product')}
-                </Button>
-                <div className="flex justify-between items-center text-sm font-medium px-3 py-2 border-2 rounded-md">
-                  <span>{t('Total')}</span>
-                  <span>{subtotal.toFixed(2)}</span>
-                </div>
-                <Controller
-                  name="discount"
-                  control={form.control}
-                  render={({ field, fieldState }) => (
-                    <Field data-invalid={fieldState.invalid}>
-                      <FieldLabel>{t('Discount')}</FieldLabel>
-                      <ArithmeticInput
-                        value={field.value ?? 0}
-                        onChange={field.onChange}
-                        aria-invalid={fieldState.invalid}
-                        autoComplete="off"
-                      />
-                      <Activity
-                        mode={fieldState.invalid ? 'visible' : 'hidden'}
-                      >
-                        <FieldError errors={[fieldState.error]} />
-                      </Activity>
-                    </Field>
+                <SaleLineFields
+                  form={form as unknown as UseFormReturn<SaleLinesValues>}
+                  products={availableProducts}
+                  showTotals
+                  productNote={(index, productId) => (
+                    <>
+                      <p className="text-sm text-muted-foreground">
+                        {t('Available Stock')}: {getProductStock(productId)}
+                      </p>
+                      {expiredUnits[index] > 0 && (
+                        <p className="text-sm text-amber-600">
+                          {t('Expired units to be sold')}: {expiredUnits[index]}
+                        </p>
+                      )}
+                    </>
                   )}
                 />
-                <div className="flex justify-between items-center text-sm font-medium px-3 py-2 border-2 rounded-md">
-                  <span>{t('Total After Discount')}</span>
-                  <span>{totalAfterDiscount.toFixed(2)}</span>
-                </div>
                 <Controller
                   name="paidAmount"
                   control={form.control}

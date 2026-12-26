@@ -1,20 +1,26 @@
 //! Release builds record changes but offer no way to exchange them (spec 011, FR-080). These are checks
 //! of the sources, so they hold whatever features the test run itself has on.
+//!
+//! Spec 012 makes listing and resolving conflicts part of release builds, while receiving and exchanging
+//! stay out (FR-070, research R13). So the names are in two lists: exchange calls are forbidden in every
+//! file that has a command, and resolving is allowed only in `src/conflicts/`, the one module written
+//! for it.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// The calls that send, receive, merge or resolve changes (contracts/ipc-and-internal.md).
-const MERGING: [&str; 8] = [
+/// The calls that send, receive or merge changes (contracts/ipc-and-internal.md). No command file may
+/// use them.
+const EXCHANGE: [&str; 5] = [
     "missing_for",
     "receive(",
     "receive_as",
     "receive_and_notify",
-    "resolve(",
-    "sync::conflicts",
-    "Resolution",
     "Summary",
 ];
+
+/// What resolves a conflict. Only the command files of `src/conflicts/` may use it.
+const RESOLVING: [&str; 4] = ["resolve(", "sync::conflicts", "sync::resolve", "Resolution"];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
@@ -36,6 +42,65 @@ fn files_under(directory: &Path, found: &mut Vec<PathBuf>) -> Result<(), String>
     Ok(())
 }
 
+/// The names of [`EXCHANGE`] and, unless `may_resolve`, of [`RESOLVING`] that `text` uses.
+fn forbidden(text: &str, may_resolve: bool) -> Vec<&'static str> {
+    let resolving: &[&str] = if may_resolve { &[] } else { &RESOLVING };
+    EXCHANGE
+        .iter()
+        .chain(resolving)
+        .copied()
+        .filter(|name| {
+            text.match_indices(name).any(|(at, _)| {
+                // `conflicts/` defines `ConflictSummary`, another type than the exchange's `Summary`.
+                !(may_resolve
+                    && *name == "Summary"
+                    && text[..at].strip_suffix("Conflict").is_some_and(|before| {
+                        !before.ends_with(|last: char| last.is_alphanumeric() || last == '_')
+                    }))
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn exchange_is_forbidden_everywhere_and_resolving_outside_conflicts() {
+    for name in EXCHANGE {
+        let text = format!("let sent = {name};");
+        assert_eq!(forbidden(&text, false), [name]);
+        assert_eq!(forbidden(&text, true), [name]);
+    }
+    for name in RESOLVING {
+        let text = format!("let settled = {name};");
+        assert_eq!(forbidden(&text, false), [name]);
+        assert!(forbidden(&text, true).is_empty(), "{name}");
+    }
+    // The one other type name that ends in `Summary`, and only where it is defined.
+    let summary = "-> Result<ConflictSummary, AppError>";
+    assert!(forbidden(summary, true).is_empty());
+    assert_eq!(forbidden(summary, false), ["Summary"]);
+    for other in [
+        "receive::Summary",
+        "OtherSummary",
+        "MyConflictSummary",
+        "Summary",
+    ] {
+        assert_eq!(forbidden(other, true), ["Summary"], "{other}");
+    }
+}
+
+/// Every file of the module, commands or not.
+#[test]
+fn nothing_in_conflicts_exchanges_changes() -> Result<(), String> {
+    let mut sources = Vec::new();
+    files_under(&root().join("src-tauri/src/conflicts"), &mut sources)?;
+    assert!(sources.len() >= 3, "the module was not found");
+    for path in sources {
+        let found = forbidden(&read(&path)?, true);
+        assert!(found.is_empty(), "{} uses {found:?}", path.display());
+    }
+    Ok(())
+}
+
 #[test]
 fn no_command_reaches_merging() -> Result<(), String> {
     let mut sources = Vec::new();
@@ -52,9 +117,9 @@ fn no_command_reaches_merging() -> Result<(), String> {
             "a command is defined in the sync module: {}",
             path.display()
         );
-        for name in MERGING {
-            assert!(!text.contains(name), "{} uses {name}", path.display());
-        }
+        let may_resolve = path.starts_with(root().join("src-tauri/src/conflicts"));
+        let found = forbidden(&text, may_resolve);
+        assert!(found.is_empty(), "{} uses {found:?}", path.display());
     }
     assert!(command_files > 5, "the commands were not found");
 

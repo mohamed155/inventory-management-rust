@@ -11,6 +11,7 @@ import ManageInventoriesDialog from '@/components/dialogs/manage-inventories-dia
 import PurchaseDialog from '@/components/dialogs/purchase-dialog.tsx';
 import SaleDialog from '@/components/dialogs/sale-dialog.tsx';
 import UpdatePaymentDialog from '@/components/dialogs/update-payment-dialog.tsx';
+import { MemoryRouter } from 'react-router';
 import UserList from '@/components/settings/user-management/user-list.tsx';
 import UserFormDialog from '@/components/settings/user-management/user-form-dialog.tsx';
 import { ConfirmProvider } from '@/context/confirm-context.tsx';
@@ -181,7 +182,7 @@ describe('an open edit dialog', () => {
       getUsers: vi.fn().mockResolvedValue(ok([stored])),
       getUserById: vi.fn().mockResolvedValue(ok({ ...stored, updatedAt: '2026-02-01T00:00:00.000Z' })),
     });
-    render(inProviders(client(), <UserList />));
+    render(<MemoryRouter>{inProviders(client(), <UserList />)}</MemoryRouter>);
     await screen.findByText('ann');
     fireEvent.click(document.querySelector('tbody button')!);
 

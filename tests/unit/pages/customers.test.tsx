@@ -14,7 +14,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 const toast = vi.hoisted(() => ({ error: vi.fn(), info: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
 
+import { MemoryRouter } from 'react-router';
 import { stubBackend } from '../../setup/backend.ts';
+import { At, marking } from '../../setup/marks.tsx';
 import Customers from '@/pages/customers.tsx';
 import { createAppQueryClient } from '@/lib/query-client.ts';
 import { BackendError, type BackendErrorCode } from '@/lib/backend-errors.ts';
@@ -54,11 +56,13 @@ async function openDeleteConfirmation(deleteResult: () => Promise<unknown>) {
   });
   const queryClient = createAppQueryClient();
   render(
-    <QueryClientProvider client={queryClient}>
-      <ConfirmProvider>
-        <Customers />
-      </ConfirmProvider>
-    </QueryClientProvider>,
+    <MemoryRouter>
+      <QueryClientProvider client={queryClient}>
+        <ConfirmProvider>
+          <Customers />
+        </ConfirmProvider>
+      </QueryClientProvider>
+    </MemoryRouter>,
   );
   const row = await screen.findByText('Ada').then((name) => name.closest('tr'));
   if (!row) throw new Error('Expected customer row');
@@ -90,6 +94,35 @@ describe('Customers delete handling', () => {
     await waitFor(() => expect(backend.deleteCustomer).toHaveBeenCalledWith(customer.id, 'user-1'));
     await waitFor(() => expect(backend.getAllCustomersPaginated).toHaveBeenCalledTimes(2));
     expect(toast.error).not.toHaveBeenCalled();
+    queryClient.clear();
+  });
+});
+
+describe('Customers review mark (FR-013)', () => {
+  it('marks the record in a conflict and opens its list', async () => {
+    stubBackend({
+      getAllCustomersPaginated: vi.fn().mockResolvedValue({
+        success: true,
+        data: { data: [customer, { ...customer, id: 'other', phone: '01000000000' }], total: 2 },
+      }),
+      getConflictMarks: marking(['Customer', 'customer-1']),
+    });
+    const queryClient = createAppQueryClient();
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ConfirmProvider>
+            <Customers />
+            <At />
+          </ConfirmProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    const mark = await screen.findByRole('button', { name: 'Needs review' });
+    expect(mark.closest('tr')?.textContent).toContain(customer.phone);
+    fireEvent.click(mark);
+    expect(screen.getByTestId('at').textContent).toBe('/conflicts?record=customer-1');
     queryClient.clear();
   });
 });

@@ -7,6 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
+const conflicts = vi.hoisted(() => ({ getConflictMarks: vi.fn() }));
+vi.mock('@/services/conflicts.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/conflicts.ts')>()),
+  getConflictMarks: conflicts.getConflictMarks,
+}));
 const purchaseApi = vi.hoisted(() => ({
   createPurchase: vi.fn(),
   deletePurchase: vi.fn(),
@@ -61,6 +66,8 @@ import { BackendError } from '@/lib/backend-errors.ts';
 import { createAppQueryClient } from '@/lib/query-client.ts';
 import Purchases from '@/pages/purchases.tsx';
 import { useCurrentSettings } from '@/store/settings.store.ts';
+import { At } from '../../setup/marks.tsx';
+import { useCurrentUserStore } from '@/store/user.store.ts';
 import i18n from 'i18next';
 import '@/i18n/i18n.ts';
 
@@ -75,6 +82,7 @@ const purchase = {
 afterEach(cleanup);
 beforeEach(async () => {
   vi.clearAllMocks();
+  conflicts.getConflictMarks.mockResolvedValue([]);
   useCurrentSettings.setState({ purchaseSaleEditMode: 'paymentOnly' });
   await i18n.changeLanguage('en');
   purchaseApi.getAllPurchasesPaginated.mockResolvedValue({ data: [purchase], total: 1 });
@@ -82,7 +90,7 @@ beforeEach(async () => {
 
 function renderPurchases() {
   const queryClient = createAppQueryClient();
-  render(<MemoryRouter><QueryClientProvider client={queryClient}><ConfirmProvider><Purchases /></ConfirmProvider></QueryClientProvider></MemoryRouter>);
+  render(<MemoryRouter><QueryClientProvider client={queryClient}><ConfirmProvider><Purchases /><At /></ConfirmProvider></QueryClientProvider></MemoryRouter>);
   return queryClient;
 }
 
@@ -247,5 +255,22 @@ describe('Purchases payment history action', () => {
     expect(within(dialog).getByText(kind)).toBeTruthy();
     expect(within(dialog).getByText('Grace')).toBeTruthy();
     queryClient.clear();
+  });
+});
+
+describe('Purchases review mark (FR-013)', () => {
+  afterEach(() => useCurrentUserStore.setState({ currentUser: null }));
+
+  it('marks the row in a conflict and opens its list', async () => {
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
+    conflicts.getConflictMarks.mockResolvedValue([{ recordType: 'Purchase', recordId: 'purchase-1', conflictIds: ['c1'] }]);
+    const client = renderPurchases();
+
+    const mark = await screen.findByRole('button', { name: 'Needs review' });
+    expect(mark.closest('tr')?.textContent).toContain('Partial');
+    fireEvent.click(mark);
+    expect(screen.getByTestId('at').textContent).toBe('/conflicts?record=purchase-1');
+    expect(conflicts.getConflictMarks).toHaveBeenCalledWith('user-1');
+    client.clear();
   });
 });

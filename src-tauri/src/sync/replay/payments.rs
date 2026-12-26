@@ -3,7 +3,7 @@
 //! nothing. One that was already so in its starting changes is left to the "needs attention" list of
 //! spec 10 until it has been in range once (FR-046).
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::error::AppError;
 use crate::sync::conflicts::{ConflictType, Found, Part, Role};
@@ -11,6 +11,26 @@ use crate::sync::format::Line;
 use crate::sync::replay::registers::Write;
 use crate::sync::replay::rules::{number, MONEY_TOLERANCE};
 use crate::sync::replay::{invalid, Key, State};
+
+/// Holds the `removed` entries that have nothing to take back (spec 012, data-model.md "Rules" 3): the
+/// payment they name does not count, or an earlier entry in agreed order took it back. They are no paid
+/// corrections, as `returned` ones are not either, so no correction rule holds them. All other payments
+/// that are held must be known.
+pub(super) fn removals(state: &mut State) {
+    let mut taken: HashSet<&str> = HashSet::new();
+    let mut held = Vec::new();
+    for (payment, mark) in state.payments.iter().zip(&state.payment_marks) {
+        let Some(removed) = mark.removes.as_deref() else {
+            continue;
+        };
+        if !state.held_payments.contains(&payment.id)
+            && (state.held_payments.contains(removed) || !taken.insert(removed))
+        {
+            held.push(payment.id.clone());
+        }
+    }
+    state.held_payments.extend(held);
+}
 
 /// The paid amounts of a state.
 pub(super) struct Paid<'a> {

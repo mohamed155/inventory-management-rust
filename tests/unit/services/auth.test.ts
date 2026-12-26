@@ -32,6 +32,21 @@ describe('signIn service', () => {
   });
 });
 
+describe('unlockSession service', () => {
+  it('delegates to backend.unlockSession with the user id', async () => {
+    const user = { id: '1', username: 'test' };
+    const mock = stubBackend({
+      unlockSession: vi.fn().mockResolvedValue(ok(user)),
+    });
+
+    const { unlockSession } = await import('../../../src/services/auth.ts');
+    const result = await unlockSession('1', 'pass');
+
+    expect(mock.unlockSession).toHaveBeenCalledWith('1', 'pass');
+    expect(result).toEqual(user);
+  });
+});
+
 describe('createUser service', () => {
   it('delegates to backend.createUser with the user object', async () => {
     const newUser = { id: '2', username: 'newuser' };

@@ -1,8 +1,7 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { QueryClientContext, useQuery } from '@tanstack/react-query';
-import { Plus, X } from 'lucide-react';
 import { Activity, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { Controller, useFieldArray, useForm } from 'react-hook-form';
+import { Controller, useForm, type UseFormReturn } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
 import z from 'zod';
@@ -14,8 +13,9 @@ import {
 import Combobox from '@/components/combobox.tsx';
 import DatePicker from '@/components/date-picker.tsx';
 import { ArithmeticInput } from '@/components/ui/arithmetic-input.tsx';
+import { discountSchema, purchaseLineSchema } from '@/components/dialogs/line-schemas.ts';
+import { PurchaseLineFields, type PurchaseLinesValues } from '@/components/dialogs/purchase-line-fields.tsx';
 import { Button } from '@/components/ui/button.tsx';
-import { Checkbox } from '@/components/ui/checkbox.tsx';
 import {
   Dialog,
   DialogClose,
@@ -44,9 +44,6 @@ import { findListedRow } from '@/util/listed-row.ts';
 import { toPurchaseEditData, type PurchaseEditSource } from '@/util/purchase-edit-data.ts';
 import { getAllPurchaseItems } from '@/services/purchases.ts';
 import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
-
-const nextTenYears = new Date();
-nextTenYears.setFullYear(nextTenYears.getFullYear() + 10);
 
 const buildDefaultValues = (
   providerStatus: 'exist' | 'add',
@@ -131,45 +128,9 @@ function PurchaseDialog({
                 providerPhone: z.string(),
                 providerAddress: z.string(),
               }),
-          products: z.array(
-            z
-              .object({
-                status: z.enum(['exist', 'add']),
-                id: z.string().optional(),
-                name: z.string().optional(),
-                isExpirable: z.boolean(),
-                productionDate: z.date().optional(),
-                expirationDate: z.date().optional(),
-                quantity: z.number({ error: t('number.invalid') }).min(1, t('Quantity must be at least 1')),
-                unitPrice: z.number({ error: t('number.invalid') }).min(0, t('Unit Price must be positive')),
-              })
-              .refine((data) => !data.isExpirable || !!data.productionDate, {
-                message: t('Production Date is required'),
-                path: ['productionDate'],
-              })
-              .refine((data) => !data.isExpirable || !!data.expirationDate, {
-                message: t('Expiration Date is required'),
-                path: ['expirationDate'],
-              })
-              .refine(
-                (data) =>
-                  !data.isExpirable ||
-                  !data.expirationDate ||
-                  !data.productionDate ||
-                  data.expirationDate > data.productionDate,
-                {
-                  message: t(
-                    'Expiration date can not be before production date',
-                  ),
-                  path: ['expirationDate'],
-                },
-              ),
-          ),
+          products: z.array(purchaseLineSchema(t)),
           paidAmount: z.number({ error: t('number.invalid') }).min(0, t('Paid amount cannot be negative')),
-          discount: z
-            .number({ error: t('number.invalid') })
-            .min(0, t('Discount cannot be negative'))
-            .optional(),
+          discount: discountSchema(t),
           payDueDate: z.date().optional(),
           date: z.date(),
         })
@@ -183,15 +144,6 @@ function PurchaseDialog({
   const form = useForm<z.infer<typeof formSchema>>({
     resolver: zodResolver(formSchema),
     defaultValues: buildDefaultValues(providerStatus, initialData),
-  });
-
-  const {
-    fields: productFields,
-    append: appendProduct,
-    remove: removeProduct,
-  } = useFieldArray({
-    control: form.control,
-    name: 'products',
   });
 
   // The purchase read again after it changed, kept for the purchase it was opened with (spec 011 FR-006).
@@ -276,14 +228,6 @@ function PurchaseDialog({
     form.setFocus('providerPhone');
   }, [phoneError, form, t]);
 
-  const watchedProducts = form.watch('products');
-  const watchedDiscount = form.watch('discount');
-  const total = watchedProducts.reduce(
-    (sum, p) => sum + (p.unitPrice || 0) * (p.quantity || 0),
-    0,
-  );
-  const totalAfterDiscount = total - (watchedDiscount ?? 0);
-
   const onSubmit = async () => {
     if (onClose) {
       if (!currentUser) return;
@@ -307,18 +251,6 @@ function PurchaseDialog({
   };
 
   const openChange = useUnsavedGuard(form, () => onClose?.());
-
-  const addProduct = () => {
-    appendProduct({
-      status: 'exist',
-      name: '',
-      isExpirable: true,
-      quantity: 0,
-      unitPrice: 0,
-      productionDate: undefined,
-      expirationDate: undefined,
-    });
-  };
 
   return (
     <Dialog open={open} onOpenChange={openChange}>
@@ -424,290 +356,12 @@ function PurchaseDialog({
                 />
               </Activity>
               <div className="flex flex-col gap-2 mt-4">
-                <div className="flex justify-between items-center">
-                  <h6>{t('Products')}</h6>
-                  <Button type="button" onClick={addProduct}>
-                    <Plus size={30} />
-                    {t('Add Product')}
-                  </Button>
-                </div>
-                {productFields.map((product, index) => {
-                  const productStatus =
-                    form.watch(`products.${index}.status`) || 'exist';
-                  const productExpirable =
-                    form.watch(`products.${index}.isExpirable`) ?? true;
-                  return (
-                    <div key={product.id} className="p-3 border-2 rounded-md">
-                      <div className="flex justify-between items-center mb-2">
-                        <h6>
-                          {t('Product')} {index + 1}
-                        </h6>
-                        <div>
-                          <Activity
-                            mode={
-                              productFields.length === 1 ? 'hidden' : 'visible'
-                            }
-                          >
-                            <Button
-                              type="button"
-                              variant="ghost"
-                              onClick={() => removeProduct(index)}
-                            >
-                              <X />
-                            </Button>
-                          </Activity>
-                        </div>
-                      </div>
-                      <Tabs
-                        value={productStatus}
-                        onValueChange={(value: string) => {
-                          form.setValue(
-                            `products.${index}.status`,
-                            value as 'exist' | 'add',
-                          );
-                        }}
-                      >
-                        <TabsList className="w-full">
-                          <TabsTrigger value="exist">
-                            {t('Exist product')}
-                          </TabsTrigger>
-                          <TabsTrigger value="add">
-                            {t('New product')}
-                          </TabsTrigger>
-                        </TabsList>
-                        <Activity
-                          mode={productStatus === 'add' ? 'visible' : 'hidden'}
-                        >
-                          <Controller
-                            name={`products.${index}.name` as const}
-                            control={form.control}
-                            render={({ field, fieldState }) => (
-                              <Field data-invalid={fieldState.invalid}>
-                                <FieldLabel>{t('Product Name')}</FieldLabel>
-                                <Input
-                                  {...field}
-                                  aria-invalid={fieldState.invalid}
-                                  autoComplete="off"
-                                />
-                                <Activity
-                                  mode={
-                                    fieldState.invalid ? 'visible' : 'hidden'
-                                  }
-                                >
-                                  <FieldError errors={[fieldState.error]} />
-                                </Activity>
-                              </Field>
-                            )}
-                          />
-                        </Activity>
-                        <Activity
-                          mode={
-                            productStatus === 'exist' ? 'visible' : 'hidden'
-                          }
-                        >
-                          <Controller
-                            name={`products.${index}.id` as const}
-                            control={form.control}
-                            render={({ field, fieldState }) => (
-                              <Field data-invalid={fieldState.invalid}>
-                                <FieldLabel>{t('Choose Product')}</FieldLabel>
-                                <Combobox
-                                  {...field}
-                                  list={products || []}
-                                  valueProp="id"
-                                  labelProp="name"
-                                  onChange={(value) => {
-                                    field.onChange(value);
-                                    const selected = products?.find(
-                                      (item) => item.id === (value as string),
-                                    );
-                                    if (selected) {
-                                      form.setValue(
-                                        `products.${index}.isExpirable`,
-                                        selected.isExpirable,
-                                      );
-                                    }
-                                  }}
-                                />
-                                <Activity
-                                  mode={
-                                    fieldState.invalid ? 'visible' : 'hidden'
-                                  }
-                                >
-                                  <FieldError errors={[fieldState.error]} />
-                                </Activity>
-                              </Field>
-                            )}
-                          />
-                        </Activity>
-                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                          <Controller
-                            name={`products.${index}.quantity` as const}
-                            control={form.control}
-                            render={({ field, fieldState }) => (
-                              <Field data-invalid={fieldState.invalid}>
-                                <FieldLabel>{t('Quantity')}</FieldLabel>
-                                <ArithmeticInput
-                                  value={field.value}
-                                  onChange={field.onChange}
-                                  onBlur={field.onBlur}
-                                  name={field.name}
-                                  ref={field.ref}
-                                  aria-invalid={fieldState.invalid}
-                                  autoComplete="off"
-                                />
-                                <Activity
-                                  mode={
-                                    fieldState.invalid ? 'visible' : 'hidden'
-                                  }
-                                >
-                                  <FieldError errors={[fieldState.error]} />
-                                </Activity>
-                              </Field>
-                            )}
-                          />
-                          <Controller
-                            name={`products.${index}.unitPrice` as const}
-                            control={form.control}
-                            render={({ field, fieldState }) => (
-                              <Field data-invalid={fieldState.invalid}>
-                                <FieldLabel>{t('Unit Cost')}</FieldLabel>
-                                <ArithmeticInput
-                                  value={field.value}
-                                  onChange={field.onChange}
-                                  onBlur={field.onBlur}
-                                  name={field.name}
-                                  ref={field.ref}
-                                  aria-invalid={fieldState.invalid}
-                                  autoComplete="off"
-                                />
-                                <Activity
-                                  mode={
-                                    fieldState.invalid ? 'visible' : 'hidden'
-                                  }
-                                >
-                                  <FieldError errors={[fieldState.error]} />
-                                </Activity>
-                              </Field>
-                            )}
-                          />
-                        </div>
-                        <Controller
-                          name={`products.${index}.isExpirable` as const}
-                          control={form.control}
-                          render={({ field }) => (
-                            <Field orientation="horizontal">
-                              <Checkbox
-                                id={`isExpirable-${index}`}
-                                checked={field.value}
-                                onCheckedChange={(checked) =>
-                                  field.onChange(checked === true)
-                                }
-                              />
-                              <FieldLabel htmlFor={`isExpirable-${index}`}>
-                                {t('Expirable')}
-                              </FieldLabel>
-                            </Field>
-                          )}
-                        />
-                        <Activity
-                          mode={productExpirable ? 'visible' : 'hidden'}
-                        >
-                          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                            <Controller
-                              name={`products.${index}.productionDate` as const}
-                              control={form.control}
-                              render={({ field, fieldState }) => (
-                                <Field data-invalid={fieldState.invalid}>
-                                  <FieldLabel>
-                                    {t('Production Date')}
-                                  </FieldLabel>
-                                  <DatePicker
-                                    {...field}
-                                    dismissable
-                                    onChange={(date) =>
-                                      field.onChange({
-                                        target: { value: date },
-                                      })
-                                    }
-                                  ></DatePicker>
-                                  <Activity
-                                    mode={
-                                      fieldState.invalid ? 'visible' : 'hidden'
-                                    }
-                                  >
-                                    <FieldError errors={[fieldState.error]} />
-                                  </Activity>
-                                </Field>
-                              )}
-                            />
-                            <Controller
-                              name={`products.${index}.expirationDate` as const}
-                              control={form.control}
-                              render={({ field, fieldState }) => (
-                                <Field data-invalid={fieldState.invalid}>
-                                  <FieldLabel>
-                                    {t('Expiration Date')}
-                                  </FieldLabel>
-                                  <DatePicker
-                                    {...field}
-                                    dismissable
-                                    onChange={(date) =>
-                                      field.onChange({
-                                        target: { value: date },
-                                      })
-                                    }
-                                    aria-invalid={fieldState.invalid}
-                                    maxDate={nextTenYears}
-                                  ></DatePicker>
-                                  <Activity
-                                    mode={
-                                      fieldState.invalid ? 'visible' : 'hidden'
-                                    }
-                                  >
-                                    <FieldError errors={[fieldState.error]} />
-                                  </Activity>
-                                </Field>
-                              )}
-                            />
-                          </div>
-                        </Activity>
-                      </Tabs>
-                    </div>
-                  );
-                })}
-                <Button type="button" className="w-full" onClick={addProduct}>
-                  <Plus size={16} />
-                  {t('Add Product')}
-                </Button>
-                <div className="flex justify-between items-center text-sm font-medium px-3 py-2 border-2 rounded-md">
-                  <span>{t('Total')}</span>
-                  <span>{total.toFixed(2)}</span>
-                </div>
-                <Controller
-                  name="discount"
-                  control={form.control}
-                  render={({ field, fieldState }) => (
-                    <Field data-invalid={fieldState.invalid}>
-                      <FieldLabel>{t('Discount')}</FieldLabel>
-                      <ArithmeticInput
-                        value={field.value ?? 0}
-                        onChange={field.onChange}
-                        aria-invalid={fieldState.invalid}
-                        autoComplete="off"
-                      />
-                      <Activity
-                        mode={fieldState.invalid ? 'visible' : 'hidden'}
-                      >
-                        <FieldError errors={[fieldState.error]} />
-                      </Activity>
-                    </Field>
-                  )}
+                <PurchaseLineFields
+                  form={form as unknown as UseFormReturn<PurchaseLinesValues>}
+                  products={products ?? []}
+                  allowProductChanges
+                  showTotals
                 />
-                <div className="flex justify-between items-center text-sm font-medium px-3 py-2 border-2 rounded-md">
-                  <span>{t('Total After Discount')}</span>
-                  <span>{totalAfterDiscount.toFixed(2)}</span>
-                </div>
                 <Controller
                   name="paidAmount"
                   control={form.control}

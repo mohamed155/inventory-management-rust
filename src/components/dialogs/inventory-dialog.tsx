@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useQuery } from '@tanstack/react-query';
-import { Activity, useEffect, useMemo, useState } from 'react';
+import { Activity, useEffect, useMemo, useRef, useState } from 'react';
 import { Controller, useForm } from 'react-hook-form';
 import { useTranslation } from 'react-i18next';
 import z from 'zod';
@@ -28,6 +28,7 @@ import {
   FieldLabel,
 } from '@/components/ui/field.tsx';
 import { ArithmeticInput } from '@/components/ui/arithmetic-input.tsx';
+import { ReviewMark } from '@/components/conflicts/review-mark.tsx';
 import { RecordChangedNotice } from '@/components/record-changed-notice.tsx';
 import { mergeIntoForm, useRecordChanged } from '@/hooks/use-record-changed.ts';
 import { useUnsavedGuard } from '@/hooks/use-unsaved-guard.ts';
@@ -190,7 +191,21 @@ function InventoryDialog({
     );
   };
 
-  const openChange = useUnsavedGuard(form, () => onClose?.());
+  // Set while a review mark waits for the close: its page opens only if the form does close.
+  const leaveRef = useRef<(() => void) | null>(null);
+  const guardedClose = useUnsavedGuard(form, () => {
+    onClose?.();
+    leaveRef.current?.();
+    leaveRef.current = null;
+  });
+  const openChange = (next: boolean) => {
+    leaveRef.current = null;
+    guardedClose(next);
+  };
+  const leaveFor = (go: () => void) => {
+    leaveRef.current = go;
+    guardedClose(false);
+  };
 
   return (
     <Dialog open={open} onOpenChange={openChange}>
@@ -200,6 +215,16 @@ function InventoryDialog({
             <DialogTitle>
               {product ? t('Edit Product') : t('Add Product')}
             </DialogTitle>
+            {product?.id && (
+              <ReviewMark
+                records={[
+                  { type: 'ProductBatch', id: product.id },
+                  { type: 'Product', id: product.productId },
+                ]}
+                onOpen={leaveFor}
+                className="self-start"
+              />
+            )}
           </DialogHeader>
           <Activity mode={!product ? 'visible' : 'hidden'}>
             <Tabs

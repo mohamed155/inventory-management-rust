@@ -10,6 +10,7 @@ import { useCurrentUserStore } from '@/store/user.store.ts';
 import type { Product, ProductBatch } from '../../generated/prisma/browser.ts';
 import type { ProductWhereInput } from '../../generated/prisma/models/Product.ts';
 import type { ProductBatchWhereInput } from '../../generated/prisma/models/ProductBatch.ts';
+import { afterWrite } from '@/lib/local-writes.ts';
 
 const getInventoryId = () =>
   useInventoryStore.getState().activeInventoryId ?? '';
@@ -33,8 +34,8 @@ export const getAllProductsPaginated = (
   params: DataParams<Product, ProductWhereInput>,
 ) => backend.getAllProductsPaginated(getInventoryId(), params).then(unwrap);
 
-export const getAllProducts = () =>
-  backend.getAllProducts(getInventoryId()).then(unwrap);
+export const getAllProducts = (inventoryId = getInventoryId()) =>
+  backend.getAllProducts(inventoryId).then(unwrap);
 
 export const getProductById = (id: string) =>
   backend.getProductById(id).then(unwrap);
@@ -201,6 +202,7 @@ export const createProductBatch = (productBatch: ProductBatchDraft) =>
   backend
     .createProductBatch(getInventoryId(), toProductBatchInput(productBatch))
     .then(unwrap)
+    .then(afterWrite)
     .then((batch) => hydrateDateFields(batch));
 
 export const updateProductBatch = (
@@ -210,10 +212,12 @@ export const updateProductBatch = (
   backend
     .updateProductBatch(id, toProductBatchInput(productBatch))
     .then(unwrap)
+    .then(afterWrite)
     .then((batch) => hydrateDateFields(batch));
 
 export const deleteProductBatch = (id: string) =>
   backend
     .deleteProductBatch(id, currentUserId())
     .then(unwrap)
+    .then(afterWrite)
     .then((batch) => hydrateDateFields(batch));

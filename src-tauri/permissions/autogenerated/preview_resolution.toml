@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-preview-resolution"
+description = "Enables the preview_resolution command without any pre-configured scope."
+commands.allow = ["preview_resolution"]
+
+[[permission]]
+identifier = "deny-preview-resolution"
+description = "Denies the preview_resolution command without any pre-configured scope."
+commands.deny = ["preview_resolution"]

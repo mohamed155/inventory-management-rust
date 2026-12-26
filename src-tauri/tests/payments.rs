@@ -11,6 +11,10 @@ use std::fs;
 use std::path::PathBuf;
 
 use inventory_management::error::{AppError, ErrorCode};
+use inventory_management::ledger::payments::{
+    purchase_payments, remove_payment, return_payment, sale_payments, PaymentTarget,
+};
+use inventory_management::ledger::{PaymentPurpose, PaymentRecord};
 use inventory_management::products::{repo as products, ProductBatchInput};
 use inventory_management::purchases::{
     write as purchase_write, PurchaseInput, PurchaseLineInput, PurchasePaymentInput,
@@ -19,6 +23,8 @@ use inventory_management::sales::{
     write as sale_write, SaleInput, SaleLineInput, SalePaymentInput,
 };
 use inventory_management::startup::migrate;
+use inventory_management::sync::actor::acting_user;
+use inventory_management::sync::transaction::LoggedTransaction;
 use rusqlite::{params, Connection};
 
 const INVENTORY: &str = "inv-1";
@@ -1077,4 +1083,80 @@ fn story_2_a_purchase_cannot_be_created_with_more_paid_than_its_total() {
     )
     .expect("paid exactly the total");
     consistent(&connection);
+}
+
+/// `(cents, purpose, conflict entry, removed)` of a payment history, smallest amount first.
+fn marks(records: &[PaymentRecord]) -> Vec<(i64, Option<PaymentPurpose>, Option<&str>, bool)> {
+    let mut rows: Vec<_> = records
+        .iter()
+        .map(|record| {
+            (
+                (record.amount * 100.0).round() as i64,
+                record.purpose,
+                record.conflict_entry_id.as_deref(),
+                record.removed,
+            )
+        })
+        .collect();
+    rows.sort_by_key(|row| row.0);
+    rows
+}
+
+/// Spec 012 FR-043, FR-044 and FR-052: removed and returned money are named entries that link to the
+/// history, and a removed payment is marked while its removal counts.
+#[test]
+fn payment_history_names_removed_and_returned_entries_of_a_resolution() {
+    let replica = Replica::new_install();
+    let shop = Shop::open_with_stock(&replica, "sam", 5);
+    let sale = replica.sell(&shop, 2);
+    let purchase = replica.buy(&shop, 1);
+    let original = sale_payments(&replica, &sale).expect("history");
+    assert_eq!(marks(&original), vec![(100, None, None, false)]);
+    let actor = acting_user(&replica, &shop.user).expect("actor");
+    let transaction = LoggedTransaction::begin(&replica, &actor).expect("transaction");
+
+    remove_payment(&transaction, &actor, &original[0].id, "conflict-1").expect("remove");
+    return_payment(
+        &transaction,
+        &actor,
+        PaymentTarget::Purchase(&purchase),
+        40,
+        "conflict-2",
+    )
+    .expect("return");
+
+    let records = sale_payments(&transaction, &sale).expect("history");
+    assert_eq!(
+        marks(&records),
+        vec![
+            (
+                -100,
+                Some(PaymentPurpose::Removed),
+                Some("conflict-1"),
+                false
+            ),
+            (100, None, None, true),
+        ]
+    );
+    assert!(
+        marks(&purchase_payments(&transaction, &purchase).expect("history")).contains(&(
+            -40,
+            Some(PaymentPurpose::Returned),
+            Some("conflict-2"),
+            false
+        ))
+    );
+
+    // A removal that a merge holds does not count, and is not listed.
+    transaction
+        .execute(
+            "INSERT INTO AppliedAmount (recordId, applied, held)
+             SELECT id, amountCents, 1 FROM Payment WHERE purpose = 'removed'",
+            [],
+        )
+        .expect("hold the removal");
+    assert_eq!(
+        marks(&sale_payments(&transaction, &sale).expect("history")),
+        vec![(100, None, None, false)]
+    );
 }

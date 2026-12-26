@@ -1,5 +1,6 @@
 import { createHashRouter, RouterProvider, replace } from 'react-router';
 import Layout from '@/layout.tsx';
+import Conflicts from '@/pages/conflicts.tsx';
 import Customers from '@/pages/customers.tsx';
 import Dashboard from '@/pages/dashboard.tsx';
 import Inventory from '@/pages/inventory.tsx';
@@ -11,6 +12,7 @@ import Sales from '@/pages/sales.tsx';
 import Settings from '@/pages/settings.tsx';
 import Signup from '@/pages/signup.tsx';
 import { getUsersCount } from '@/services/auth.ts';
+import { getConflictSummary } from '@/services/conflicts.ts';
 import { queryClient } from '@/lib/query-client.ts';
 import {
   createInventory,
@@ -20,7 +22,7 @@ import {
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 
-const router = createHashRouter([
+export const router = createHashRouter([
   {
     path: 'signup',
     element: <Signup />,
@@ -119,6 +121,25 @@ const router = createHashRouter([
       {
         path: 'settings',
         element: <Settings />,
+      },
+      {
+        path: 'conflicts',
+        element: <Conflicts />,
+        // Changing a filter only changes the search, and must not leave the page if a read fails.
+        shouldRevalidate: ({ currentUrl, nextUrl, defaultShouldRevalidate }) =>
+          currentUrl.pathname !== nextUrl.pathname && defaultShouldRevalidate,
+        // The page does not exist for a shop that never had a conflict (spec 012, FR-015).
+        loader: async () => {
+          const currentUser = useCurrentUserStore.getState().currentUser;
+          if (!currentUser) {
+            return replace('/login');
+          }
+          const everHad = await getConflictSummary(currentUser.id).then(
+            (summary) => summary.everHad,
+            () => false,
+          );
+          return everHad ? null : replace('/dashboard');
+        },
       },
     ],
   },

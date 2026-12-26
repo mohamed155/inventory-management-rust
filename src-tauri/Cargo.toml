@@ -54,6 +54,8 @@ tauri-plugin-updater = "=2.14.1"
 [dev-dependencies]
 # Spec 011 research R15: random change histories with shrinking.
 proptest = "=1.12.0"
+# Spec 012: tests count the statements a list runs.
+rusqlite = { version = "=0.43.0", features = ["trace"] }
 
 [features]
 default = []

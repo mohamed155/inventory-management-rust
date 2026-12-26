@@ -2,7 +2,7 @@ import i18n from 'i18next';
 import { beforeAll, describe, expect, it } from 'vitest';
 import ar from '../../../src/i18n/locales/ar.ts';
 import en from '../../../src/i18n/locales/en.ts';
-import { BackendError } from '../../../src/lib/backend-errors.ts';
+import { BackendError, isBackendErrorCode } from '../../../src/lib/backend-errors.ts';
 
 beforeAll(async () => {
   await i18n.init({
@@ -51,5 +51,26 @@ describe('purchase backend error translations', () => {
     expect(
       new BackendError('INVALID_DASHBOARD_SETTING', 'days').message,
     ).toBe(message);
+  });
+});
+
+describe('conflict resolution error codes (spec 012, IPC contract)', () => {
+  it.each([
+    'CONFLICT_CHANGED',
+    'CONFLICT_CLOSED',
+    'RESOLUTION_NOT_ALLOWED',
+    'CHOICE_NOT_AVAILABLE',
+    'CHOICE_INCOMPLETE',
+    'USERNAME_HELD',
+  ])('%s has a text in English and Arabic', async (code) => {
+    expect(isBackendErrorCode(code)).toBe(true);
+    if (!isBackendErrorCode(code)) return;
+
+    for (const [language, texts] of [['en', en], ['ar', ar]] as const) {
+      await i18n.changeLanguage(language);
+      const { message } = new BackendError(code);
+      expect(message).toBe((texts as Record<string, string>)[`conflicts.error.${code}`]);
+      expect(message).toEqual(expect.any(String));
+    }
   });
 });

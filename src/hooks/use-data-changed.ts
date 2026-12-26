@@ -9,9 +9,10 @@ import { useCurrentUserStore } from '@/store/user.store.ts';
 
 /**
  * Reads the signed-in user again (spec 011, FR-048): a demotion takes effect in an open session, and a
- * user who is blocked or deleted is signed out. A user that cannot be read stays signed in.
+ * user who is blocked or deleted is signed out. A held username alone does not block an open session
+ * (spec 012, FR-061); the stored username is taken. A user that cannot be read stays signed in.
  */
-async function refreshSession() {
+export async function refreshSession() {
   const id = useCurrentUserStore.getState().currentUser?.id;
   if (!id) return;
   let fresh;

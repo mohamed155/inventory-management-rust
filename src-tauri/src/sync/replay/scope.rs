@@ -1,23 +1,28 @@
 //! Which records a save or a received set affects, and the changes their replay needs (spec 011,
-//! research R4). Only sales, purchases, batches and products are replayed by themselves:
+//! research R4). Only sales, purchases, batches, products, customers and providers are replayed by
+//! themselves:
 //!
 //! - an affected sale or purchase affects every batch it ever moved;
 //! - an affected batch needs the whole history of every sale and purchase that touches it, since any of
 //!   their changes can decide whether a movement is held. They are only read;
-//! - an affected product needs its own writes.
+//! - an affected product, customer or provider needs its own writes. A phone also depends on what others
+//!   hold, so the caller replays everything when the result would change one (spec 012, research R7);
+//! - a resolution affects the record its conflict is about, since whether it counts depends on every
+//!   resolution of that conflict, and every record it writes, since it may stop counting.
 //!
 //! Anything that another record's result can depend on is not selected, and the whole log is replayed:
-//! a write of a user, inventory, customer or provider, a delete other than of a sale or purchase, a
-//! deleted record or held delete among what is referred to or contains, and a resolution. So is a part
-//! that would be most of a long log. A change's `child` link to its inventory is only used for that
-//! delete check, and never to read the inventory's history.
+//! a write of a user or inventory, a delete other than of a sale or purchase, a deleted record or held
+//! delete among what is referred to or contains, a version 1 resolution, and a version 2 one about a
+//! user, an inventory, or the delete of a customer or provider. So is a part that would be most of a
+//! long log. A change's `child` link to its inventory is only used for that delete check, and never to
+//! read the inventory's history.
 
 use std::collections::{HashMap, HashSet};
 
 use rusqlite::{params, Connection, OptionalExtension};
 
 use crate::error::AppError;
-use crate::sync::format::{Change, Envelope, Operation, Touch};
+use crate::sync::format::{v2, Change, Envelope, Operation, Touch};
 use crate::sync::replay::registers::Write;
 use crate::sync::replay::{invalid, record_table, Key};
 
@@ -25,7 +30,10 @@ use crate::sync::replay::{invalid, record_table, Key};
 pub(super) struct Loaded {
     pub write: Write,
     pub envelope: Envelope,
+    /// What it writes (see `Envelope::effects`).
     pub operations: Vec<Operation>,
+    /// The body of a version 2 resolution.
+    pub resolve: Option<v2::Resolve>,
     /// Its place in agreed order: clock, counter and device ID.
     order: (i64, i64, String),
 }
@@ -95,14 +103,17 @@ impl Reader<'_> {
             };
             let change =
                 Change::from_stored(&payload).map_err(|_| invalid("a change cannot be read"))?;
-            let operations = change
-                .operations()
-                .map_err(|_| invalid("a change body cannot be read"))?;
+            let unreadable = |_| invalid("a change body cannot be read");
+            let operations = change.effects().map_err(unreadable)?;
+            let resolve = match change.envelope.v {
+                v2::VERSION => Some(change.envelope.resolution().map_err(unreadable)?),
+                _ => None,
+            };
             let other_delete = operations.iter().any(|operation| {
                 matches!(operation, Operation::Delete(delete)
                     if !matches!(delete.record_type.as_str(), "Sale" | "Purchase"))
             });
-            if other_delete {
+            if other_delete || resolve.as_ref().is_some_and(needs_everything) {
                 return Ok(false);
             }
             self.loaded.insert(
@@ -111,12 +122,44 @@ impl Reader<'_> {
                     write,
                     envelope: change.envelope,
                     operations,
+                    resolve,
                     order,
                 },
             );
         }
         self.histories.insert(key.clone(), writes);
         Ok(self.loaded.len() <= self.most)
+    }
+
+    /// What each loaded resolution affects: the record its conflict is about, when it is one, and
+    /// every record it writes, since a later change can stop it from counting. `None` for one that
+    /// calls for a replay of everything.
+    fn resolved_records(&self) -> Result<Option<Vec<Key>>, AppError> {
+        let mut found = Vec::new();
+        for change in self.loaded.values() {
+            let Some(resolve) = &change.resolve else {
+                continue;
+            };
+            let about = &resolve.about;
+            // The others have no one record: their resolutions are in the histories of the sides.
+            // A dispute is about what the conflict it began with is about.
+            if !innermost(about).conflict_type.starts_with("duplicate_") {
+                found.push((record_table(&about.record_type)?, about.id.clone()));
+            }
+            for Touch(record_type, id, role) in &change.envelope.touches {
+                if role == "refer" || (role == "child" && record_type == "Inventory") {
+                    continue;
+                }
+                let key = (record_table(record_type)?, id.clone());
+                match key.0 {
+                    "Sale" | "Purchase" | "ProductBatch" => found.push(key),
+                    "Product" | "Customer" | "Provider" if role != "write" => {}
+                    "Product" | "Customer" | "Provider" => found.push(key),
+                    _ => return Ok(None),
+                }
+            }
+        }
+        Ok(Some(found))
     }
 
     /// The records of `tables` that the changes of `key`'s history touch other than by referring to
@@ -137,17 +180,37 @@ impl Reader<'_> {
     }
 }
 
+/// The conflict that a dispute, or a dispute about one, began with.
+fn innermost(mut about: &v2::About) -> &v2::About {
+    while let Some(original) = &about.original {
+        about = original;
+    }
+    about
+}
+
+/// Whether the result of this resolution is only found by replaying everything.
+fn needs_everything(resolve: &v2::Resolve) -> bool {
+    let about = innermost(&resolve.about);
+    match about.record_type.as_str() {
+        "User" | "Inventory" => true,
+        "Customer" | "Provider" => {
+            matches!(about.conflict_type.as_str(), "edit_delete" | "add_delete")
+        }
+        _ => false,
+    }
+}
+
 /// The part of the log to replay for changes that touch `touches`, or `None` to replay all of it.
 pub(super) fn select<'a>(
     connection: &Connection,
     touches: impl IntoIterator<Item = &'a Touch>,
 ) -> Result<Option<Scope>, AppError> {
-    // A resolution is judged against the whole log. A payload is compressed, so the row says whether it
-    // may hold one.
+    // A version 1 resolution is judged against the whole log. A payload is compressed, so the row says
+    // whether it may hold one.
     let whole: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM \"Change\"
-             WHERE status = 'ready' AND resolves = 1)",
-        [],
+             WHERE status = 'ready' AND resolves = 1 AND formatVersion <> ?1)",
+        [v2::VERSION],
         |row| row.get(0),
     )?;
     if whole {
@@ -157,6 +220,7 @@ pub(super) fn select<'a>(
     let mut trades: HashSet<Key> = HashSet::new();
     let mut batches: HashSet<Key> = HashSet::new();
     let mut products: HashSet<Key> = HashSet::new();
+    let mut contacts: HashSet<Key> = HashSet::new();
     for Touch(record_type, id, role) in touches {
         if role == "refer" || (role == "child" && record_type == "Inventory") {
             continue;
@@ -167,6 +231,7 @@ pub(super) fn select<'a>(
             "ProductBatch" => batches.insert(key),
             // Adding to a product's batch does not change the product.
             "Product" => role == "write" && products.insert(key),
+            "Customer" | "Provider" => role == "write" && contacts.insert(key),
             _ => return Ok(None),
         };
     }
@@ -182,31 +247,55 @@ pub(super) fn select<'a>(
         histories: HashMap::new(),
         most: usize::try_from((changes / 2).max(SMALL)).unwrap_or(usize::MAX),
     };
-    for trade in &trades {
-        if !reader.history(trade, false)? {
-            return Ok(None);
+    // Again for what the resolutions that were read are about.
+    loop {
+        for trade in &trades {
+            if !reader.history(trade, false)? {
+                return Ok(None);
+            }
+            batches.extend(reader.touched(trade, &["ProductBatch"], true)?);
         }
-        batches.extend(reader.touched(trade, &["ProductBatch"], true)?);
-    }
-    let mut sources = Vec::new();
-    for batch in &batches {
-        if !reader.history(batch, false)? {
-            return Ok(None);
+        let mut sources = Vec::new();
+        for batch in &batches {
+            if !reader.history(batch, false)? {
+                return Ok(None);
+            }
+            sources.extend(reader.touched(batch, &["Sale", "Purchase"], false)?);
         }
-        sources.extend(reader.touched(batch, &["Sale", "Purchase"], false)?);
-    }
-    for source in &sources {
-        if !reader.history(source, false)? {
-            return Ok(None);
+        for source in &sources {
+            if !reader.history(source, false)? {
+                return Ok(None);
+            }
         }
-    }
-    for product in &products {
-        if !reader.history(product, true)? {
+        for record in products.iter().chain(&contacts) {
+            if !reader.history(record, true)? {
+                return Ok(None);
+            }
+        }
+        let mut grew = false;
+        let Some(resolved) = reader.resolved_records()? else {
             return Ok(None);
+        };
+        for key in resolved {
+            grew |= match key.0 {
+                "Sale" | "Purchase" => trades.insert(key),
+                "ProductBatch" => batches.insert(key),
+                "Product" => products.insert(key),
+                "Customer" | "Provider" => contacts.insert(key),
+                _ => return Ok(None),
+            };
+        }
+        if !grew {
+            break;
         }
     }
 
-    let affected: HashSet<Key> = trades.into_iter().chain(batches).chain(products).collect();
+    let affected: HashSet<Key> = trades
+        .into_iter()
+        .chain(batches)
+        .chain(products)
+        .chain(contacts)
+        .collect();
     if depends_on_others(connection, &reader, &affected)? {
         return Ok(None);
     }

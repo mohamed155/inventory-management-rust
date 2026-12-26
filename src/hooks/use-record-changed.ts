@@ -52,6 +52,7 @@ export function useRecordChanged<T>({
   /** Counts the changes seen, so that only the newest load counts and a newer change is asked about. */
   const revision = useRef(0);
   const pending = useRef<Promise<void>>(Promise.resolve());
+  const asking = useRef(false);
   const latest = useRef({ records, load, apply });
   useLayoutEffect(() => {
     latest.current = { records, load, apply };
@@ -103,11 +104,15 @@ export function useRecordChanged<T>({
       if (noticeRef.current === 'deleted') return false;
       if (noticeRef.current !== 'changed') return true;
 
+      // Questions queue (spec 012 FR-003), so a second save must not ask again and then save twice.
+      if (asking.current) return false;
+      asking.current = true;
       const asked = revision.current;
       const accepted = await confirm?.({
         title: t('Confirmation'),
         message: t('This record changed while you were editing it. Save anyway?'),
       });
+      asking.current = false;
       if (!accepted) return false;
       if (asked === revision.current) {
         show(null);

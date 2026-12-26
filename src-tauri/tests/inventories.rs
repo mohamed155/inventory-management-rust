@@ -158,6 +158,42 @@ fn get_by_id_and_count_cover_existing_and_missing_inventories() {
 }
 
 #[test]
+fn update_refuses_a_blank_name_and_stores_a_name_trimmed() {
+    let (directory, connection) = migrated_database();
+    let created = repo::create(&connection, "Shop", None, ACTOR).expect("create inventory");
+    let name = || {
+        repo::get_by_id(&connection, &created.id)
+            .expect("read inventory")
+            .expect("inventory exists")
+            .name
+    };
+
+    for blank in ["", "   "] {
+        assert_eq!(
+            repo::update(&connection, &created.id, Some(blank), None, ACTOR)
+                .expect_err("a blank name is refused")
+                .code,
+            ErrorCode::ChoiceNotAvailable
+        );
+        assert_eq!(name(), "Shop");
+    }
+    repo::update(&connection, &created.id, Some("  Corner "), None, ACTOR).expect("rename");
+    assert_eq!(name(), "Corner");
+    repo::update(
+        &connection,
+        &created.id,
+        None,
+        Some(CurrencyCode::Usd),
+        ACTOR,
+    )
+    .expect("a currency change alone needs no name");
+    assert_eq!(name(), "Corner");
+
+    drop(connection);
+    fs::remove_dir_all(directory).expect("remove temporary database");
+}
+
+#[test]
 fn update_renames_inventory_and_missing_id_returns_not_found() {
     let (directory, connection) = migrated_database();
     let created =

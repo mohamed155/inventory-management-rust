@@ -33,6 +33,18 @@ pub(super) struct Composed {
     pub heads: Vec<(String, String)>,
 }
 
+/// What a movement or payment of a resolution holds besides the version 1 columns (spec 012). The
+/// conflict's ID is the resolution's own, so it is not carried.
+#[derive(Debug, Default, PartialEq)]
+pub(super) struct Extra {
+    pub purpose: Option<String>,
+    /// The payment that a `removed` entry cancels.
+    pub removes: Option<String>,
+}
+
+/// The [`Extra`] of each movement and payment that has one, by its id.
+pub(super) type Extras = BTreeMap<String, Extra>;
+
 /// What happened to a row, comparing the database before and after the transaction.
 enum Outcome {
     Created(Row),
@@ -118,6 +130,27 @@ fn integer(row: &Row, column: &str) -> Result<i64, AppError> {
             "column {column} is not a number"
         ))),
     }
+}
+
+/// The columns that only a resolution writes (spec 012 data-model.md). `resolving` is the conflict a
+/// resolution is about, `None` for ordinary work, which may set none of them: its change stays version 1.
+/// A row of a database that is not upgraded yet has no such column.
+fn resolution_columns(row: &Row, resolving: Option<&str>) -> Result<Extra, AppError> {
+    let read = |column: &str| match row.get(column) {
+        None | Some(Value::Null) => Ok(None),
+        Some(_) => optional_text(row, column),
+    };
+    let (conflict, purpose, removes) = (read("conflictId")?, read("purpose")?, read("removesId")?);
+    let allowed = match resolving {
+        Some(resolving) => conflict.is_none_or(|conflict| conflict == resolving),
+        None => conflict.is_none() && purpose.is_none() && removes.is_none(),
+    };
+    if !allowed {
+        return Err(AppError::internal(
+            "only a resolution writes its conflict, purpose and removed payment",
+        ));
+    }
+    Ok(Extra { purpose, removes })
 }
 
 /// A stored date as text; older rows may hold milliseconds.
@@ -228,8 +261,10 @@ fn creating_change(
         let payload: Vec<u8> = row.get(0)?;
         let change = Change::from_stored(&payload)
             .map_err(|_| AppError::internal("a stored change cannot be read"))?;
+        // A decision can create a record too.
         let operations = change
-            .operations()
+            .envelope
+            .effects()
             .map_err(|_| AppError::internal("a stored change body cannot be read"))?;
         let creates = operations.iter().any(|operation| {
             matches!(operation, Operation::Create { record_type: created, id: created_id, .. }
@@ -410,6 +445,27 @@ pub(super) fn lines(
 /// Builds the operations, touches and field heads for the rows written. Creates and updates of records
 /// come first, then the `items` units, then the movements and payments that belong to no unit.
 pub(super) fn compose(connection: &Connection, rows: &[PendingRow]) -> Result<Composed, AppError> {
+    compose_rows(connection, rows, None).map(|(composed, _)| composed)
+}
+
+/// [`compose`] for the effects of a resolution of `conflict`, with the purposes and removed payments of
+/// its movements and payments. A payment with a purpose stays an operation of its own.
+// Saving a resolution (spec 012 T054) is its caller.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn compose_resolution(
+    connection: &Connection,
+    rows: &[PendingRow],
+    conflict: &str,
+) -> Result<(Composed, Extras), AppError> {
+    compose_rows(connection, rows, Some(conflict))
+}
+
+fn compose_rows(
+    connection: &Connection,
+    rows: &[PendingRow],
+    resolving: Option<&str>,
+) -> Result<(Composed, Extras), AppError> {
+    let mut extras = Extras::new();
     let mut composed = Composed::default();
     let mut touches = Touches {
         connection,
@@ -527,6 +583,10 @@ pub(super) fn compose(connection: &Connection, rows: &[PendingRow]) -> Result<Co
     let mut loose_movements = Vec::new();
     for row in &movements {
         let movement = movement(row)?;
+        let extra = resolution_columns(row, resolving)?;
+        if extra != Extra::default() {
+            extras.insert(movement.id.clone(), extra);
+        }
         let linked = link(row)?;
         if let Some((record, id)) = &linked {
             if let Some(&index) = unit_of.get(&(*record, id.clone())) {
@@ -553,7 +613,12 @@ pub(super) fn compose(connection: &Connection, rows: &[PendingRow]) -> Result<Co
         let payment = payment(row)?;
         let target =
             link(row)?.ok_or_else(|| AppError::internal("a payment has no sale or purchase"))?;
-        if payment.kind == "correction" {
+        let extra = resolution_columns(row, resolving)?;
+        let purposed = extra != Extra::default();
+        if purposed {
+            extras.insert(payment.id.clone(), extra);
+        }
+        if payment.kind == "correction" && !purposed {
             if let Some(&index) = unit_of.get(&target) {
                 if units[index].payment.is_none() {
                     units[index].payment = Some(payment);
@@ -604,9 +669,14 @@ pub(super) fn compose(connection: &Connection, rows: &[PendingRow]) -> Result<Co
 
     for movement in loose_movements {
         let batch = movement.batch_id.clone();
-        // Only a count correction of an existing batch replaces an earlier write.
+        // Only a count correction of an existing batch replaces an earlier write. Handing over and
+        // taking from another batch are not counts.
         let corrects = movement.kind == "stock_correction"
-            && !created.contains(&("ProductBatch", batch.clone()));
+            && !created.contains(&("ProductBatch", batch.clone()))
+            && extras
+                .get(&movement.id)
+                .and_then(|extra| extra.purpose.as_deref())
+                .is_none_or(|purpose| purpose == "recount");
         let replaces = if corrects {
             composed
                 .heads
@@ -643,7 +713,12 @@ pub(super) fn compose(connection: &Connection, rows: &[PendingRow]) -> Result<Co
     }
 
     for ((record, id), payment) in loose_payments {
-        let corrects = payment.kind == "correction" && !created.contains(&(record, id.clone()));
+        // A removed or returned payment is no paid correction.
+        let corrects = payment.kind == "correction"
+            && !created.contains(&(record, id.clone()))
+            && extras
+                .get(&payment.id)
+                .is_none_or(|extra| extra.purpose.is_none());
         let replaces = if corrects {
             composed
                 .heads
@@ -660,5 +735,100 @@ pub(super) fn compose(connection: &Connection, rows: &[PendingRow]) -> Result<Co
     }
 
     composed.touches = touches.finish();
-    Ok(composed)
+    Ok((composed, extras))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::startup::migrate;
+    use crate::sync::actor::Actor;
+    use crate::sync::capture::pending_rows;
+    use crate::sync::transaction::LoggedTransaction;
+
+    const AT: &str = "2026-06-10T20:30:00.000+00:00";
+    // A logged change takes only UUIDs as new ids.
+    const U: &str = "00000000-0000-4000-8000-000000000001";
+    const C: &str = "00000000-0000-4000-8000-000000000002";
+    const P: &str = "00000000-0000-4000-8000-000000000003";
+    const B: &str = "00000000-0000-4000-8000-000000000004";
+    const S: &str = "00000000-0000-4000-8000-000000000005";
+    const M: &str = "00000000-0000-4000-8000-000000000006";
+    const R: &str = "00000000-0000-4000-8000-000000000007";
+    const OTHER: &str = "00000000-0000-4000-8000-000000000008";
+
+    /// A database with a sale of one unit, and the batch it came from.
+    fn shop() -> (Connection, Actor) {
+        let connection = Connection::open_in_memory().unwrap();
+        migrate::ensure_bookkeeping(&connection).unwrap();
+        migrate::apply_pending(&connection).unwrap();
+        let actor = Actor {
+            id: U.to_owned(),
+            user_name: "owner".to_owned(),
+            is_admin: true,
+        };
+        let transaction = LoggedTransaction::begin(&connection, &actor).unwrap();
+        transaction
+            .execute_batch(&format!(
+                "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt)
+                     VALUES ('{U}', 'a', '{B}', 'owner', 'x', 'admin', '{AT}', '{AT}');
+                 INSERT INTO Customer (id, firstname, lastname, inventoryId, createdAt, updatedAt)
+                     VALUES ('{C}', 'a', '{B}', 'default', '{AT}', '{AT}');
+                 INSERT INTO Product (id, name, unitPrice, inventoryId, createdAt, updatedAt, isExpirable)
+                     VALUES ('{P}', 'rice', 1, 'default', '{AT}', '{AT}', 0);
+                 INSERT INTO ProductBatch (id, productId, quantity, createdAt) VALUES ('{B}', '{P}', 0, '{AT}');
+                 INSERT INTO Sale (id, userId, customerId, inventoryId, date, payDueDate, discount,
+                         paidAmount, createdAt, updatedAt)
+                     VALUES ('{S}', '{U}', '{C}', 'default', '{AT}', '{AT}', 0, 0, '{AT}', '{AT}');"
+            ))
+            .unwrap();
+        transaction.commit().unwrap();
+        (connection, actor)
+    }
+
+    #[test]
+    fn a_resolution_carries_purposes_and_an_ordinary_save_refuses_them() {
+        let (connection, actor) = shop();
+        let transaction = LoggedTransaction::begin(&connection, &actor).unwrap();
+        transaction
+            .execute_batch(&format!(
+                "INSERT INTO StockMovement (id, batchId, change, type, createdAt, beforeUpgrade,
+                         conflictId, purpose)
+                     VALUES ('{M}', '{B}', 2, 'stock_correction', '{AT}', 0, 'k', 'handed_over');
+                 INSERT INTO Payment (id, saleId, amountCents, kind, createdAt, conflictId, purpose,
+                         removesId)
+                     VALUES ('{R}', '{S}', -1, 'correction', '{AT}', 'k', 'removed', '{OTHER}');"
+            ))
+            .unwrap();
+        let change: i64 = transaction
+            .query_row("SELECT changeId FROM PendingOp LIMIT 1", [], |row| {
+                row.get(0)
+            })
+            .unwrap();
+        let rows = pending_rows(&transaction, change).unwrap();
+
+        assert!(compose(&transaction, &rows).is_err());
+        assert!(compose_resolution(&transaction, &rows, "another").is_err());
+        let (composed, extras) = compose_resolution(&transaction, &rows, "k").unwrap();
+
+        let extra = |purpose: &str, removes: Option<&str>| Extra {
+            purpose: Some(purpose.to_owned()),
+            removes: removes.map(str::to_owned),
+        };
+        assert_eq!(
+            extras,
+            Extras::from([
+                (M.to_owned(), extra("handed_over", None)),
+                (R.to_owned(), extra("removed", Some(OTHER))),
+            ])
+        );
+        // Neither is a correction that replaces an earlier one.
+        assert!(composed.ops.iter().all(|op| match op {
+            Operation::Movement(movement) => movement.replaces.is_none(),
+            Operation::Payment(payment) => payment.replaces.is_none(),
+            _ => false,
+        }));
+        assert_eq!(composed.ops.len(), 2);
+        assert!(composed.heads.is_empty());
+    }
 }

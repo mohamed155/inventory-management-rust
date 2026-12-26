@@ -14,8 +14,8 @@ use std::thread::sleep;
 use std::time::Duration;
 
 use common::sync::{
-    assert_converged, assert_invariants, converge, envelope, now_ms, Replica, Shop, DAY_MS,
-    INVENTORY, PRICE,
+    assert_converged, assert_invariants, converge, envelope, now_ms, Built, Replica, Shop, World,
+    DAY_MS, INVENTORY, PRICE,
 };
 use inventory_management::customers::repo as customers;
 use inventory_management::error::ErrorCode;
@@ -24,7 +24,10 @@ use inventory_management::products::{repo as products, ProductBatchInput};
 use inventory_management::sales::{
     write as sale_write, SaleInput, SaleLineInput, SalePaymentInput,
 };
-use inventory_management::sync::conflicts::{conflict, HIDDEN};
+use inventory_management::sync::conflicts::{conflict, conflict_id, ConflictType, HIDDEN};
+use inventory_management::sync::replay::rebuild_all;
+#[cfg(debug_assertions)]
+use inventory_management::sync::replay::replays;
 use inventory_management::users::repo as users;
 use serde_json::{json, Value};
 
@@ -331,7 +334,7 @@ fn resolution(
 /// it.
 fn as_newer(line: &[u8]) -> Vec<u8> {
     let mut change = envelope(line);
-    change["v"] = json!(2);
+    change["v"] = json!(3);
     change["body"] = json!({"something": "new"});
     change.to_string().into_bytes()
 }
@@ -1464,6 +1467,7 @@ fn case_a_short_sale_deleted_locally_closes_the_shortage_at_once() {
 /// A replay removes an `AppliedAmount` row that the log does not give, so one planted here shows
 /// whether a save ran it.
 #[test]
+#[cfg(debug_assertions)]
 fn only_a_save_that_touches_a_conflict_replays() {
     let ([a, b], shop, at) = shared::<2>();
     let other = a.add_customer(&shop, "Other", None);
@@ -1503,6 +1507,8 @@ fn only_a_save_that_touches_a_conflict_replays() {
     a.add_customer(&shop, "Third", None);
     assert_eq!(a.count("AppliedAmount"), 1, "an unrelated save replayed");
 
+    // A customer is replayed by itself (spec 012, research R7), which leaves the planted row.
+    replays::take();
     a.edit_at(
         at + 11,
         &shop.user,
@@ -1511,6 +1517,198 @@ fn only_a_save_that_touches_a_conflict_replays() {
         "address",
         "Hill Rd",
     );
-    assert_eq!(a.count("AppliedAmount"), 0, "the save did not replay");
+    assert_eq!(replays::take(), (0, 1), "the save did not replay");
+    a.execute("DELETE FROM AppliedAmount WHERE recordId = 'planted'", [])
+        .unwrap();
     the_conflict(&[&a], "field");
+}
+
+// ---- what a conflict stores for the list (spec 012) ---------------------------------------------
+
+#[derive(Debug, PartialEq)]
+struct Stored {
+    kind: String,
+    scope: String,
+    field: Option<String>,
+    record_type: String,
+    inventory: Option<String>,
+    fork: String,
+    original: [Option<String>; 3],
+    since: i64,
+}
+
+fn stored(replica: &Replica, id: &str) -> Stored {
+    replica
+        .query_row(
+            "SELECT type, scopeId, field, recordType, inventoryId, fork, originalId, originalType,
+                    originalField, sinceMs
+             FROM Conflict WHERE id = ?1",
+            [id],
+            |row| {
+                Ok(Stored {
+                    kind: row.get(0)?,
+                    scope: row.get(1)?,
+                    field: row.get(2)?,
+                    record_type: row.get(3)?,
+                    inventory: row.get(4)?,
+                    fork: row.get(5)?,
+                    original: [row.get(6)?, row.get(7)?, row.get(8)?],
+                    since: row.get(9)?,
+                })
+            },
+        )
+        .unwrap()
+}
+
+/// The time of the first held change. A conflict that holds nothing exists since the latest change
+/// that takes part in it.
+fn since_of(replica: &Replica, id: &str) -> i64 {
+    replica
+        .query_row(
+            "SELECT COALESCE(MIN(CASE WHEN p.role = 'held' THEN c.clockMs END), MAX(c.clockMs))
+             FROM ConflictPart p JOIN \"Change\" c ON c.device = p.device AND c.seq = p.seq
+             WHERE p.conflictId = ?1 AND p.role <> 'involved'",
+            [id],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+fn type_of(kind: &str) -> ConflictType {
+    use ConflictType::*;
+    [
+        Field,
+        EditDelete,
+        Items,
+        CountCorrection,
+        PaidCorrection,
+        DuplicateUsername,
+        DuplicatePhone,
+        LastAdmin,
+        LastInventory,
+        PaymentRange,
+        AddDelete,
+        CombinedRule,
+        Shortage,
+        Resolution,
+    ]
+    .into_iter()
+    .find(|one| one.as_str() == kind)
+    .expect("a known type")
+}
+
+fn assert_stored(world: &World, built: &Built) -> Stored {
+    let replica = &world.dbs[0];
+    let row = stored(replica, &built.id);
+    let kind = built.kind;
+    assert_eq!(row.kind, kind);
+    assert_eq!(row.scope, built.scope_id, "{kind}: scope");
+    assert_eq!(row.record_type, built.record_type, "{kind}: recordType");
+    assert_eq!(row.inventory, built.inventory_id, "{kind}: inventoryId");
+    assert_eq!(
+        conflict_id(
+            type_of(&row.kind),
+            &row.scope,
+            row.field.as_deref(),
+            &row.fork
+        ),
+        built.id,
+        "{kind}: the ID of the stored columns"
+    );
+    assert_eq!(row.since, since_of(replica, &built.id), "{kind}: sinceMs");
+    assert!(row.since > 0, "{kind}: sinceMs");
+    if kind != "resolution" {
+        assert_eq!(row.original, [None, None, None], "{kind}: original");
+    }
+    row
+}
+
+fn assert_original(row: &Stored, original: &Built, field: Option<&str>) {
+    assert_eq!(
+        row.original,
+        [
+            Some(original.id.clone()),
+            Some(original.kind.to_owned()),
+            field.map(str::to_owned)
+        ]
+    );
+}
+
+#[test]
+fn every_type_stores_its_record_inventory_fork_and_age() {
+    let world = World::new(3);
+    let built = [
+        world.field(1),
+        world.edit_delete(1),
+        world.items(1),
+        world.count_correction(1),
+        world.paid_correction(1),
+        world.payment_range(1),
+        world.combined_rule(1),
+        world.shortage(1),
+        world.add_delete(1),
+        world.duplicate_phone(1),
+        world.duplicate_username(),
+        world.last_admin(),
+    ];
+    for one in &built {
+        assert_stored(&world, one);
+    }
+
+    let world = World::new(2);
+    let last = world.last_inventory();
+    assert_stored(&world, &last);
+}
+
+#[test]
+fn a_resolution_conflict_stores_its_original() {
+    let world = World::new(2);
+    let field = world.field(1);
+    let first = world.resolution(&field);
+    let row = assert_stored(&world, &first);
+    assert_original(&row, &field, Some("address"));
+
+    let second = world.resolution(&first);
+    // Spec 011 gives a dispute about a dispute no field, and the ID holds that.
+    let row = assert_stored(&world, &second);
+    assert_original(&row, &first, Some("address"));
+}
+
+#[test]
+fn a_rebuild_fills_the_columns_of_stored_conflicts() {
+    let world = World::new(2);
+    let field = world.field(1);
+    let dispute = world.resolution(&field);
+    let shortage = world.shortage(1);
+    let replica = &world.dbs[0];
+    let ids = [&field.id, &dispute.id, &shortage.id];
+    let before: Vec<Stored> = ids.iter().map(|id| stored(replica, id)).collect();
+    replica
+        .execute(
+            "UPDATE Conflict SET recordType = '', inventoryId = NULL, fork = '', originalId = NULL,
+                 originalType = NULL, originalField = NULL, sinceMs = 0",
+            [],
+        )
+        .unwrap();
+
+    rebuild_all(replica).unwrap();
+
+    let after: Vec<Stored> = ids.iter().map(|id| stored(replica, id)).collect();
+    assert_eq!(after, before);
+    for one in [&field, &dispute, &shortage] {
+        assert_stored(&world, one);
+    }
+}
+
+#[test]
+fn a_resolved_conflict_of_a_deleted_record_keeps_its_inventory() {
+    let world = World::new(2);
+    let field = world.field(1);
+    world.resolve(0, &field.id, "Canal Sq");
+    world.merge();
+    customers::delete(&world.dbs[0], &field.scope_id, &world.admins[0]).unwrap();
+    world.merge();
+    assert!(!exists(&world.dbs[1], "Customer", &field.scope_id));
+
+    assert_stored(&world, &field);
 }

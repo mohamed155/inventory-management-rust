@@ -9,7 +9,11 @@ const toast = vi.hoisted(() => ({
 }));
 vi.mock('sonner', () => ({ toast }));
 
+import { MemoryRouter } from 'react-router';
+import { fireEvent } from '@testing-library/react';
 import { stubBackend } from '../../setup/backend.ts';
+import { At, marking } from '../../setup/marks.tsx';
+import { useCurrentUserStore } from '@/store/user.store.ts';
 import CustomerDetailsDialog from '@/components/dialogs/customer-details-dialog.tsx';
 import ProviderDetailsDialog from '@/components/dialogs/provider-details-dialog.tsx';
 import { BackendError } from '@/lib/backend-errors.ts';
@@ -155,5 +159,45 @@ describe('customer and provider details dialogs', () => {
 
     expect(await screen.findByText('Tea (×2)')).toBeTruthy();
     expect(screen.getByText('Paid')).toBeTruthy();
+  });
+});
+
+describe('details dialogs review mark (FR-013)', () => {
+  afterEach(() => useCurrentUserStore.setState({ currentUser: null }));
+
+  const history = (id: string) => ({
+    id, date: new Date('2026-01-01T00:00:00.000Z'), payDueDate: new Date('2026-02-01T00:00:00.000Z'),
+    totalCost: 100, paidAmount: 100, remainingCost: 0, status: 'paid', items: [{ name: id, quantity: 1 }],
+  });
+
+  it.each([
+    ['Customer', 'customer-1', 'Sale', 'getSalesByCustomerId', 'Customer Details',
+      <CustomerDetailsDialog key="c" open customer={customer} close={vi.fn()} />],
+    ['Provider', 'provider-1', 'Purchase', 'getPurchasesByProviderId', 'Provider Details',
+      <ProviderDetailsDialog key="p" open provider={provider} close={vi.fn()} />],
+  ])('marks the %s and the records of its history that are in a conflict', async (type, id, recordType, load, title, dialog) => {
+    await i18n.changeLanguage('en');
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
+    stubBackend({
+      [load]: vi.fn().mockResolvedValue({ success: true, data: [history('record-1'), history('record-2')] }),
+      getConflictMarks: marking([type, id], [recordType, 'record-2']),
+    });
+    const queryClient = createClient();
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>{dialog}<At /></QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    await screen.findByText('record-1 (×1)');
+    await screen.findAllByRole('button', { name: 'Needs review' });
+    const marks = screen.getAllByRole('button', { name: 'Needs review' });
+    expect(marks).toHaveLength(2);
+    expect(marks[1].closest('tr')?.textContent).toContain('record-2');
+    // Beside the title, not part of the dialog's name.
+    expect(screen.getByRole('dialog', { name: title })).toBeTruthy();
+
+    fireEvent.click(marks[0]);
+    expect(screen.getByTestId('at').textContent).toBe(`/conflicts?record=${id}`);
   });
 });

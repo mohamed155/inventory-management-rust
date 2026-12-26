@@ -202,7 +202,7 @@ fn map_write_error(error: rusqlite::Error, foreign_key_code: ErrorCode) -> AppEr
 }
 
 /// Inserts a provider using the caller's transaction and current phone conflict rules.
-pub(crate) fn create_in_transaction(
+pub fn create_in_transaction(
     transaction: &Transaction<'_>,
     inventory_id: &str,
     input: &ProviderInput,
@@ -259,6 +259,17 @@ pub fn update(
 ) -> Result<Provider, AppError> {
     let actor = acting_user(connection, user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let provider = update_in(&transaction, id, input)?;
+    transaction.commit()?;
+    Ok(provider)
+}
+
+/// The inner part of [`update`], in the caller's change (spec 012, research R6).
+pub fn update_in(
+    transaction: &Transaction<'_>,
+    id: &str,
+    input: &ProviderInput,
+) -> Result<Provider, AppError> {
     let inventory_id: Option<String> = transaction
         .query_row(
             "SELECT inventoryId FROM Provider WHERE id = ?1",
@@ -269,7 +280,7 @@ pub fn update(
     let inventory_id = inventory_id.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
     let phone = contacts::normalize_phone(input.phone.as_deref());
     if let Some(phone) = phone.as_deref() {
-        if has_phone_conflict(&transaction, &inventory_id, phone, Some(id))? {
+        if has_phone_conflict(transaction, &inventory_id, phone, Some(id))? {
             return Err(AppError::new(ErrorCode::PhoneConflict));
         }
     }
@@ -281,8 +292,7 @@ pub fn update(
         return Err(map_write_error(error, ErrorCode::Database));
     }
     let provider =
-        get_record(&transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
-    transaction.commit()?;
+        get_record(transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
     Ok(provider)
 }
 
@@ -290,7 +300,14 @@ pub fn update(
 pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Provider, AppError> {
     let actor = acting_user(connection, user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
-    if get_record(&transaction, id)?.is_none() {
+    let deleted = delete_in(&transaction, id)?;
+    transaction.commit()?;
+    Ok(deleted)
+}
+
+/// The inner part of [`delete`], in the caller's change (spec 012, research R6).
+pub fn delete_in(transaction: &Transaction<'_>, id: &str) -> Result<Provider, AppError> {
+    if get_record(transaction, id)?.is_none() {
         return Err(AppError::new(ErrorCode::NotFound));
     }
     let has_purchases: bool = transaction.query_row(
@@ -320,6 +337,5 @@ pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Provid
         Err(error) => return Err(map_write_error(error, ErrorCode::ProviderHasPurchases)),
     };
     let deleted = bridge_record(record)?;
-    transaction.commit()?;
     Ok(deleted)
 }

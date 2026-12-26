@@ -421,7 +421,7 @@ fn a_backup_made_before_the_change_log_restores() {
     migrate::apply_migration(&connection, name, sql).expect("apply spec 010");
     assert_eq!(
         migrate::pending(&connection).expect("pending"),
-        vec![CHANGE_LOG_MIGRATION]
+        vec![CHANGE_LOG_MIGRATION, "20261224000000_resolve_conflicts"]
     );
     let expected = business_ids(&connection);
     let backup = old_backup(&source, &connection);

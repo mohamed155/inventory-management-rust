@@ -2215,7 +2215,7 @@ mod checks {
     #[test]
     fn a_resolution_that_settles_a_newer_change_waits_with_it() {
         let connection = shop();
-        let written = rename(3).with(|e| e.v = 2);
+        let written = rename(3).with(|e| e.v = 3);
         let resolution = Made::new(PEER, 4, LATER + 20)
             .op(json!({"op": "resolve", "conflictId": "c", "settles": [[PEER, 3]], "ops": []}));
         let after = Made::new(PEER, 5, LATER + 21)
@@ -2224,7 +2224,7 @@ mod checks {
         let report = take(&connection, &[&written, &resolution, &after]);
 
         assert_eq!((report.needs_update, report.rejected), (3, 0));
-        assert_eq!(take_up_as(&connection, 2).unwrap(), 3);
+        assert_eq!(take_up_as(&connection, 3).unwrap(), 3);
         for seq in [3, 4, 5] {
             assert_eq!(
                 status(&connection, PEER, seq).as_deref(),
@@ -2238,7 +2238,7 @@ mod checks {
 
     fn newer(seq: u64, ms: i64) -> Made {
         Made::new(PEER, seq, ms).with(|e| {
-            e.v = 2;
+            e.v = 3;
             e.body = json!({"something": "new"});
         })
     }
@@ -3121,5 +3121,190 @@ mod checks {
                 }
             }
         }
+    }
+}
+
+/// Spec 012 T002: version 1 is frozen. `fixtures/changes-v1.jsonl` is a change set written once by the
+/// code from before spec 012, with every version 1 operation and resolutions made by admins (research
+/// R1). `fixtures/changes-v1-result.txt` is what it replayed to then.
+///
+/// **Never regenerate or edit either file.** A failure here means version 1 bytes or results changed.
+mod frozen {
+    use std::collections::{BTreeMap, BTreeSet};
+
+    use inventory_management::sync::format::{body_value, stored_bytes, Change, Operation};
+    use inventory_management::sync::replay::rebuild_all;
+    use rusqlite::types::Value;
+    use rusqlite::Connection;
+    use sha2::{Digest, Sha256};
+
+    use super::common::sync::{lines_of, Replica};
+
+    const FIXTURE: &[u8] = include_bytes!("fixtures/changes-v1.jsonl");
+    const RESULT: &str = include_str!("fixtures/changes-v1-result.txt");
+    const FIXTURE_SHA256: &str = "ff5bf531d6d4316d3f69885f10e737ee115d787330cf9cf7f565071a8f6844be";
+
+    /// What the log decides, with the columns of the version 1 schema. They are listed one by one, so a
+    /// later column does not change the comparison. `device` is read as the device's ID.
+    const COMPARED: [(&str, &str); 21] = [
+        ("User", "id,firstname,lastname,username,password,role,createdAt,updatedAt"),
+        ("Inventory", "id,name,createdAt,updatedAt,currency"),
+        ("Customer", "id,firstname,lastname,phone,address,inventoryId,createdAt,updatedAt"),
+        ("Provider", "id,name,phone,address,inventoryId,createdAt,updatedAt"),
+        ("Product", "id,name,description,unitPrice,inventoryId,createdAt,updatedAt,isExpirable"),
+        ("ProductBatch", "id,productId,productionDate,expirationDate,quantity,createdAt"),
+        (
+            "Purchase",
+            "id,userId,providerId,inventoryId,paidAmount,date,payDueDate,createdAt,updatedAt,discount",
+        ),
+        // Line ids of sales and purchases differ between databases.
+        ("PurchaseItem", "purchaseId,productId,batchId,quantity,unitPrice"),
+        (
+            "Sale",
+            "id,userId,customerId,inventoryId,paidAmount,date,payDueDate,discount,createdAt,updatedAt",
+        ),
+        ("SaleItem", "saleId,productId,batchId,quantity,unitPrice"),
+        (
+            "StockMovement",
+            "id,batchId,change,type,createdAt,userId,userName,note,saleId,purchaseId,reference,beforeUpgrade",
+        ),
+        ("Payment", "id,saleId,purchaseId,amountCents,kind,createdAt,userId,userName"),
+        ("BatchBaseline", "batchId,quantity"),
+        ("PaidRemainder", "recordId,amount"),
+        ("AppliedAmount", "recordId,applied,held"),
+        ("FieldHead", "recordId,field,device,seq"),
+        ("Conflict", "id,type,scopeId,field,state,units"),
+        ("ConflictPart", "conflictId,device,seq,role,recordType,recordId"),
+        ("SignInBlock", "userId,reason"),
+        ("Change", "device,seq,clockMs,counter,formatVersion,userId,userName,status"),
+        ("ChangeTouch", "recordType,recordId,device,seq,role"),
+    ];
+
+    /// One sorted line per row of each compared table.
+    fn replayed(connection: &Connection) -> String {
+        let devices: BTreeMap<i64, String> = connection
+            .prepare("SELECT localId, deviceId FROM Device")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        let mut text = String::new();
+        for (table, columns) in COMPARED {
+            let names: Vec<&str> = columns.split(',').collect();
+            let quoted: Vec<String> = names.iter().map(|name| format!("\"{name}\"")).collect();
+            let mut statement = connection
+                .prepare(&format!("SELECT {} FROM \"{table}\"", quoted.join(", ")))
+                .unwrap();
+            let mut rows = statement.query([]).unwrap();
+            let mut found = Vec::new();
+            while let Some(row) = rows.next().unwrap() {
+                let values: Vec<String> = names
+                    .iter()
+                    .enumerate()
+                    .map(|(index, name)| {
+                        let value: Value = row.get(index).unwrap();
+                        match (*name, value) {
+                            ("device", Value::Integer(local)) => devices[&local].clone(),
+                            (_, value) => format!("{value:?}"),
+                        }
+                    })
+                    .collect();
+                found.push(format!("{table} {}", values.join(" | ")));
+            }
+            found.sort();
+            for line in found {
+                text.push_str(&line);
+                text.push('\n');
+            }
+        }
+        text
+    }
+
+    /// Every change line of the fixture.
+    fn lines() -> Vec<Vec<u8>> {
+        lines_of(FIXTURE)
+    }
+
+    #[test]
+    fn the_fixture_is_the_one_written_by_version_1() {
+        let hash: String = Sha256::digest(FIXTURE)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        assert_eq!(hash, FIXTURE_SHA256);
+    }
+
+    #[test]
+    fn every_version_1_operation_is_written_byte_for_byte_as_before() {
+        let mut outside = BTreeSet::new();
+        let mut inside = BTreeSet::new();
+        let name = |operation: &Operation| {
+            serde_json::to_value(operation).unwrap()["op"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        for line in lines() {
+            let change = Change::parse(&line).unwrap();
+            assert_eq!(change.envelope.v, 1);
+            let operations = change.operations().unwrap();
+            for operation in &operations {
+                outside.insert(name(operation));
+                if let Operation::Resolve(resolve) = operation {
+                    if resolve.ops.is_empty() {
+                        inside.insert("none".to_owned());
+                    }
+                    inside.extend(resolve.ops.iter().map(name));
+                }
+            }
+            let mut envelope = change.envelope.clone();
+            envelope.body = body_value(operations).unwrap();
+            let written = Change::from_envelope(envelope).unwrap();
+            assert_eq!(
+                String::from_utf8_lossy(written.bytes()),
+                String::from_utf8_lossy(&line)
+            );
+        }
+        let names = |all: &[&str]| all.iter().map(|one| (*one).to_owned()).collect();
+        let every: BTreeSet<String> = names(&[
+            "baseline", "create", "delete", "items", "movement", "payment", "resolve", "set",
+        ]);
+        assert_eq!(outside, every);
+        let resolved: BTreeSet<String> =
+            names(&["delete", "items", "movement", "none", "payment", "set"]);
+        assert_eq!(inside, resolved);
+    }
+
+    #[test]
+    fn a_version_1_log_replays_to_the_same_result_as_before() {
+        let replica = Replica::new_install();
+        let report = replica.receive(FIXTURE);
+        assert_eq!(
+            (
+                report.applied,
+                report.rejected,
+                report.waiting,
+                report.needs_update,
+                report.not_stored
+            ),
+            (lines().len(), 0, 0, 0, 0)
+        );
+        assert_eq!(
+            replica.lines(),
+            lines(),
+            "the log is passed on byte for byte"
+        );
+        let stored: Vec<u8> = replica
+            .query_row(
+                "SELECT payload FROM \"Change\" ORDER BY clockMs, counter LIMIT 1",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert!(lines().contains(&stored_bytes(&stored).unwrap().to_vec()));
+        assert_eq!(replayed(&replica), RESULT);
+        rebuild_all(&replica).unwrap();
+        assert_eq!(replayed(&replica), RESULT);
     }
 }

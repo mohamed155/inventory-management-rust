@@ -2,6 +2,7 @@ import { MutationCache, QueryCache, QueryClient } from '@tanstack/react-query';
 import i18n from 'i18next';
 import { toast } from 'sonner';
 import { BackendError } from '@/lib/backend-errors.ts';
+import { onLocalWrite } from '@/lib/local-writes.ts';
 import '@/i18n/i18n.ts';
 
 const isNotImplemented = (error: unknown) =>
@@ -44,3 +45,7 @@ export const createAppQueryClient = () =>
   });
 
 export const queryClient = createAppQueryClient();
+
+// A normal write can close or change a conflict: the count and the marks are read again (spec 012,
+// FR-012, FR-013). Not awaited, so a save does not wait for it.
+onLocalWrite(() => void queryClient.invalidateQueries({ queryKey: ['conflicts'] }));

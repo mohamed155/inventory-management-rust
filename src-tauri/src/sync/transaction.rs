@@ -13,7 +13,8 @@ use crate::error::AppError;
 use crate::sync::actor::Actor;
 use crate::sync::capture::PendingRow;
 use crate::sync::clock::{next_clock, Clock, SystemClock, TimeSource};
-use crate::sync::compose::{compose, Composed};
+use crate::sync::compose::{compose, compose_resolution, Composed, Extras};
+use crate::sync::conflicts::Cause;
 use crate::sync::format::{
     body_value, Change, Envelope, Movement, Operation, Touch, User, WriteRef,
 };
@@ -119,7 +120,7 @@ impl<'conn> LoggedTransaction<'conn> {
         capture::remove(&self.transaction)?;
         // Last: the replay writes in its own capture mode, and what it writes is not part of a change.
         if let Some(touches) = replay {
-            replay::replay_touching(&self.transaction, &touches)?;
+            replay::replay_touching(&self.transaction, &touches, Cause::Local)?;
         }
         self.transaction.commit()?;
         Ok(())
@@ -134,12 +135,87 @@ impl<'conn> LoggedTransaction<'conn> {
             [],
         )?;
         capture::remove(&self.transaction)?;
-        replay::rebuild_in(&self.transaction)?;
+        replay::rebuild_in(&self.transaction, Cause::Local)?;
+        self.transaction.commit()?;
+        Ok(())
+    }
+
+    /// The rows written so far, and what a resolution of `conflict` composes from them (spec 012 R6).
+    pub(super) fn composed_resolution(
+        &self,
+        conflict: &str,
+    ) -> Result<(Vec<PendingRow>, Composed, Extras), AppError> {
+        let rows = capture::pending_rows(&self.transaction, self.change_id)?;
+        let logged = without_left_out(&self.transaction, &rows)?;
+        let (mut composed, extras) = compose_resolution(&self.transaction, &logged, conflict)?;
+        unlink_left_out(&self.transaction, &rows, &mut composed)?;
+        Ok((rows, composed, extras))
+    }
+
+    /// Writes the drafted resolution and replays what it affects, without committing, so that the
+    /// caller can read what it gives. Nothing else it wrote may still be there.
+    pub(super) fn apply_resolution(
+        &self,
+        change: &Change,
+        heads: &[(String, String)],
+    ) -> Result<(), AppError> {
+        self.transaction.execute(
+            "DELETE FROM PendingOp WHERE changeId = ?1",
+            [self.change_id],
+        )?;
+        self.transaction.execute(
+            "UPDATE SyncState SET mode = 'none', currentChange = NULL WHERE id = 1",
+            [],
+        )?;
+        capture::remove(&self.transaction)?;
+        self.append(change, heads)?;
+        replay::replay_touching(&self.transaction, &change.envelope.touches, Cause::Local)
+    }
+
+    /// Applies a part of a resolution without checking it, and captures again what is written next.
+    /// For effects that need the data a resolution gives before their normal writes (spec 012 R6).
+    /// The caller rolls all of it back to a savepoint; nothing may have been written before it.
+    pub(super) fn stage_resolution(&self, change: &Change) -> Result<(), AppError> {
+        if !capture::pending_rows(&self.transaction, self.change_id)?.is_empty() {
+            return Err(AppError::internal(
+                "a resolution is staged before other writes",
+            ));
+        }
+        self.transaction.execute(
+            "UPDATE SyncState SET mode = 'none', currentChange = NULL WHERE id = 1",
+            [],
+        )?;
+        capture::remove(&self.transaction)?;
+        self.insert(change, &[])?;
+        replay::replay_touching(&self.transaction, &change.envelope.touches, Cause::Local)?;
+        capture::install(&self.transaction)?;
+        self.transaction.execute(
+            "UPDATE SyncState SET mode = 'local', currentChange = ?1 WHERE id = 1",
+            [self.change_id],
+        )?;
+        Ok(())
+    }
+
+    /// Commits what [`Self::apply_resolution`] wrote.
+    pub(super) fn commit_applied(self) -> Result<(), AppError> {
         self.transaction.commit()?;
         Ok(())
     }
 
     fn write_change(&self, composed: Composed) -> Result<(), AppError> {
+        let body =
+            body_value(composed.ops).map_err(|error| AppError::internal(error.to_string()))?;
+        let change = self.draft(BODY_VERSION, body, composed.touches)?;
+        self.append(&change, &composed.heads)
+    }
+
+    /// The change this device would write now with `body`. It takes the next number of the device.
+    pub(super) fn draft(
+        &self,
+        version: u32,
+        body: serde_json::Value,
+        touches: Vec<Touch>,
+    ) -> Result<Change, AppError> {
         let transaction = &self.transaction;
         let device = identity::ensure_this_device(transaction)?;
         let seq = identity::allocate_seq(transaction)?;
@@ -155,30 +231,40 @@ impl<'conn> LoggedTransaction<'conn> {
             .ok_or_else(|| AppError::internal("the device time is out of range"))?;
         let (seen, unapplied) = seen(transaction, device.local_id, seq)?;
 
-        let change = Change::from_envelope(Envelope {
-            v: BODY_VERSION,
+        Change::from_envelope(Envelope {
+            v: version,
             app: env!("CARGO_PKG_VERSION").to_owned(),
             device: device.device_id,
             seq,
             clock,
-            at: at.clone(),
+            at,
             user: self.actor.as_ref().map(|actor| User {
                 id: actor.id.clone(),
                 name: actor.user_name.clone(),
             }),
             seen,
             unapplied,
-            touches: composed.touches.clone(),
+            touches,
             start: self.actor.is_none(),
             proof: None,
-            body: body_value(composed.ops)
-                .map_err(|error| AppError::internal(error.to_string()))?,
+            body,
             extra: BTreeMap::new(),
         })
-        .map_err(|error| AppError::internal(error.to_string()))?;
-        validate::check_local(transaction, &change)?;
+        .map_err(|error| AppError::internal(error.to_string()))
+    }
 
-        let seq = i64::try_from(seq).map_err(|_| AppError::internal("change seq is too large"))?;
+    /// Checks a drafted change and stores it.
+    fn append(&self, change: &Change, heads: &[(String, String)]) -> Result<(), AppError> {
+        validate::check_local(&self.transaction, change)?;
+        self.insert(change, heads)
+    }
+
+    fn insert(&self, change: &Change, heads: &[(String, String)]) -> Result<(), AppError> {
+        let transaction = &self.transaction;
+        let device = identity::ensure_this_device(transaction)?;
+        let envelope = &change.envelope;
+        let seq = i64::try_from(envelope.seq)
+            .map_err(|_| AppError::internal("change seq is too large"))?;
         transaction.execute(
             "INSERT INTO \"Change\" (id, device, seq, clockMs, counter, formatVersion, appVersion, userId, userName, recordedAt, resolves, payload, status)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, 'ready')",
@@ -186,26 +272,26 @@ impl<'conn> LoggedTransaction<'conn> {
                 self.change_id,
                 device.local_id,
                 seq,
-                clock.ms,
-                clock.counter,
-                BODY_VERSION,
+                envelope.clock.ms,
+                envelope.clock.counter,
+                envelope.v,
                 env!("CARGO_PKG_VERSION"),
                 self.actor.as_ref().map(|actor| &actor.id),
                 self.actor.as_ref().map(|actor| &actor.user_name),
-                at,
+                envelope.at,
                 change.may_resolve(),
                 change
                     .to_stored()
                     .map_err(|error| AppError::internal(error.to_string()))?,
             ],
         )?;
-        for touch in &composed.touches {
+        for touch in &envelope.touches {
             transaction.execute(
                 "INSERT INTO ChangeTouch (recordType, recordId, device, seq, role) VALUES (?1, ?2, ?3, ?4, ?5)",
                 params![touch.0, touch.1, device.local_id, seq, touch.2],
             )?;
         }
-        for (record_id, field) in &composed.heads {
+        for (record_id, field) in heads {
             transaction.execute(
                 "INSERT INTO FieldHead (recordId, field, device, seq) VALUES (?1, ?2, ?3, ?4)
                  ON CONFLICT(recordId, field) DO UPDATE SET device = excluded.device, seq = excluded.seq",
@@ -324,13 +410,27 @@ fn unlink_left_out(
     Ok(())
 }
 
-/// Whether a record this save wrote or touched takes part in a conflict, or has a movement or payment
+/// Whether a record this save wrote or touched takes part in an unsettled conflict, or has a movement or payment
 /// that applies only in part. Deleted rows, cascaded ones included, are among `rows`.
 fn needs_replay(
     connection: &Connection,
     rows: &[PendingRow],
     touches: &[Touch],
 ) -> Result<bool, AppError> {
+    // A save that leaves no admin or no inventory makes a conflict that holds one (spec 011).
+    for (table, left) in [
+        ("User", "SELECT 1 FROM User WHERE role = 'admin'"),
+        ("Inventory", "SELECT 1 FROM Inventory"),
+    ] {
+        if rows.iter().any(|row| row.table == table) {
+            let none: bool =
+                connection
+                    .query_row(&format!("SELECT NOT EXISTS ({left})"), [], |row| row.get(0))?;
+            if none {
+                return Ok(true);
+            }
+        }
+    }
     // A shop with one device has neither, and pays only for this.
     let any: bool = connection.query_row(
         "SELECT EXISTS (SELECT 1 FROM Conflict) OR EXISTS (SELECT 1 FROM AppliedAmount)",
@@ -344,9 +444,11 @@ fn needs_replay(
     if rows.iter().any(|row| row.table == "User") {
         return Ok(true);
     }
-    let ids: BTreeSet<&str> = rows
+    // What the save writes itself, and what it only touches, such as a sale's customer.
+    let written: BTreeSet<&str> = rows.iter().map(|row| row.id.as_str()).collect();
+    let ids: BTreeSet<&str> = written
         .iter()
-        .map(|row| row.id.as_str())
+        .copied()
         .chain(
             touches
                 .iter()
@@ -355,9 +457,14 @@ fn needs_replay(
                 .map(|touch| touch.1.as_str()),
         )
         .collect();
+    // A settled conflict of a record that is only touched calls for nothing (spec 012, research R7):
+    // what it left held or partly applied is in `AppliedAmount`. Writing the record itself can change
+    // what the conflict lists.
     let mut statement = connection.prepare(
-        "SELECT EXISTS (SELECT 1 FROM Conflict WHERE scopeId = ?1)
-             OR EXISTS (SELECT 1 FROM ConflictPart WHERE recordId = ?1)
+        "SELECT EXISTS (SELECT 1 FROM Conflict
+                 WHERE scopeId = ?1 AND (?2 OR state <> 'resolved'))
+             OR EXISTS (SELECT 1 FROM ConflictPart p JOIN Conflict c ON c.id = p.conflictId
+                 WHERE p.recordId = ?1 AND (?2 OR c.state <> 'resolved'))
              OR EXISTS (SELECT 1 FROM AppliedAmount WHERE recordId = ?1)
              OR EXISTS (SELECT 1 FROM AppliedAmount a JOIN StockMovement m ON m.id = a.recordId
                  WHERE m.batchId = ?1 OR m.saleId = ?1 OR m.purchaseId = ?1)
@@ -365,7 +472,7 @@ fn needs_replay(
                  WHERE p.saleId = ?1 OR p.purchaseId = ?1)",
     )?;
     for id in ids {
-        if statement.query_row([id], |row| row.get(0))? {
+        if statement.query_row(params![id, written.contains(id)], |row| row.get(0))? {
             return Ok(true);
         }
     }
@@ -398,6 +505,20 @@ pub(crate) fn cancel_shortage(
             params![movement_id, change - cancelled],
         )?;
     }
+    Ok(())
+}
+
+/// Stores what `movement_id`, a decrease that the batch could not take whole, applies, before the
+/// movement is inserted (spec 012 R6). The replay computes the same from the log.
+pub(crate) fn hold_short(
+    connection: &Connection,
+    movement_id: &str,
+    applied: i64,
+) -> Result<(), AppError> {
+    connection.execute(
+        "INSERT INTO AppliedAmount (recordId, applied, held) VALUES (?1, ?2, 0)",
+        params![movement_id, applied],
+    )?;
     Ok(())
 }
 

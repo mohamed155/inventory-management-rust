@@ -90,6 +90,17 @@ const WRITE_EXCEPTIONS: &[(&str, &str)] = &[
 const TRANSACTIONS: &[(&str, &str)] = &[
     // `LoggedTransaction` itself.
     ("sync/transaction.rs", "begin_with_time"),
+    // A savepoint inside a `LoggedTransaction`: a resolution's effects are run, read and undone
+    // (spec 012 R6). Nothing it writes outside the resolution's own change is kept.
+    ("sync/resolve.rs", "start_effects"),
+    // A savepoint inside a `LoggedTransaction`: the disputed decisions are set aside, the data
+    // without them is read, and they are put back.
+    ("sync/resolve.rs", "on_set_aside"),
+    // Two savepoints inside a `LoggedTransaction`: before the disputed decisions are set aside, for
+    // a staged answer that sets them aside itself, and after, so that they are set aside once. Both
+    // are undone with the effects.
+    ("sync/resolve.rs", "set_aside"),
+    ("sync/resolve.rs", "set_aside"),
     // A savepoint inside a `LoggedTransaction`, to undo an edit that leaves the lines unchanged.
     ("sales/write.rs", "replace_lines"),
     // The replay writes business data in mode `apply`: the result of changes already logged.
@@ -123,6 +134,20 @@ const LEDGER_ONLY: &[&str] = &[
     "delete from payment",
     "delete from dataissue",
 ];
+
+/// The only functions that may write the columns a resolution adds to a movement or a payment
+/// (spec 012 R4, R8): the file and the function.
+const RESOLUTION_WRITERS: &[(&str, &str)] = &[
+    ("ledger/movements.rs", "record_covering"),
+    // Called only by `remove_payment` and `return_payment`.
+    ("ledger/payments.rs", "insert_settlement"),
+    // Replay writes back what a logged resolution holds; only `sync/replay` calls these.
+    ("ledger/movements.rs", "restore"),
+    ("ledger/payments.rs", "restore"),
+];
+
+/// The columns that only a resolution fills.
+const RESOLUTION_COLUMNS: &[&str] = &["purpose", "conflictid", "removesid"];
 
 /// Writes that no Rust code may make. `paidamount = paidamount` is the increment that the database
 /// now replaces; `set paidamount =` also catches any direct set of the stored paid amount.
@@ -386,6 +411,44 @@ fn ledger_violations(relative: &str, source: &str) -> Vec<String> {
     violations
 }
 
+/// The inserts that fill a resolution's column: where each starts, and in which function.
+fn resolution_inserts(text: &str) -> Vec<(usize, &str)> {
+    ["insert into stockmovement", "insert into payment"]
+        .iter()
+        .flat_map(|insert| {
+            occurrences(text, insert)
+                .into_iter()
+                .map(move |at| (at, insert))
+        })
+        .filter(|(start, insert)| {
+            let columns = text[start + insert.len()..].split(')').next().unwrap_or("");
+            RESOLUTION_COLUMNS
+                .iter()
+                .any(|column| !occurrences(columns, column).is_empty())
+        })
+        .map(|(start, _)| (start, enclosing_function(text, start)))
+        .collect()
+}
+
+/// The spec 012 rule that the production code of one file outside `src/sync/` breaks: an insert that
+/// fills a resolution's column, in a function that is not listed.
+fn resolution_violations(relative: &str, source: &str) -> Vec<String> {
+    if in_directory(relative, SYNC_DIR) {
+        return Vec::new();
+    }
+    let text = production_sql(source);
+    resolution_inserts(&text)
+        .into_iter()
+        .filter(|(_, function)| !RESOLUTION_WRITERS.contains(&(relative, *function)))
+        .map(|(start, function)| {
+            format!(
+                "{relative}: a resolution's column written in `{function}` => {}",
+                snippet(&text, start)
+            )
+        })
+        .collect()
+}
+
 /// Every source file under `src/`, as its path there (with `/`) and its contents.
 fn sources() -> io::Result<Vec<(String, String)>> {
     let mut files = Vec::new();
@@ -461,6 +524,64 @@ fn only_sync_writes_the_log_and_every_transaction_is_listed() -> io::Result<()> 
         violations.join("\n")
     );
     Ok(())
+}
+
+#[test]
+fn only_the_listed_writers_fill_the_columns_of_a_resolution() -> io::Result<()> {
+    let sources = sources()?;
+    let violations: Vec<String> = sources
+        .iter()
+        .flat_map(|(relative, source)| resolution_violations(relative, source))
+        .collect();
+    assert!(
+        violations.is_empty(),
+        "spec 012 rule is broken:\n{}",
+        violations.join("\n")
+    );
+    // A listed function that writes none of these would let another take its place.
+    for (file, function) in RESOLUTION_WRITERS {
+        let writes = sources
+            .iter()
+            .filter(|(relative, _)| relative == file)
+            .any(|(_, source)| {
+                resolution_inserts(&production_sql(source))
+                    .iter()
+                    .any(|(_, name)| name == function)
+            });
+        assert!(writes, "{file}: unused writer entry for `{function}`");
+    }
+    Ok(())
+}
+
+#[test]
+fn a_resolution_column_written_elsewhere_is_found() {
+    for source in [
+        r#"fn record_movement() { "INSERT INTO StockMovement (id, purpose) VALUES (?1, ?2)" }"#,
+        r#"fn save() { "INSERT INTO Payment (id, conflictId) VALUES (?1, ?2)" }"#,
+        "fn save() { \"INSERT INTO Payment (id,\n removesId) VALUES (?1, ?2)\" }",
+    ] {
+        assert_eq!(
+            resolution_violations("ledger/movements.rs", source).len(),
+            1,
+            "{source}"
+        );
+        assert!(
+            resolution_violations("sync/replay/write.rs", source).is_empty(),
+            "{source}"
+        );
+    }
+    for (file, source) in [
+        (
+            "ledger/movements.rs",
+            r#"fn record_covering() { "INSERT INTO StockMovement (id, purpose) VALUES (?1, ?2)" }"#,
+        ),
+        (
+            "ledger/movements.rs",
+            r#"fn record_movement() { "INSERT INTO StockMovement (id, change) VALUES (?1, ?2)" }"#,
+        ),
+    ] {
+        assert!(resolution_violations(file, source).is_empty(), "{source}");
+    }
 }
 
 #[test]

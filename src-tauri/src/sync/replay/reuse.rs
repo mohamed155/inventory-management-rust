@@ -19,7 +19,7 @@ use crate::error::AppError;
 use crate::sync::capture::current_row;
 use crate::sync::compose::{movement, payment};
 use crate::sync::diagnostics;
-use crate::sync::format::{Movement, Operation, PaymentOp};
+use crate::sync::format::{Mark, Movement, Operation, PaymentOp};
 use crate::sync::replay::registers::Write;
 use crate::sync::replay::{record_table, write, Key, Moved, State};
 
@@ -246,6 +246,8 @@ impl State {
                 held: true,
                 write,
                 position,
+                mark: Mark::default(),
+                covering: false,
             });
         }
         for (payment, write) in std::mem::take(&mut self.reuse.paid) {
@@ -262,6 +264,7 @@ impl State {
             self.held_payments.insert(payment.id.clone());
             self.reuse.payments.push(write);
             self.payments.push(payment);
+            self.payment_marks.push(Mark::default());
         }
     }
 
@@ -388,18 +391,22 @@ impl State {
                 continue;
             }
             if let Some(row) = current_row(connection, "StockMovement", &moved.movement.id)? {
-                if !write::same_movement(connection, movement(&row)?, &moved.movement)? {
+                if !write::same_mark(&row, &moved.mark)
+                    || !write::same_movement(connection, movement(&row)?, &moved.movement)?
+                {
                     return Ok(true);
                 }
             }
         }
-        for wanted in &self.payments {
+        for (wanted, mark) in self.payments.iter().zip(&self.payment_marks) {
             let record = wanted.sale_id.as_deref().or(wanted.purchase_id.as_deref());
             if !record.is_some_and(|id| self.wants_id(id)) {
                 continue;
             }
             if let Some(row) = current_row(connection, "Payment", &wanted.id)? {
-                if payment(&row)? != *wanted {
+                let mut logged = wanted.clone();
+                logged.replaces = None;
+                if !write::same_mark(&row, mark) || payment(&row)? != logged {
                     return Ok(true);
                 }
             }

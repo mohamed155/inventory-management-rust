@@ -10,13 +10,15 @@ use std::path::PathBuf;
 use std::thread::sleep;
 use std::time::Duration;
 
-use common::sync::{converge, db_time, now_ms, Replica, Shop, DAY_MS, PRICE};
+use common::sync::{converge, db_time, now_ms, Replica, Resolving, Shop, World, DAY_MS, PRICE};
 use inventory_management::error::{AppError, ErrorCode};
-use inventory_management::ledger::movements::batch_history;
+use inventory_management::ledger::movements::{batch_history, record_covering, Purpose};
 use inventory_management::products::{repo as products, ProductBatchInput};
 use inventory_management::purchases::{write as purchase_write, PurchaseInput, PurchaseLineInput};
 use inventory_management::sales::{write as sale_write, SaleInput, SaleLineInput};
 use inventory_management::startup::migrate;
+use inventory_management::sync::actor::acting_user;
+use inventory_management::sync::transaction::LoggedTransaction;
 use rusqlite::{params, Connection};
 
 const INVENTORY: &str = "inv-1";
@@ -1101,4 +1103,84 @@ fn history_shows_what_a_partly_short_movement_applied_and_never_goes_below_zero(
     assert_eq!(history.iter().map(|row| row.0).sum::<i32>(), quantity);
     converge(&[&a, &b]);
     assert_eq!(shown(&b, &shop.batch), shown(&a, &shop.batch));
+}
+
+/// Spec 012 FR-052: a correction that a resolution made says why, and links to the history entry.
+#[test]
+fn batch_history_shows_the_purpose_and_conflict_of_a_resolution_correction() {
+    let replica = Replica::new_install();
+    let shop = Shop::open_with_stock(&replica, "sam", 5);
+    let actor = acting_user(&replica, &shop.user).expect("actor");
+    let transaction = LoggedTransaction::begin(&replica, &actor).expect("transaction");
+    for (change, purpose) in [
+        (2, Purpose::HandedOver),
+        (-3, Purpose::OtherBatch),
+        (1, Purpose::Recount),
+    ] {
+        record_covering(
+            &transaction,
+            &actor,
+            &shop.batch,
+            change,
+            purpose,
+            "conflict-1",
+        )
+        .expect("correction");
+    }
+
+    let entries = batch_history(&transaction, &shop.batch).expect("history");
+
+    let mut shown: Vec<(i32, Option<Purpose>, Option<&str>)> = entries
+        .iter()
+        .map(|entry| {
+            (
+                entry.change,
+                entry.purpose,
+                entry.conflict_entry_id.as_deref(),
+            )
+        })
+        .collect();
+    shown.sort_by_key(|row| row.0);
+    assert_eq!(
+        shown,
+        vec![
+            (-3, Some(Purpose::OtherBatch), Some("conflict-1")),
+            (1, Some(Purpose::Recount), Some("conflict-1")),
+            (2, Some(Purpose::HandedOver), Some("conflict-1")),
+            (5, None, None),
+        ]
+    );
+}
+
+/// A correction of a saved resolution takes its place in the history: after the sales it settles.
+#[test]
+fn batch_history_puts_the_correction_of_a_resolution_after_what_it_settles() {
+    let world = World::new(2);
+    let built = world.shortage(0);
+    let replica = &world.dbs[0];
+    let mut resolving = Resolving::of(
+        replica,
+        &built.id,
+        serde_json::json!({"kind": "cover", "parts": [
+            {"how": "handed_over", "batchId": built.scope_id, "units": 20}]}),
+    );
+    resolving.covers = serde_json::json!({ built.scope_id.as_str(): 20 });
+    resolving.ops = vec![serde_json::json!({
+        "op": "movement", "id": "", "batchId": built.scope_id, "change": 20,
+        "kind": "stock_correction", "purpose": "handed_over",
+        "createdAt": DATE, "beforeUpgrade": false
+    })];
+    resolving
+        .check(replica, &world.admins[0])
+        .expect("a valid resolution");
+    resolving.store(replica, &world.admins[0]);
+    world.merge();
+
+    let entries = batch_history(replica, &built.scope_id).expect("history");
+
+    assert_eq!(entries[0].purpose, Some(Purpose::HandedOver));
+    assert_eq!(
+        entries[0].conflict_entry_id.as_deref(),
+        Some(built.id.as_str())
+    );
 }

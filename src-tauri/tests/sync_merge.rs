@@ -739,8 +739,6 @@ const BY_PLACE: &str = "USING INDEX sqlite_autoindex_Change_1 (device=? AND seq=
 const IN_AGREED_ORDER: &str = "USING INDEX Change_clockMs_counter_idx";
 const SET_ASIDE: &str = "USING COVERING INDEX Change_needs_update_idx";
 const WAITING: &str = "USING COVERING INDEX Change_waiting_idx";
-const BY_SCOPE: &str = "USING COVERING INDEX Conflict_scopeId_idx (scopeId=?)";
-const BY_PART: &str = "USING COVERING INDEX ConflictPart_recordId_idx (recordId=?)";
 
 /// The touch, agreed-order, conflict and waiting-change lookups.
 const LOOKUPS: &[Lookup] = &[
@@ -825,13 +823,13 @@ const LOOKUPS: &[Lookup] = &[
     // Whether a saved record is in a conflict, once for each touched ID.
     Lookup {
         source: TRANSACTION,
-        sql: "SELECT 1 FROM Conflict WHERE scopeId = ?1",
-        uses: &[BY_SCOPE],
+        sql: "SELECT 1 FROM Conflict WHERE scopeId = ?1 AND (?2 OR state <> 'resolved')",
+        uses: &["INDEX Conflict_scopeId_idx (scopeId=?)"],
     },
     Lookup {
         source: TRANSACTION,
-        sql: "SELECT 1 FROM ConflictPart WHERE recordId = ?1",
-        uses: &[BY_PART],
+        sql: "SELECT 1 FROM ConflictPart p JOIN Conflict c ON c.id = p.conflictId WHERE p.recordId = ?1 AND (?2 OR c.state <> 'resolved')",
+        uses: &["INDEX ConflictPart_recordId_idx (recordId=?)"],
     },
     // The waiting changes, once for each received set.
     Lookup {

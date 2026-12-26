@@ -66,6 +66,16 @@ const FORCED: &str = "forced log failure";
 const NOT_BUSINESS_WRITES: &[&str] = &[
     // Reads.
     "sign_in",
+    "unlock_session",
+    "get_conflict_summary",
+    "get_conflict_marks",
+    "list_conflicts",
+    "list_conflict_history",
+    "get_conflict_history",
+    "get_record_history",
+    "get_conflict",
+    "get_uncovered_units",
+    "preview_resolution",
     "get_users_count",
     "get_user_by_id",
     "get_user_by_username",
@@ -131,6 +141,10 @@ const NOT_BUSINESS_WRITES: &[&str] = &[
 /// Commands that log a change without an acting user, so they cannot be a row of `CASES`. The
 /// handover's change is tested in `inventories.rs` (spec 011, research R12).
 const LOGGED_WITHOUT_USER: &[&str] = &["adopt_device_currency"];
+
+/// Logs a resolution, which needs a conflict between two devices, so it cannot be a row of `CASES`.
+/// Its change is tested in `resolution_preview.rs` and `resolution_run.rs` (spec 012).
+const RESOLUTIONS: &[&str] = &["resolve_conflict"];
 
 /// One write command.
 struct Case {
@@ -1526,6 +1540,7 @@ fn every_command_is_a_logged_write_or_listed_as_not_writing_business_data() {
         .map(|case| case.command)
         .chain(NOT_BUSINESS_WRITES.iter().copied())
         .chain(LOGGED_WITHOUT_USER.iter().copied())
+        .chain(RESOLUTIONS.iter().copied())
         .collect();
     let unlisted: Vec<&&str> = commands
         .iter()

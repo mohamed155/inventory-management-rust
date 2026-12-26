@@ -11,6 +11,7 @@ import { useInventoryStore } from '@/store/inventory.store.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 import type { Provider as PrismaProvider } from '../../generated/prisma/browser.ts';
 import type { ProviderWhereInput } from '../../generated/prisma/models/Provider.ts';
+import { afterWrite } from '@/lib/local-writes.ts';
 
 const getInventoryId = () =>
   useInventoryStore.getState().activeInventoryId ?? '';
@@ -86,13 +87,15 @@ export const createProvider = (provider: PrismaProvider) =>
   backend
     .createProvider(getInventoryId(), toProviderInput(provider), currentUserId())
     .then(unwrap)
+    .then(afterWrite)
     .then(hydrateDates);
 
 export const updateProvider = (id: string, provider: PrismaProvider) =>
   backend
     .updateProvider(id, toProviderInput(provider), currentUserId())
     .then(unwrap)
+    .then(afterWrite)
     .then(hydrateDates);
 
 export const deleteProvider = (id: string) =>
-  backend.deleteProvider(id, currentUserId()).then(unwrap).then(hydrateDates);
+  backend.deleteProvider(id, currentUserId()).then(unwrap).then(afterWrite).then(hydrateDates);

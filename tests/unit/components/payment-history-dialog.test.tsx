@@ -3,7 +3,10 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, render, screen, within } from '@testing-library/react';
 import i18n from 'i18next';
 import type { ReactNode } from 'react';
+import { MemoryRouter } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { fireEvent } from '@testing-library/react';
+import { At } from '../../setup/marks.tsx';
 import PaymentHistoryDialog from '@/components/dialogs/payment-history-dialog.tsx';
 import type { PaymentRow } from '@/models/ledger.ts';
 import '@/i18n/i18n.ts';
@@ -22,10 +25,11 @@ beforeEach(async () => {
   await i18n.changeLanguage('en');
 });
 
+const plain = { purpose: null, conflictEntryId: null, removed: false };
 const payments: PaymentRow[] = [
-  { id: 'p3', createdAt: new Date('2026-03-03T10:00:00.000Z'), amount: -50, kind: 'correction', userName: 'Ada' },
-  { id: 'p2', createdAt: new Date('2026-03-02T10:00:00.000Z'), amount: 600, kind: 'payment', userName: null },
-  { id: 'p1', createdAt: new Date('2026-03-01T10:00:00.000Z'), amount: 400, kind: 'before_upgrade', userName: 'Grace' },
+  { id: 'p3', createdAt: new Date('2026-03-03T10:00:00.000Z'), amount: -50, kind: 'correction', userName: 'Ada', ...plain },
+  { id: 'p2', createdAt: new Date('2026-03-02T10:00:00.000Z'), amount: 600, kind: 'payment', userName: null, ...plain },
+  { id: 'p1', createdAt: new Date('2026-03-01T10:00:00.000Z'), amount: 400, kind: 'before_upgrade', userName: 'Grace', ...plain },
 ];
 
 describe('PaymentHistoryDialog', () => {
@@ -62,5 +66,39 @@ describe('PaymentHistoryDialog', () => {
     const list = screen.getAllByRole('listitem')[0].parentElement as HTMLElement;
     expect(list.className).not.toMatch(/overflow-x|overflow-auto|overflow-scroll|min-w-/);
     expect(screen.getAllByRole('listitem')[0].className).toContain('flex-wrap');
+  });
+});
+
+describe('PaymentHistoryDialog, entries of a conflict decision (spec 012, FR-043, FR-044)', () => {
+  const at = new Date('2026-03-04T10:00:00.000Z');
+  const decided: PaymentRow[] = [
+    { ...plain, id: 'r1', createdAt: at, amount: -20, kind: 'correction', userName: 'Ada', purpose: 'returned', conflictEntryId: 'c2' },
+    { ...plain, id: 'x1', createdAt: at, amount: -50, kind: 'correction', userName: 'Ada', purpose: 'removed', conflictEntryId: 'c1' },
+    { ...plain, id: 'p1', createdAt: at, amount: 50, kind: 'payment', userName: 'Ada', removed: true },
+  ];
+  const renderRouted = () =>
+    render(
+      <MemoryRouter initialEntries={['/sales']}>
+        <PaymentHistoryDialog open payments={decided} onClose={() => {}} />
+        <At />
+      </MemoryRouter>,
+      { wrapper: WithQueries },
+    );
+
+  it('names returned money and a removal, and marks the removed payment', () => {
+    renderRouted();
+    const items = screen.getAllByRole('listitem');
+    expect(within(items[0]).getByText('Money returned')).toBeTruthy();
+    expect(within(items[1]).getByText('Removal of a payment')).toBeTruthy();
+    expect(within(items[1]).queryByText('Removed')).toBeNull();
+    expect(within(items[2]).getByText('Payment')).toBeTruthy();
+    expect(within(items[2]).getByText('Removed')).toBeTruthy();
+    expect(within(items[2]).queryByRole('button', { name: 'View decision' })).toBeNull();
+  });
+
+  it('opens the history entry of the decision', () => {
+    renderRouted();
+    fireEvent.click(screen.getAllByRole('button', { name: 'View decision' })[1]);
+    expect(screen.getByTestId('at').textContent).toBe('/conflicts?tab=history&entry=c1');
   });
 });

@@ -10,7 +10,7 @@ use crate::time;
 
 use super::password;
 
-const SAFE_COLUMNS: &str = "id, firstname, lastname, username, role, createdAt, updatedAt, EXISTS (SELECT 1 FROM SignInBlock WHERE userId = User.id)";
+const SAFE_COLUMNS: &str = "id, firstname, lastname, username, role, createdAt, updatedAt, EXISTS (SELECT 1 FROM SignInBlock WHERE userId = User.id AND reason <> 'username_held'), (SELECT claimed FROM SignInBlock WHERE userId = User.id)";
 
 /// User fields safe to return to the frontend.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Type)]
@@ -24,8 +24,10 @@ pub struct SafeUser {
     pub created_at: String,
     pub updated_at: String,
     /// Whether an open conflict stops this user from signing in (spec 011, FR-048). An open session of
-    /// such a user ends.
+    /// such a user ends. A held username alone does not count here (spec 012, FR-061).
     pub sign_in_blocked: bool,
+    /// The username this user chose, while someone else holds it.
+    pub held_username: Option<String>,
 }
 
 /// New user fields accepted by the create command.
@@ -61,6 +63,7 @@ struct UserRecord {
     created_at: String,
     updated_at: String,
     sign_in_blocked: bool,
+    held_username: Option<String>,
 }
 
 fn read_user(row: &Row<'_>, include_password: bool) -> rusqlite::Result<UserRecord> {
@@ -79,6 +82,7 @@ fn read_user(row: &Row<'_>, include_password: bool) -> rusqlite::Result<UserReco
         updated_at: row.get(if include_password { 7 } else { 6 })?,
         // `sign_in` reads the password instead and asks about a block only after checking it.
         sign_in_blocked: !include_password && row.get(7)?,
+        held_username: if include_password { None } else { row.get(8)? },
     })
 }
 
@@ -98,6 +102,7 @@ fn safe_user(record: UserRecord) -> Result<SafeUser, AppError> {
         created_at,
         updated_at,
         sign_in_blocked: record.sign_in_blocked,
+        held_username: record.held_username,
     })
 }
 
@@ -140,14 +145,28 @@ pub fn create(
         },
     };
     let hashed_password = password::hash(&user.password)?;
-    let created_at = time::current_db_time();
-    let updated_at = created_at.clone();
 
     let transaction = LoggedTransaction::begin(connection, &actor)?;
     if user_id.is_none() && count(&transaction)? != 0 {
         return Err(AppError::new(ErrorCode::NotFound));
     }
-    let result = match user.role {
+    let created = create_in(&transaction, &id, &user, &hashed_password)?;
+    transaction.commit()?;
+    Ok(created)
+}
+
+/// The inner part of [`create`], in the caller's change (spec 012, research R6).
+/// `hashed_password` is the bcrypt hash; `user.password` is not read.
+pub fn create_in(
+    transaction: &Transaction<'_>,
+    id: &str,
+    user: &NewUser,
+    hashed_password: &str,
+) -> Result<SafeUser, AppError> {
+    user.role.as_deref().map(check_role).transpose()?;
+    let created_at = time::current_db_time();
+    let updated_at = created_at.clone();
+    let result = match &user.role {
         Some(role) => transaction.execute(
             "INSERT INTO User (id, firstname, lastname, username, password, role, createdAt, updatedAt) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
             rusqlite::params![id, user.firstname, user.lastname, user.username, hashed_password, role, created_at, updated_at],
@@ -158,24 +177,64 @@ pub fn create(
         ),
     };
     result.map_err(map_username_conflict)?;
-    let created =
-        get_by_id(&transaction, &id)?.ok_or_else(|| AppError::new(ErrorCode::Internal))?;
-    transaction.commit()?;
+    let created = get_by_id(transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::Internal))?;
     Ok(created)
 }
 
+const SIGN_IN_COLUMNS: &str =
+    "id, firstname, lastname, username, password, role, createdAt, updatedAt";
+
 /// Verifies one bcrypt hash for both known and unknown usernames. `SIGN_IN_BLOCKED` when the password is
-/// right and the user is blocked; the lock screen uses this too.
+/// right and the user is blocked. `USERNAME_HELD` when it is the password of a user who chose this name
+/// while someone else holds it (spec 012, FR-060).
 pub fn sign_in(
     connection: &Connection,
     username: &str,
     plaintext_password: &str,
 ) -> Result<Option<SafeUser>, AppError> {
-    let query = "SELECT id, firstname, lastname, username, password, role, createdAt, updatedAt FROM User WHERE username = ?1";
+    let query = format!("SELECT {SIGN_IN_COLUMNS} FROM User WHERE username = ?1");
     let record = connection
-        .query_row(query, [username], |row| read_user(row, true))
+        .query_row(&query, [username], |row| read_user(row, true))
         .optional()?;
+    if let Some(user) = verified(record, plaintext_password)? {
+        // Asked only after the password, so a wrong one says nothing about the account.
+        if is_blocked(connection, &user.id)? {
+            return Err(AppError::new(ErrorCode::SignInBlocked));
+        }
+        return safe_user(user).map(Some);
+    }
+    if claims_with_password(connection, username, plaintext_password)? {
+        return Err(AppError::new(ErrorCode::UsernameHeld));
+    }
+    Ok(None)
+}
 
+/// Checks the password of a user who is already signed in, by id: the stored username may have changed
+/// since. A held username does not stop it (spec 012, FR-061); `None` for a wrong password.
+pub fn unlock_session(
+    connection: &Connection,
+    user_id: &str,
+    plaintext_password: &str,
+) -> Result<Option<SafeUser>, AppError> {
+    let query = format!("SELECT {SIGN_IN_COLUMNS} FROM User WHERE id = ?1");
+    let record = connection
+        .query_row(&query, [user_id], |row| read_user(row, true))
+        .optional()?;
+    if verified(record, plaintext_password)?.is_none() {
+        return Ok(None);
+    }
+    let user = get_by_id(connection, user_id)?;
+    if user.as_ref().is_some_and(|user| user.sign_in_blocked) {
+        return Err(AppError::new(ErrorCode::SignInBlocked));
+    }
+    Ok(user)
+}
+
+/// The user, if the password is theirs. An unknown user costs one hash check too.
+fn verified(
+    record: Option<UserRecord>,
+    plaintext_password: &str,
+) -> Result<Option<UserRecord>, AppError> {
     let stored_hash = match &record {
         Some(user) => user
             .password
@@ -184,14 +243,28 @@ pub fn sign_in(
         None => password::dummy_hash()?,
     };
     let verified = password::verify(plaintext_password, stored_hash)?;
-    let Some(user) = record.filter(|_| verified) else {
-        return Ok(None);
-    };
-    // Asked only after the password, so a wrong one says nothing about the account.
-    if is_blocked(connection, &user.id)? {
-        return Err(AppError::new(ErrorCode::SignInBlocked));
+    Ok(record.filter(|_| verified))
+}
+
+/// Whether the password is that of a user whose claim to `username` is held.
+fn claims_with_password(
+    connection: &Connection,
+    username: &str,
+    plaintext_password: &str,
+) -> Result<bool, AppError> {
+    let hashes = connection
+        .prepare(
+            "SELECT User.password FROM SignInBlock JOIN User ON User.id = SignInBlock.userId
+             WHERE SignInBlock.claimed = ?1",
+        )?
+        .query_map([username], |row| row.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    for hash in hashes {
+        if password::verify(plaintext_password, &hash)? {
+            return Ok(true);
+        }
     }
-    safe_user(user).map(Some)
+    Ok(false)
 }
 
 /// Whether a conflict about the user's access is open (spec 011, FR-048).
@@ -273,7 +346,20 @@ pub fn update(
         .map(password::hash)
         .transpose()?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
-    let Some(current_role) = user_role(&transaction, id)? else {
+    let updated = update_in(&transaction, id, changes, hashed_password)?;
+    transaction.commit()?;
+    Ok(updated)
+}
+
+/// The inner part of [`update`], in the caller's change (spec 012, research R6).
+/// A new password comes as `hashed_password`; `changes.password` is not read.
+pub fn update_in(
+    transaction: &Transaction<'_>,
+    id: &str,
+    changes: UserUpdate,
+    hashed_password: Option<String>,
+) -> Result<SafeUser, AppError> {
+    let Some(current_role) = user_role(transaction, id)? else {
         return Err(AppError::new(ErrorCode::NotFound));
     };
 
@@ -328,8 +414,7 @@ pub fn update(
         }
         return Err(AppError::from(error));
     }
-    let updated = get_by_id(&transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
-    transaction.commit()?;
+    let updated = get_by_id(transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
     Ok(updated)
 }
 
@@ -337,7 +422,14 @@ pub fn update(
 pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<SafeUser, AppError> {
     let actor = acting_user(connection, user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
-    let Some(current_role) = user_role(&transaction, id)? else {
+    let user = delete_in(&transaction, id)?;
+    transaction.commit()?;
+    Ok(user)
+}
+
+/// The inner part of [`delete`], in the caller's change (spec 012, research R6).
+pub fn delete_in(transaction: &Transaction<'_>, id: &str) -> Result<SafeUser, AppError> {
+    let Some(current_role) = user_role(transaction, id)? else {
         return Err(AppError::new(ErrorCode::NotFound));
     };
     if current_role == "admin" {
@@ -351,7 +443,7 @@ pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<SafeUs
         }
     }
 
-    let user = get_by_id(&transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    let user = get_by_id(transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
     match transaction.execute("DELETE FROM User WHERE id = ?1", [id]) {
         Ok(0) => return Err(AppError::new(ErrorCode::NotFound)),
         Ok(_) => {}
@@ -367,6 +459,5 @@ pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<SafeUs
             return Err(AppError::from(error));
         }
     }
-    transaction.commit()?;
     Ok(user)
 }

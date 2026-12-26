@@ -141,7 +141,7 @@ pub fn create(
 }
 
 /// Inserts a customer under a caller-owned transaction using the shared phone rules.
-pub(crate) fn create_in_transaction(
+pub fn create_in_transaction(
     transaction: &Transaction<'_>,
     inventory_id: &str,
     input: &CustomerInput,
@@ -177,6 +177,17 @@ pub fn update(
 ) -> Result<Customer, AppError> {
     let actor = acting_user(connection, user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let customer = update_in(&transaction, id, input)?;
+    transaction.commit()?;
+    Ok(customer)
+}
+
+/// The inner part of [`update`], in the caller's change (spec 012, research R6).
+pub fn update_in(
+    transaction: &Transaction<'_>,
+    id: &str,
+    input: &CustomerInput,
+) -> Result<Customer, AppError> {
     let existing = transaction
         .query_row(
             "SELECT inventoryId FROM Customer WHERE id = ?",
@@ -206,8 +217,7 @@ pub fn update(
         return Err(map_write_error(error));
     }
     let customer =
-        fetch_by_id(&transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
-    transaction.commit()?;
+        fetch_by_id(transaction, id)?.ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
     Ok(customer)
 }
 
@@ -233,7 +243,14 @@ fn map_write_error(error: rusqlite::Error) -> AppError {
 pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Customer, AppError> {
     let actor = acting_user(connection, user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
-    if fetch_by_id(&transaction, id)?.is_none() {
+    let deleted = delete_in(&transaction, id)?;
+    transaction.commit()?;
+    Ok(deleted)
+}
+
+/// The inner part of [`delete`], in the caller's change (spec 012, research R6).
+pub fn delete_in(transaction: &Transaction<'_>, id: &str) -> Result<Customer, AppError> {
+    if fetch_by_id(transaction, id)?.is_none() {
         return Err(AppError::new(ErrorCode::NotFound));
     }
     let has_sales: bool = transaction.query_row(
@@ -253,7 +270,6 @@ pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Custom
         )
         .map_err(map_write_error)
         .and_then(parse_customer_dates)?;
-    transaction.commit()?;
     Ok(deleted)
 }
 

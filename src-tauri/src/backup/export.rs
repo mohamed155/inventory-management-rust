@@ -21,12 +21,13 @@ fn table_names(connection: &Connection) -> Result<Vec<String>, AppError> {
 
 /// Local-only tables (spec 011, data-model.md "New tables: local only"): not backup data, so they are
 /// left out of the counts that backups, safety copies and restores compare (research R11).
-pub(crate) const LOCAL_ONLY_TABLES: [&str; 5] = [
+pub(crate) const LOCAL_ONLY_TABLES: [&str; 6] = [
     "DeviceSelf",
     "SyncState",
     "PendingOp",
     "ConflictNote",
     "SyncDiagnostic",
+    "ReviewCheck",
 ];
 
 pub fn counts(

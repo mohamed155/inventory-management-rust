@@ -229,11 +229,12 @@ describe('new history dialogs use logical sides only (T057)', () => {
     {
       id: 'm1', createdAt: new Date('2026-03-01T09:00:00.000Z'), type: 'sale' as const, change: -4,
       resultingQuantity: 6, userName: 'Ada', note: 'count', saleId: 'sale-1', purchaseId: null,
-      reference: null, beforeUpgrade: false,
+      reference: null, beforeUpgrade: false, purpose: null, conflictEntryId: null,
     },
   ];
   const payments = [
-    { id: 'p1', createdAt: new Date('2026-03-01T09:00:00.000Z'), amount: 40, kind: 'correction' as const, userName: 'Ada' },
+    { id: 'p1', createdAt: new Date('2026-03-01T09:00:00.000Z'), amount: 40, kind: 'correction' as const, userName: 'Ada',
+      purpose: null, conflictEntryId: null, removed: false },
   ];
 
   it.each(['en', 'ar'] as const)('the batch history list has no physical side classes in %s', async (lang) => {

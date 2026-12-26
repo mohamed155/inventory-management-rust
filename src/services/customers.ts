@@ -11,6 +11,7 @@ import { useInventoryStore } from '@/store/inventory.store.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 import type { Customer } from '../../generated/prisma/browser.ts';
 import type { CustomerWhereInput } from '../../generated/prisma/models/Customer.ts';
+import { afterWrite } from '@/lib/local-writes.ts';
 
 const getInventoryId = () =>
   useInventoryStore.getState().activeInventoryId ?? '';
@@ -90,13 +91,15 @@ export const createCustomer = (customer: Customer) =>
   backend
     .createCustomer(getInventoryId(), toCustomerInput(customer), currentUserId())
     .then(unwrap)
+    .then(afterWrite)
     .then(hydrateDates);
 
 export const updateCustomer = (id: string, customer: Customer) =>
   backend
     .updateCustomer(id, toCustomerInput(customer), currentUserId())
     .then(unwrap)
+    .then(afterWrite)
     .then(hydrateDates);
 
 export const deleteCustomer = (id: string) =>
-  backend.deleteCustomer(id, currentUserId()).then(unwrap).then(hydrateDates);
+  backend.deleteCustomer(id, currentUserId()).then(unwrap).then(afterWrite).then(hydrateDates);

@@ -14,6 +14,7 @@ import {
   restoreBackup,
   restoreSafetyCopy,
 } from '@/services/backup.ts';
+import { useHoldNotices } from '@/store/dialogs.store.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 
@@ -36,6 +37,17 @@ function BackupSection() {
   const [errorMessage, setErrorMessage] = useState('');
   const [busy, setBusy] = useState(false);
   const safetyCopy = useQuery({ queryKey: ['safetyCopy'], queryFn: getSafetyCopy });
+  // The export fields keep their text after a saved backup, which is then no longer unsaved.
+  const [exportSaved, setExportSaved] = useState(false);
+  // A cancelled form keeps its text but no longer shows it.
+  useHoldNotices(
+    currentUser?.role === 'admin' &&
+      Boolean(
+        (!exportSaved && (backupPassword || confirmPassword || exportAdminPassword)) ||
+          (restoreOpen && (restorePassword || restoreAdminPassword)) ||
+          (safetyAction && safetyAdminPassword),
+      ),
+  );
 
   if (currentUser?.role !== 'admin') return null;
 
@@ -77,7 +89,10 @@ function BackupSection() {
     setBusy(true);
     try {
       const result = await exportBackup(admin(exportAdminPassword), backupPassword);
-      if (result.status === 'saved') toast.success(t('backup.saved'));
+      if (result.status === 'saved') {
+        setExportSaved(true);
+        toast.success(t('backup.saved'));
+      }
     } catch (error) {
       translatedError(error);
     } finally {
@@ -143,13 +158,13 @@ function BackupSection() {
 
       <form className="grid min-w-0 grid-cols-1 gap-3 md:grid-cols-2" onSubmit={handleExport}>
         <label className={labelClass}>{t('backup.password')}
-          <input className={inputClass} type="password" autoComplete="new-password" maxLength={1024} required value={backupPassword} onChange={(event) => setBackupPassword(event.target.value)} />
+          <input className={inputClass} type="password" autoComplete="new-password" maxLength={1024} required value={backupPassword} onChange={(event) => { setBackupPassword(event.target.value); setExportSaved(false); }} />
         </label>
         <label className={labelClass}>{t('backup.confirmPassword')}
-          <input className={inputClass} type="password" autoComplete="new-password" maxLength={1024} required value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} />
+          <input className={inputClass} type="password" autoComplete="new-password" maxLength={1024} required value={confirmPassword} onChange={(event) => { setConfirmPassword(event.target.value); setExportSaved(false); }} />
         </label>
         <label className={labelClass}>{t('backup.adminPassword')}
-          <input className={inputClass} type="password" autoComplete="current-password" required value={exportAdminPassword} onChange={(event) => setExportAdminPassword(event.target.value)} />
+          <input className={inputClass} type="password" autoComplete="current-password" required value={exportAdminPassword} onChange={(event) => { setExportAdminPassword(event.target.value); setExportSaved(false); }} />
         </label>
         <button className="min-h-11 rounded-md bg-primary px-4 text-primary-foreground" type="submit" disabled={busy}>{t('backup.export')}</button>
       </form>

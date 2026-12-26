@@ -2,3 +2,5 @@
 # a checksum test compares them with the current app's files (data-model.md).
 src-tauri/migrations/** -text
 src-tauri/tests/fixtures/*.db binary
+# The frozen version 1 change log of spec 012 and its result, compared byte for byte.
+src-tauri/tests/fixtures/changes-v1* -text

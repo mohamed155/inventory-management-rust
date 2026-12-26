@@ -422,12 +422,13 @@ pub fn create(
 ) -> Result<ProductBatch, AppError> {
     let actor = acting_user(connection, &input.user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
-    let batch = create_in_transaction(&transaction, &actor, inventory_id, input)?;
+    let batch = create_in(&transaction, &actor, inventory_id, input)?;
     transaction.commit()?;
     Ok(batch)
 }
 
-fn create_in_transaction(
+/// The inner part of [`create`], in the caller's change (spec 012, research R6).
+pub fn create_in(
     transaction: &Transaction<'_>,
     actor: &Actor,
     inventory_id: &str,
@@ -553,12 +554,13 @@ pub fn update(
 ) -> Result<ProductBatch, AppError> {
     let actor = acting_user(connection, &input.user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
-    let batch = update_in_transaction(&transaction, &actor, id, input)?;
+    let batch = update_in(&transaction, &actor, id, input)?;
     transaction.commit()?;
     Ok(batch)
 }
 
-fn update_in_transaction(
+/// The inner part of [`update`], in the caller's change (spec 012, research R6).
+pub fn update_in(
     transaction: &Transaction<'_>,
     actor: &Actor,
     id: &str,
@@ -651,6 +653,17 @@ fn update_in_transaction(
 pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<ProductBatch, AppError> {
     let actor = acting_user(connection, user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let deleted = delete_in(&transaction, &actor, id)?;
+    transaction.commit()?;
+    Ok(deleted)
+}
+
+/// The inner part of [`delete`], in the caller's change (spec 012, research R6).
+pub fn delete_in(
+    transaction: &Transaction<'_>,
+    actor: &Actor,
+    id: &str,
+) -> Result<ProductBatch, AppError> {
     let exists = transaction
         .query_row("SELECT 1 FROM ProductBatch WHERE id = ?1", [id], |_| Ok(()))
         .optional()?
@@ -659,8 +672,8 @@ pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Produc
         return Err(AppError::new(ErrorCode::NotFound));
     }
     // A batch with an open negative-stock issue is removed by an admin only (FR-044), like its correction.
-    if has_open_negative_stock(&transaction, id)? {
-        require_admin(&actor)?;
+    if has_open_negative_stock(transaction, id)? {
+        require_admin(actor)?;
     }
     let in_use = transaction.query_row(
         "SELECT EXISTS(SELECT 1 FROM PurchaseItem WHERE batchId = ?1) OR EXISTS(SELECT 1 FROM SaleItem WHERE batchId = ?1)",
@@ -676,6 +689,5 @@ pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Produc
         read_batch,
     )?;
     let deleted = bridge_batch(deleted)?;
-    transaction.commit()?;
     Ok(deleted)
 }
