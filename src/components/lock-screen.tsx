@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { Button } from '@/components/ui/button.tsx';
@@ -9,6 +9,7 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog.tsx';
 import { Input } from '@/components/ui/input.tsx';
+import { Label } from '@/components/ui/label.tsx';
 import { isMobilePlatform } from '@/lib/backend.ts';
 import { BackendError } from '@/lib/backend-errors.ts';
 import { signIn, unlockSession } from '@/services/auth.ts';
@@ -25,6 +26,15 @@ export function LockScreen() {
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [unfinishedForm, setUnfinishedForm] = useState(false);
+  const usernameId = useId();
+  const passwordId = useId();
+
+  const chooseMode = (other: boolean) => {
+    setOtherUserMode(other);
+    setUsername('');
+    setPassword('');
+    setError('');
+  };
 
   // Only form dialogs carry `data-form-dialog`. Invoice, details and filter dialogs do not, so they never
   // trigger the unfinished-form message.
@@ -55,8 +65,8 @@ export function LockScreen() {
         queryClient.clear();
         useLockStore.getState().switchUser();
       }
-      setPassword('');
-      setUsername('');
+      // This component stays mounted, so the next lock must not open on the other-user form.
+      chooseMode(false);
     } catch (error) {
       const explained =
         error instanceof BackendError &&
@@ -97,32 +107,32 @@ export function LockScreen() {
         {unfinishedForm && <p>{t('lock.unfinishedForm')}</p>}
         <form onSubmit={(event) => void submit(event)} className="mx-auto flex w-full max-w-sm flex-col gap-4">
           {otherUserMode && (
-            <Input
-              aria-label={t('Username')}
-              autoComplete="username"
-              value={username}
-              onChange={(event) => setUsername(event.target.value)}
-            />
+            <div className="flex flex-col gap-2">
+              <Label htmlFor={usernameId}>{t('Username')}</Label>
+              <Input
+                id={usernameId}
+                autoComplete="username"
+                value={username}
+                onChange={(event) => setUsername(event.target.value)}
+              />
+            </div>
           )}
-          <Input
-            aria-label={t('lock.password')}
-            autoComplete="current-password"
-            autoFocus
-            type="password"
-            value={password}
-            onChange={(event) => setPassword(event.target.value)}
-          />
+          <div className="flex flex-col gap-2">
+            <Label htmlFor={passwordId}>{t('lock.password')}</Label>
+            <Input
+              id={passwordId}
+              autoComplete="current-password"
+              autoFocus
+              type="password"
+              value={password}
+              onChange={(event) => setPassword(event.target.value)}
+            />
+          </div>
           {error && <p role="alert" className="text-destructive">{error}</p>}
           <Button type="submit">{t('lock.unlock')}</Button>
-          {!otherUserMode && (
-            <Button
-              type="button"
-              variant="outline"
-              onClick={() => { setOtherUserMode(true); setError(''); }}
-            >
-              {t('lock.otherUser')}
-            </Button>
-          )}
+          <Button type="button" variant="outline" onClick={() => chooseMode(!otherUserMode)}>
+            {otherUserMode ? t('lock.back') : t('lock.otherUser')}
+          </Button>
         </form>
       </DialogContent>
     </Dialog>

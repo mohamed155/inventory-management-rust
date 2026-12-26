@@ -165,4 +165,52 @@ describe('LockScreen', () => {
     await waitFor(() => expect(lockDialog.textContent).toContain('Someone else uses this username.'));
     expect(useLockStore.getState().locked).toBe(true);
   });
+
+  const dialog = async () => {
+    await waitFor(() => expect(document.querySelector('#lock-screen-dialog')).toBeTruthy());
+    return document.querySelector('#lock-screen-dialog') as HTMLElement;
+  };
+  const press = (within: HTMLElement, text: string) =>
+    fireEvent.click(
+      Array.from(within.querySelectorAll('button')).find((button) => button.textContent === text) as HTMLButtonElement,
+    );
+  const visibleLabels = (within: HTMLElement) =>
+    Array.from(within.querySelectorAll('input')).map((input) => input.labels?.[0]?.textContent);
+
+  it('shows a visible label above every input in both modes', async () => {
+    renderLock();
+    const lockDialog = await dialog();
+    expect(visibleLabels(lockDialog)).toEqual(['Password']);
+    press(lockDialog, 'Sign in as someone else');
+    expect(visibleLabels(lockDialog)).toEqual(['Username', 'Password']);
+  });
+
+  it('goes back to the signed-in user and forgets what was typed', async () => {
+    auth.signIn.mockResolvedValue(null);
+    renderLock();
+    const lockDialog = await dialog();
+    press(lockDialog, 'Sign in as someone else');
+    fireEvent.change(lockDialog.querySelector('input[autocomplete="username"]') as HTMLInputElement, { target: { value: 'omar' } });
+    await submitPassword('secret123');
+    await waitFor(() => expect(lockDialog.textContent).toContain('The password is incorrect.'));
+    press(lockDialog, 'Back');
+    expect(lockDialog.textContent).toContain('Sara Ali');
+    expect(lockDialog.textContent).not.toContain('The password is incorrect.');
+    expect(lockDialog.querySelector('input[autocomplete="username"]')).toBeNull();
+    expect((lockDialog.querySelector('input[type="password"]') as HTMLInputElement).value).toBe('');
+  });
+
+  it('opens on the signed-in user at the next lock after someone else signed in', async () => {
+    auth.signIn.mockResolvedValue(otherUser);
+    renderLock();
+    const lockDialog = await dialog();
+    press(lockDialog, 'Sign in as someone else');
+    fireEvent.change(lockDialog.querySelector('input[autocomplete="username"]') as HTMLInputElement, { target: { value: 'omar' } });
+    await submitPassword('secret123');
+    await waitFor(() => expect(useLockStore.getState().locked).toBe(false));
+    useLockStore.setState({ locked: true });
+    const next = await dialog();
+    expect(next.textContent).toContain('Omar Ali');
+    expect(next.querySelector('input[autocomplete="username"]')).toBeNull();
+  });
 });

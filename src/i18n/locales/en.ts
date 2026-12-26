@@ -29,6 +29,7 @@ export default {
   'lock.wrongPassword': 'The password is incorrect.',
   'lock.password': 'Password',
   'lock.unlock': 'Unlock',
+  'lock.back': 'Back',
   'settings.lockTime': 'Lock after',
   'settings.lockTimeMinutes': '{{count}} minutes',
   'menu.open': 'Menu',
