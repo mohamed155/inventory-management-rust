@@ -100,8 +100,8 @@ fn database_before_change_log(before_010: &str, after_010: &str) -> PathBuf {
     connection.execute_batch(after_010).expect("seed after 010");
     assert_eq!(
         migrate::pending(&connection).expect("pending"),
-        vec![CHANGE_LOG_MIGRATION],
-        "only the change-log migration is left"
+        vec![CHANGE_LOG_MIGRATION, "20261224000000_resolve_conflicts"],
+        "only the change-log migration and the ones after it are left"
     );
     path
 }

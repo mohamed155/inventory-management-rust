@@ -176,7 +176,13 @@ fn only_database_internal_and_busy_errors_are_reported() {
             | ErrorCode::SetTooLarge
             | ErrorCode::SetMalformed
             | ErrorCode::InvalidRole
-            | ErrorCode::PriceBelowZero => false,
+            | ErrorCode::PriceBelowZero
+            | ErrorCode::ConflictChanged
+            | ErrorCode::ConflictClosed
+            | ErrorCode::ResolutionNotAllowed
+            | ErrorCode::ChoiceNotAvailable
+            | ErrorCode::ChoiceIncomplete
+            | ErrorCode::UsernameHeld => false,
         }
     }
 
@@ -222,6 +228,12 @@ fn only_database_internal_and_busy_errors_are_reported() {
         ErrorCode::SetMalformed,
         ErrorCode::InvalidRole,
         ErrorCode::PriceBelowZero,
+        ErrorCode::ConflictChanged,
+        ErrorCode::ConflictClosed,
+        ErrorCode::ResolutionNotAllowed,
+        ErrorCode::ChoiceNotAvailable,
+        ErrorCode::ChoiceIncomplete,
+        ErrorCode::UsernameHeld,
         ErrorCode::Internal,
     ] {
         assert_eq!(code.is_reported(), expected_reported(code), "{code:?}");
@@ -396,7 +408,7 @@ fn sync_keeps_business_data_out_of_diagnostics_logs_and_reports() {
         change["body"] = json!({"ops": [{"op": NAME, "phone": PHONE, "amount": PRICE}]});
     });
     let newer = forged(&line, |change| {
-        change["v"] = json!(2);
+        change["v"] = json!(3);
         change["body"] = json!({ "name": NAME });
     });
     let waiting = forged(&line, |change| {

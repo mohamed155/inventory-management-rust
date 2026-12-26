@@ -1,4 +1,5 @@
 import { useTranslation } from 'react-i18next';
+import DecisionLink from '@/components/dialogs/decision-link.tsx';
 import { useCurrency } from '@/hooks/use-currency.ts';
 import {
   Dialog,
@@ -47,7 +48,9 @@ function PaymentHistoryDialog({ open, payments, onClose }: PaymentHistoryDialogP
                 <span className="font-medium tabular-nums">{payment.amount}</span>
                 <span>{t(currency)}</span>
                 <span>{payment.userName ?? t('Unknown user')}</span>
-                <span className="text-muted-foreground">{paymentKindLabel(t, payment.kind)}</span>
+                <span className="text-muted-foreground">{paymentKindLabel(t, payment.kind, payment.purpose)}</span>
+                {payment.removed && <span className="font-medium text-destructive">{t('Removed')}</span>}
+                {payment.conflictEntryId && <DecisionLink entryId={payment.conflictEntryId} />}
               </li>
             ))}
           </ul>

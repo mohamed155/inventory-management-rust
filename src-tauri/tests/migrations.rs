@@ -13,12 +13,13 @@ use sha2::{Digest, Sha256};
 
 /// Migrations written for this app (spec 010 and later), not copied from the Electron app. Only
 /// these may create triggers (research R8); the copied Electron migrations keep both rules.
-const TAURI_ONLY_MIGRATIONS: [&str; 2] = [
+const TAURI_ONLY_MIGRATIONS: [&str; 3] = [
     "20261221000000_stock_payment_history",
     "20261222000000_change_log",
+    "20261224000000_resolve_conflicts",
 ];
 
-const EXPECTED_NAMES: [&str; 16] = [
+const EXPECTED_NAMES: [&str; 17] = [
     "20251113111102_init",
     "20251121175922_structure",
     "20251129221238_product_batch",
@@ -35,6 +36,7 @@ const EXPECTED_NAMES: [&str; 16] = [
     "20260812000000_optional_unique_phone",
     "20261221000000_stock_payment_history",
     "20261222000000_change_log",
+    "20261224000000_resolve_conflicts",
 ];
 
 #[test]
@@ -172,7 +174,7 @@ fn fresh_database_migrates_once_and_preserves_unknown_records() {
             row.get(0)
         })
         .expect("migration count");
-    assert_eq!(count, 17);
+    assert_eq!(count, 18);
     let before = common::dump(&path).expect("dump after first run");
     assert!(pending(&connection).expect("pending migrations").is_empty());
     apply_pending(&connection).expect("repeat migration run");
@@ -188,6 +190,77 @@ fn fresh_database_migrates_once_and_preserves_unknown_records() {
         .expect("unknown migration retained");
     assert_eq!(unknown, 1);
     let _ = fs::remove_dir_all(directory);
+}
+
+/// Spec 012 data-model.md: the columns and tables of the conflict popup. `name:1` is `NOT NULL`.
+#[test]
+fn resolve_conflicts_adds_its_columns_and_tables() {
+    let connection = Connection::open_in_memory().expect("database");
+    ensure_bookkeeping(&connection).expect("bookkeeping table");
+    apply_pending(&connection).expect("apply migrations");
+    let columns = |table: &str| -> Vec<String> {
+        connection
+            .prepare("SELECT name, \"notnull\" FROM pragma_table_info(?1) ORDER BY cid")
+            .expect("columns")
+            .query_map([table], |row| {
+                let name: String = row.get(0)?;
+                Ok(match row.get::<_, bool>(1)? {
+                    true => format!("{name}:1"),
+                    false => name,
+                })
+            })
+            .expect("read columns")
+            .collect::<rusqlite::Result<_>>()
+            .expect("column names")
+    };
+    for (table, added) in [
+        ("StockMovement", "conflictId purpose"),
+        ("Payment", "conflictId purpose removesId"),
+        (
+            "Conflict",
+            "recordType:1 inventoryId fork:1 originalId originalType originalField sinceMs:1",
+        ),
+        ("SignInBlock", "claimed"),
+        (
+            "ConflictNote",
+            "type field recordType recordId inventoryId label inventoryName reason",
+        ),
+    ] {
+        let found = columns(table).join(" ");
+        assert!(found.ends_with(&format!(" {added}")), "{table}: {found}");
+    }
+    assert_eq!(
+        columns("Decision").join(" "),
+        "device:1 seq:1 conflictId:1 round:1 decisionKey type field recordType recordId \
+         inventoryId choice:1 state:1"
+    );
+    assert_eq!(
+        columns("ReviewCheck").join(" "),
+        "device:1 seq:1 basis:1 stillExists:1"
+    );
+    let indexed: i64 = connection
+        .query_row(
+            "SELECT COUNT(*) FROM pragma_index_list('Decision') l
+             JOIN pragma_index_info(l.name) i WHERE i.name = 'conflictId'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("index");
+    assert_eq!(indexed, 1);
+    for refused in [
+        "INSERT INTO StockMovement (id, batchId, change, type, createdAt, purpose)
+         VALUES ('m', 'b', 1, 'stock_correction', 'now', 'lost')",
+        "INSERT INTO Payment (id, saleId, amountCents, kind, createdAt, purpose)
+         VALUES ('p', 's', 1, 'correction', 'now', 'lost')",
+        "INSERT INTO ConflictNote (conflictId, note, createdAt, reason)
+         VALUES ('c', 'n', 'now', 'lost')",
+        "INSERT INTO Decision (device, seq, conflictId, round, choice, state)
+         VALUES (1, 1, 'c', 1, 'keep', 'lost')",
+        "INSERT INTO ReviewCheck (device, seq, basis, stillExists) VALUES (1, 1, 'h', 2)",
+    ] {
+        let error = connection.execute(refused, []).expect_err(refused);
+        assert!(error.to_string().contains("CHECK"), "{refused}: {error}");
+    }
 }
 
 #[test]
@@ -338,6 +411,6 @@ fn startup_migrations_succeed_when_fault_injection_feature_is_enabled() {
             row.get(0)
         })
         .expect("read migration count");
-    assert_eq!(count, 16);
+    assert_eq!(count, 17);
     let _ = fs::remove_dir_all(directory);
 }

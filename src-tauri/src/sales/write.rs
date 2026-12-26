@@ -6,9 +6,11 @@ use crate::contacts::{classify_constraint, ConstraintKind};
 use crate::customers::{self, CustomerInput};
 use crate::error::{AppError, ErrorCode};
 use crate::ledger::issues::close_paid_out_of_range_issue;
-use crate::ledger::movements::{record_movement, MovementLink};
+use crate::ledger::movements::{record_movement, record_movement_on, MovementLink};
 use crate::ledger::payments::{record_payment, to_cents, PaymentTarget};
-use crate::ledger::{acting_user, require_admin, Actor, MovementType, PaymentKind};
+use crate::ledger::{
+    acting_user, require_admin, Actor, MovementType, OnProblem, PaymentKind, Problem,
+};
 use crate::sync::transaction::LoggedTransaction;
 use crate::time;
 
@@ -153,6 +155,32 @@ fn require_prices(
     Ok(())
 }
 
+/// [`check_paid`] for an edit: with [`OnProblem::Report`], a paid amount above the total is returned
+/// as a problem and not refused.
+fn extra_money(
+    sale_id: &str,
+    paid_cents: i64,
+    total: f64,
+    on: OnProblem,
+) -> Result<Option<Problem>, AppError> {
+    match check_paid(paid_cents, total) {
+        Ok(()) => Ok(None),
+        // No change of the payments settles a total below 0, so that stays refused (FR-025).
+        Err(error)
+            if error.code == ErrorCode::PaidExceedsTotal
+                && on == OnProblem::Report
+                && total >= -MONEY_TOLERANCE =>
+        {
+            Ok(Some(Problem::ExtraMoney {
+                record_type: "Sale",
+                record_id: sale_id.to_owned(),
+                cents: paid_cents - (total * 100.0).round() as i64,
+            }))
+        }
+        Err(error) => Err(error),
+    }
+}
+
 /// The current and the requested paid amount in cents for an edit. A requested amount within
 /// 0.005 of the stored paid amount counts as unchanged (research R7).
 fn edited_paid_cents(
@@ -171,7 +199,6 @@ fn edited_paid_cents(
     } else {
         to_cents(input.paid_amount)?
     };
-    check_paid(requested, total_of(input))?;
     Ok((current, requested))
 }
 
@@ -182,12 +209,13 @@ pub fn create(
 ) -> Result<Sale, AppError> {
     let actor = acting_user(connection, &input.user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
-    let sale = create_in_transaction(&transaction, &actor, inventory_id, input)?;
+    let sale = create_in(&transaction, &actor, inventory_id, input)?;
     transaction.commit()?;
     Ok(sale)
 }
 
-fn create_in_transaction(
+/// The inner part of [`create`], in the caller's change (spec 012, research R6).
+pub fn create_in(
     transaction: &Transaction<'_>,
     actor: &Actor,
     inventory_id: &str,
@@ -276,9 +304,15 @@ fn create_in_transaction(
         if !belongs_to_inventory {
             return Err(AppError::new(ErrorCode::ProductNotInInventory));
         }
-        allocate_line(transaction, &sale_id, &line.id, line)?;
+        allocate_line(transaction, &sale_id, &line.id, line, OnProblem::Refuse)?;
     }
-    record_batch_changes(transaction, actor, &sale_id, MovementType::Sale)?;
+    record_batch_changes(
+        transaction,
+        actor,
+        &sale_id,
+        MovementType::Sale,
+        OnProblem::Refuse,
+    )?;
 
     sale_by_id(transaction, &sale_id)
 }
@@ -306,7 +340,8 @@ fn record_batch_changes(
     actor: &Actor,
     sale_id: &str,
     kind: MovementType,
-) -> Result<(), AppError> {
+    on: OnProblem,
+) -> Result<Vec<Problem>, AppError> {
     let new_totals = transaction
         .prepare("SELECT batchId, SUM(quantity) FROM SaleItem WHERE saleId = ?1 GROUP BY batchId ORDER BY MIN(rowid)")?
         .query_map([sale_id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
@@ -318,42 +353,52 @@ fn record_batch_changes(
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
 
-    let link = MovementLink::Sale(sale_id);
-    for (batch_id, new_total) in &new_totals {
-        let old_total = held
-            .iter()
-            .find(|(held_batch, _)| held_batch == batch_id)
-            .map_or(0, |(_, quantity)| *quantity);
-        record_movement(
-            transaction,
-            actor,
-            batch_id,
-            old_total - *new_total,
-            kind,
-            None,
-            link,
-        )?;
-    }
+    let mut changes: Vec<(&str, i64)> = new_totals
+        .iter()
+        .map(|(batch_id, new_total)| {
+            let old_total = held
+                .iter()
+                .find(|(held_batch, _)| held_batch == batch_id)
+                .map_or(0, |(_, quantity)| *quantity);
+            (batch_id.as_str(), old_total - *new_total)
+        })
+        .collect();
     for (batch_id, old_total) in &held {
         if !new_totals
             .iter()
             .any(|(new_batch, _)| new_batch == batch_id)
         {
-            record_movement(transaction, actor, batch_id, *old_total, kind, None, link)?;
+            changes.push((batch_id, *old_total));
+        }
+    }
+
+    let link = MovementLink::Sale(sale_id);
+    let mut problems = Vec::new();
+    for (batch_id, change) in changes {
+        let units = record_movement_on(transaction, actor, batch_id, change, kind, link, on)?;
+        if units > 0 {
+            problems.push(Problem::MissingUnits {
+                batch_id: batch_id.to_owned(),
+                units,
+            });
         }
     }
     transaction.execute_batch("DROP TABLE temp._sale_edit_held")?;
-    Ok(())
+    Ok(problems)
 }
 
 /// Takes `line.quantity` from the product's batches in FIFO order by expiry. A batch offers its
 /// stock, plus what this sale held in it before an edit, minus what this sale has already taken from
 /// it on earlier lines. Only `SaleItem` rows are written here; the stock moves through the ledger.
+///
+/// With [`OnProblem::Report`], what no batch offers goes to one batch all the same: the last one that
+/// the sale held, else the last of the product. The ledger then reports it as missing there.
 fn allocate_line(
     transaction: &Transaction<'_>,
     sale_id: &str,
     product_id: &str,
     line: &SaleLineInput,
+    on: OnProblem,
 ) -> Result<(), AppError> {
     if line.quantity <= 0 {
         return Ok(());
@@ -361,45 +406,92 @@ fn allocate_line(
 
     let batches = transaction
         .prepare(
-            "SELECT id, available FROM (SELECT b.id AS id, b.expirationDate AS expirationDate, b.productionDate AS productionDate, b.createdAt AS createdAt, b.quantity + COALESCE(h.quantity, 0) - COALESCE((SELECT SUM(i.quantity) FROM SaleItem i WHERE i.saleId = ?2 AND i.batchId = b.id), 0) AS available FROM ProductBatch b LEFT JOIN temp._sale_edit_held h ON h.batchId = b.id WHERE b.productId = ?1) WHERE available > 0 ORDER BY CASE WHEN expirationDate IS NULL THEN 1 ELSE 0 END, expirationDate ASC, CASE WHEN productionDate IS NULL THEN 1 ELSE 0 END, productionDate ASC, createdAt ASC",
+            "SELECT b.id, b.quantity + COALESCE(h.quantity, 0) - COALESCE((SELECT SUM(i.quantity) FROM SaleItem i WHERE i.saleId = ?2 AND i.batchId = b.id), 0), h.batchId IS NOT NULL FROM ProductBatch b LEFT JOIN temp._sale_edit_held h ON h.batchId = b.id WHERE b.productId = ?1 ORDER BY CASE WHEN b.expirationDate IS NULL THEN 1 ELSE 0 END, b.expirationDate ASC, CASE WHEN b.productionDate IS NULL THEN 1 ELSE 0 END, b.productionDate ASC, b.createdAt ASC",
         )?
         .query_map(params![product_id, sale_id], |row| {
-            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, i64>(1)?,
+                row.get::<_, bool>(2)?,
+            ))
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
-    let available = batches.iter().try_fold(0_i64, |sum, (_, quantity)| {
-        sum.checked_add(*quantity)
-            .ok_or_else(|| AppError::internal("product batch quantity sum overflow"))
-    })?;
-    if available < i64::from(line.quantity) {
-        return Err(AppError::with_detail(
+    let available = batches
+        .iter()
+        .filter(|(_, quantity, _)| *quantity > 0)
+        .try_fold(0_i64, |sum, (_, quantity, _)| {
+            sum.checked_add(*quantity)
+                .ok_or_else(|| AppError::internal("product batch quantity sum overflow"))
+        })?;
+    let refused = || {
+        AppError::with_detail(
             ErrorCode::InsufficientStock,
             format!("{product_id}:{available}"),
-        ));
+        )
+    };
+    if available < i64::from(line.quantity) && on == OnProblem::Refuse {
+        return Err(refused());
     }
 
     let mut remaining = i64::from(line.quantity);
-    for (batch_id, batch_available) in batches {
-        if remaining == 0 {
-            break;
+    let mut allocations: Vec<(&str, i64)> = Vec::new();
+    for (batch_id, batch_available, _) in &batches {
+        let allocated = remaining.min(*batch_available);
+        if allocated > 0 {
+            allocations.push((batch_id, allocated));
+            remaining -= allocated;
         }
-        let allocated = remaining.min(batch_available);
-        let allocated_i32 = i32::try_from(allocated).map_err(|_| {
+    }
+    if remaining > 0 {
+        let (short, ..) = batches
+            .iter()
+            .rev()
+            .find(|(_, _, held)| *held)
+            .or_else(|| batches.last())
+            .ok_or_else(refused)?;
+        match allocations
+            .iter_mut()
+            .find(|(batch_id, _)| batch_id == short)
+        {
+            Some((_, allocated)) => *allocated += remaining,
+            None => allocations.push((short, remaining)),
+        }
+    }
+    for (batch_id, allocated) in allocations {
+        let allocated = i32::try_from(allocated).map_err(|_| {
             AppError::internal("allocated sale quantity exceeds the supported range")
         })?;
-        transaction.execute(
-            "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-            params![
-                Uuid::new_v4().to_string(),
-                sale_id,
-                product_id,
-                batch_id,
-                allocated_i32,
-                line.unit_price
-            ],
+        insert_line(
+            transaction,
+            sale_id,
+            product_id,
+            batch_id,
+            allocated,
+            line.unit_price,
         )?;
-        remaining -= allocated;
     }
+    Ok(())
+}
+
+fn insert_line(
+    transaction: &Transaction<'_>,
+    sale_id: &str,
+    product_id: &str,
+    batch_id: &str,
+    quantity: i32,
+    unit_price: f64,
+) -> Result<(), AppError> {
+    transaction.execute(
+        "INSERT INTO SaleItem (id, saleId, productId, batchId, quantity, unitPrice) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            Uuid::new_v4().to_string(),
+            sale_id,
+            product_id,
+            batch_id,
+            quantity,
+            unit_price
+        ],
+    )?;
     Ok(())
 }
 
@@ -413,10 +505,34 @@ pub fn update_with_items(
     require_sale_in_inventory(connection, inventory_id, id)?;
     let actor = acting_user(connection, &input.user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
-    require_sale_in_inventory(&transaction, inventory_id, id)?;
-    require_admin_when_flagged(&transaction, &actor, id)?;
-    require_prices(&transaction, id, &input.products)?;
-    let (current_cents, requested_cents) = edited_paid_cents(&transaction, id, input)?;
+    let (updated, _) = update_with_items_in(
+        &transaction,
+        &actor,
+        inventory_id,
+        id,
+        input,
+        OnProblem::Refuse,
+    )?;
+    transaction.commit()?;
+    Ok(updated)
+}
+
+/// The inner part of [`update_with_items`], in the caller's change (spec 012, research R6).
+/// With [`OnProblem::Report`], units that no batch holds and money above the new total are saved as
+/// far as they can be and returned as problems (FR-026).
+pub fn update_with_items_in(
+    transaction: &Transaction<'_>,
+    actor: &Actor,
+    inventory_id: &str,
+    id: &str,
+    input: &SaleInput,
+    on: OnProblem,
+) -> Result<(Sale, Vec<Problem>), AppError> {
+    require_sale_in_inventory(transaction, inventory_id, id)?;
+    require_admin_when_flagged(transaction, actor, id)?;
+    require_prices(transaction, id, &input.products)?;
+    let (current_cents, requested_cents) = edited_paid_cents(transaction, id, input)?;
+    let extra = extra_money(id, requested_cents, total_of(input), on)?;
 
     let customer_id = match input
         .customer_id
@@ -439,7 +555,7 @@ pub fn update_with_items(
         }
         None => {
             customers::repo::create_in_transaction(
-                &transaction,
+                transaction,
                 inventory_id,
                 &CustomerInput {
                     firstname: input.customer_firstname.clone().unwrap_or_default(),
@@ -454,8 +570,8 @@ pub fn update_with_items(
 
     // The old totals are copied first (research R2). Stock is not touched here: the movements written
     // at the end carry the net change per batch.
-    start_held_totals(&transaction, id)?;
-    replace_lines(&transaction, inventory_id, id, &input.products)?;
+    start_held_totals(transaction, id)?;
+    replace_lines(transaction, inventory_id, id, &input.products, on)?;
 
     let date = storage_date(&input.date)?;
     let pay_due_date = storage_date(&input.pay_due_date)?;
@@ -467,19 +583,128 @@ pub fn update_with_items(
     let correction = requested_cents - current_cents;
     if correction != 0 {
         record_payment(
-            &transaction,
-            &actor,
+            transaction,
+            actor,
             PaymentTarget::Sale(id),
             correction,
             PaymentKind::Correction,
         )?;
     }
-    record_batch_changes(&transaction, &actor, id, MovementType::SaleEdited)?;
-    // The paid amount was checked against the new total above, so a flagged paid amount is fixed.
-    close_paid_out_of_range_issue(&transaction, &actor, PaymentTarget::Sale(id))?;
-    let updated = sale_by_id(&transaction, id)?;
-    transaction.commit()?;
-    Ok(updated)
+    let problems = record_batch_changes(transaction, actor, id, MovementType::SaleEdited, on)?;
+    finish_edit(transaction, actor, id, problems, extra)
+}
+
+/// Adds the money problem after the stock ones. A paid amount within the new total also fixes a
+/// flagged one.
+fn finish_edit(
+    transaction: &Transaction<'_>,
+    actor: &Actor,
+    sale_id: &str,
+    mut problems: Vec<Problem>,
+    extra: Option<Problem>,
+) -> Result<(Sale, Vec<Problem>), AppError> {
+    match extra {
+        Some(extra) => problems.push(extra),
+        None => {
+            close_paid_out_of_range_issue(transaction, actor, PaymentTarget::Sale(sale_id))?;
+        }
+    }
+    Ok((sale_by_id(transaction, sale_id)?, problems))
+}
+
+/// Stores `lines` exactly, without choosing batches: what reducing a sale or taking its units from
+/// another batch needs (research R4). The discount and the payments stay.
+pub fn replace_exact_lines_in(
+    transaction: &Transaction<'_>,
+    actor: &Actor,
+    id: &str,
+    lines: &[ExactLine],
+    on: OnProblem,
+) -> Result<(Sale, Vec<Problem>), AppError> {
+    let (inventory_id, discount): (String, f64) = transaction
+        .query_row(
+            "SELECT inventoryId, discount FROM Sale WHERE id=?1",
+            [id],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()?
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
+    require_admin_when_flagged(transaction, actor, id)?;
+    let priced: Vec<SaleLineInput> = lines
+        .iter()
+        .map(|line| SaleLineInput {
+            id: line.product_id.clone(),
+            quantity: line.quantity,
+            unit_price: line.unit_price,
+        })
+        .collect();
+    require_prices(transaction, id, &priced)?;
+
+    start_held_totals(transaction, id)?;
+    let kept: Vec<&ExactLine> = lines.iter().filter(|line| line.quantity > 0).collect();
+    let wanted: Vec<StoredLine> = kept
+        .iter()
+        .map(|line| {
+            (
+                line.product_id.clone(),
+                line.batch_id.clone(),
+                i64::from(line.quantity),
+                line.unit_price,
+            )
+        })
+        .collect();
+    let changed = stored_lines(transaction, id)? != wanted;
+    if changed {
+        transaction.execute("DELETE FROM SaleItem WHERE saleId=?1", [id])?;
+        for line in &kept {
+            require_batch(transaction, &inventory_id, line)?;
+            insert_line(
+                transaction,
+                id,
+                &line.product_id,
+                &line.batch_id,
+                line.quantity,
+                line.unit_price,
+            )?;
+        }
+    }
+    let problems = record_batch_changes(transaction, actor, id, MovementType::SaleEdited, on)?;
+    if changed {
+        transaction.execute(
+            "UPDATE Sale SET updatedAt=?1 WHERE id=?2",
+            params![time::current_db_time(), id],
+        )?;
+    }
+    let gross: f64 = kept
+        .iter()
+        .map(|line| f64::from(line.quantity) * line.unit_price)
+        .sum();
+    let extra = extra_money(id, paid_cents(transaction, id)?, gross - discount, on)?;
+    finish_edit(transaction, actor, id, problems, extra)
+}
+
+/// The line's product must be of the sale's inventory, and its batch of that product.
+fn require_batch(
+    transaction: &Transaction<'_>,
+    inventory_id: &str,
+    line: &ExactLine,
+) -> Result<(), AppError> {
+    let belongs: bool = transaction.query_row(
+        "SELECT EXISTS(SELECT 1 FROM Product WHERE id=?1 AND inventoryId=?2)",
+        params![line.product_id, inventory_id],
+        |row| row.get(0),
+    )?;
+    if !belongs {
+        return Err(AppError::new(ErrorCode::ProductNotInInventory));
+    }
+    transaction
+        .query_row(
+            "SELECT 1 FROM ProductBatch WHERE id=?1 AND productId=?2",
+            params![line.batch_id, line.product_id],
+            |_| Ok(()),
+        )
+        .optional()?
+        .ok_or_else(|| AppError::new(ErrorCode::NotFound))
 }
 
 fn require_sale_in_inventory(
@@ -495,6 +720,15 @@ fn require_sale_in_inventory(
         )
         .optional()?
         .ok_or_else(|| AppError::new(ErrorCode::SaleNotInInventory))
+}
+
+/// One line as it is to be stored: this many units from this batch.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExactLine {
+    pub product_id: String,
+    pub batch_id: String,
+    pub quantity: i32,
+    pub unit_price: f64,
 }
 
 /// A sale line without its id: product, batch, quantity and unit price.
@@ -517,6 +751,7 @@ fn replace_lines(
     inventory_id: &str,
     sale_id: &str,
     lines: &[SaleLineInput],
+    on: OnProblem,
 ) -> Result<(), AppError> {
     let old_lines = stored_lines(transaction, sale_id)?;
     // An error leaves the savepoint open; the whole transaction is then rolled back.
@@ -535,7 +770,7 @@ fn replace_lines(
         if !belongs_to_inventory {
             return Err(AppError::new(ErrorCode::ProductNotInInventory));
         }
-        allocate_line(transaction, sale_id, &line.id, line)?;
+        allocate_line(transaction, sale_id, &line.id, line, on)?;
     }
 
     if stored_lines(transaction, sale_id)? == old_lines {
@@ -554,6 +789,18 @@ pub fn update_payment(
 ) -> Result<Sale, AppError> {
     let actor = acting_user(connection, &input.user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let updated = update_payment_in(&transaction, &actor, id, input)?;
+    transaction.commit()?;
+    Ok(updated)
+}
+
+/// The inner part of [`update_payment`], in the caller's change (spec 012, research R6).
+pub fn update_payment_in(
+    transaction: &Transaction<'_>,
+    actor: &Actor,
+    id: &str,
+    input: &SalePaymentInput,
+) -> Result<Sale, AppError> {
     let (gross, discount): (f64, f64) = transaction
         .query_row(
             "SELECT COALESCE((SELECT SUM(i.unitPrice * i.quantity) FROM SaleItem i WHERE i.saleId = s.id), 0), s.discount FROM Sale s WHERE s.id=?1",
@@ -562,16 +809,16 @@ pub fn update_payment(
         )
         .optional()?
         .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
-    require_admin_when_flagged(&transaction, &actor, id)?;
+    require_admin_when_flagged(transaction, actor, id)?;
 
     let cents = to_cents(input.amount)?;
-    let remaining = gross - discount - cents_to_units(paid_cents(&transaction, id)?);
+    let remaining = gross - discount - cents_to_units(paid_cents(transaction, id)?);
     if cents <= 0 || cents_to_units(cents) > remaining + MONEY_TOLERANCE {
         return Err(AppError::new(ErrorCode::InvalidPaymentAmount));
     }
     record_payment(
-        &transaction,
-        &actor,
+        transaction,
+        actor,
         PaymentTarget::Sale(id),
         cents,
         PaymentKind::Payment,
@@ -582,9 +829,7 @@ pub fn update_payment(
         "UPDATE Sale SET payDueDate=?1, updatedAt=?2 WHERE id=?3",
         params![pay_due_date, time::current_db_time(), id],
     )?;
-    let updated = sale_by_id(&transaction, id)?;
-    transaction.commit()?;
-    Ok(updated)
+    sale_by_id(transaction, id)
 }
 
 /// Deletes a sale. Its stock returns through `sale_deleted` movements (FR-031). The movements keep
@@ -592,19 +837,31 @@ pub fn update_payment(
 pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Sale, AppError> {
     let actor = acting_user(connection, user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
+    let deleted = delete_rows(&transaction, &actor, id)?;
+    transaction.commit()?;
+    bridge_sale(deleted)
+}
+
+/// The inner part of [`delete`], in the caller's change (spec 012, research R6).
+pub fn delete_in(transaction: &Transaction<'_>, actor: &Actor, id: &str) -> Result<Sale, AppError> {
+    bridge_sale(delete_rows(transaction, actor, id)?)
+}
+
+/// Deletes the sale and returns its row as stored.
+fn delete_rows(transaction: &Transaction<'_>, actor: &Actor, id: &str) -> Result<Sale, AppError> {
     transaction
         .query_row("SELECT 1 FROM Sale WHERE id=?1", [id], |_| Ok(()))
         .optional()?
         .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
-    require_admin_when_flagged(&transaction, &actor, id)?;
+    require_admin_when_flagged(transaction, actor, id)?;
     let batch_totals = transaction.prepare(
         "SELECT batchId, SUM(quantity) FROM SaleItem WHERE saleId=?1 GROUP BY batchId ORDER BY MIN(rowid)",
     )?.query_map([id], |row| Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?)))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     for (batch_id, quantity) in batch_totals {
         record_movement(
-            &transaction,
-            &actor,
+            transaction,
+            actor,
             &batch_id,
             quantity,
             MovementType::SaleDeleted,
@@ -616,6 +873,5 @@ pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Sale, 
         "DELETE FROM Sale WHERE id=?1 RETURNING id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt",
         [id], read_sale,
     )?;
-    transaction.commit()?;
-    bridge_sale(deleted)
+    Ok(deleted)
 }

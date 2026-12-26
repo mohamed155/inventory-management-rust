@@ -11,6 +11,8 @@ import { Activity, useCallback, useEffect, useMemo, useRef, useState } from 'rea
 import { useTranslation } from 'react-i18next';
 import { useLocation } from 'react-router';
 import { toast } from 'sonner';
+import { ReviewMark } from '@/components/conflicts/review-mark.tsx';
+import { useLinkedRecord } from '@/hooks/use-linked-record.ts';
 import { useCurrency } from '@/hooks/use-currency.ts';
 import DataTable from '@/components/data-table.tsx';
 import InvoiceDialog from '@/components/dialogs/invoice-dialog.tsx';
@@ -32,6 +34,7 @@ import {
   getAllSalesPaginated,
   updateSale,
   updateSaleWithItems,
+  findSale,
 } from '@/services/sales.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 import { isPhoneConflictError } from '@/util/phone.ts';
@@ -197,6 +200,11 @@ function Sales() {
     [editMode, openEditDialog, openUpdatePaymentDialog],
   );
 
+  useLinkedRecord(['Sale'], async ({ id }) => {
+    const sale = await findSale(id);
+    if (sale) handleEditAction(sale);
+  });
+
   const columns = useMemo<ColumnDef<SalesListResult>[]>(
     () => [
       {
@@ -249,6 +257,7 @@ function Sales() {
               {hasOpenIssue(info.row.original) && (
                 <Badge variant="destructive">{t('Needs attention')}</Badge>
               )}
+              <ReviewMark records={[{ type: 'Sale', id: info.row.original.id }]} />
             </span>
           );
         },

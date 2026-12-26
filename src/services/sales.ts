@@ -13,6 +13,7 @@ import type { SalesListResult } from '@/models/sales-list-result.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 import type { SaleItemRow } from '@/util/sale-edit-data.ts';
+import { afterWrite } from '@/lib/local-writes.ts';
 
 const getInventoryId = () =>
   useInventoryStore.getState().activeInventoryId ?? '';
@@ -162,6 +163,20 @@ export const getAllSalesPaginated = (params: SalesListQuery) => {
     }));
 };
 
+/**
+ * The list row of one sale, wherever it is in the list. There is no command that reads one by its
+ * ID, so this walks the pages. `undefined` when it is gone.
+ */
+export const findSale = async (id: string) => {
+  let read = 0;
+  for (let page = 1; ; page++) {
+    const { data, total } = await getAllSalesPaginated({ page, filter: {} });
+    const found = data.find((row) => row.id === id);
+    read += data.length;
+    if (found || !data.length || read >= total) return found;
+  }
+};
+
 export const getAllSales = () =>
   backend.getAllSales(getInventoryId()).then(unwrap);
 
@@ -192,6 +207,7 @@ export const createSale = (sale: SaleFormData) =>
   backend
     .createSale(getInventoryId(), toSaleInput(sale))
     .then(unwrap)
+    .then(afterWrite)
     .then(hydrateSale);
 
 export const updateSale = (
@@ -203,16 +219,18 @@ export const updateSale = (
     amount: payment.amount,
     payDueDate: payment.payDueDate.toISOString(),
   };
-  return backend.updateSale(id, input).then(unwrap).then(hydrateSale);
+  return backend.updateSale(id, input).then(unwrap).then(afterWrite).then(hydrateSale);
 };
 
 export const updateSaleWithItems = (id: string, sale: SaleFormData) =>
   backend
     .updateSaleWithItems(getInventoryId(), id, toSaleInput(sale))
     .then(unwrap)
+    .then(afterWrite)
     .then(hydrateSale);
 
 export const deleteSale = (id: string) =>
   backend
     .deleteSale(id, useCurrentUserStore.getState().currentUser?.id ?? '')
-    .then(unwrap);
+    .then(unwrap)
+    .then(afterWrite);

@@ -5,6 +5,7 @@ import {
   LayoutDashboard,
   Loader2,
   LogOut,
+  MessageCircleQuestion,
   Package,
   Settings,
   ShoppingCart,
@@ -16,6 +17,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
+import { useConflictSummary } from '@/components/conflicts/use-conflicts.ts';
 import { Button } from '@/components/ui/button.tsx';
 import { cn } from '@/lib/utils.ts';
 import { logout } from '@/services/auth.ts';
@@ -27,12 +29,14 @@ function MenuItem({
   title,
   icon,
   selected,
+  badge,
   onClick,
 }: {
   name: string;
   title: string;
   icon: React.ReactNode;
   selected?: boolean;
+  badge?: React.ReactNode;
   onClick?: () => void;
 }) {
   return (
@@ -43,13 +47,33 @@ function MenuItem({
     >
       <div className="me-2 flex justify-center items-center">{icon}</div>
       {title}
+      {badge}
     </Button>
   );
+}
+
+/** A number to see and a sentence to hear (spec 012, FR-012). */
+export function CountBadge({ count, className }: { count: number; className?: string }) {
+  const { t } = useTranslation();
+  return <>
+    <span
+      aria-hidden="true"
+      className={cn(
+        'inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-amber-600 px-1 text-xs text-white',
+        className,
+      )}
+    >
+      {count}
+    </span>
+    {' '}
+    <span className="sr-only">{t('conflicts.notice.count', { count })}</span>
+  </>;
 }
 
 export function SidenavMenuItems({ onItemClick }: { onItemClick?: () => void }) {
   const { t } = useTranslation();
   const navigate = useNavigate();
+  const summary = useConflictSummary();
   const menuItems = useMemo(
     () => [
       {
@@ -98,8 +122,9 @@ export function SidenavMenuItems({ onItemClick }: { onItemClick?: () => void }) 
     [t, navigate],
   );
 
+  // The path only: the conflicts page's filters are words like "inventory".
   const isItemSelected = (name: string) => {
-    return window.location.hash.includes(name.toLowerCase());
+    return window.location.hash.split('?')[0].includes(name.toLowerCase());
   };
 
   return <>{menuItems.map((item) => (
@@ -112,7 +137,21 @@ export function SidenavMenuItems({ onItemClick }: { onItemClick?: () => void }) 
         onItemClick?.();
       }}
     />
-  ))}</>;
+  ))}
+    {summary?.everHad && (
+      <MenuItem
+        name="conflicts"
+        title={t('conflicts.page.title')}
+        icon={<MessageCircleQuestion size={18} />}
+        selected={isItemSelected('conflicts')}
+        badge={summary.unresolved > 0 && <CountBadge count={summary.unresolved} className="ms-auto" />}
+        onClick={() => {
+          navigate('/conflicts');
+          onItemClick?.();
+        }}
+      />
+    )}
+  </>;
 }
 
 export function SidenavAccountItems({ onItemClick }: { onItemClick?: () => void }) {

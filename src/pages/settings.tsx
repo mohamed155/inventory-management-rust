@@ -15,6 +15,7 @@ import { Button } from '@/components/ui/button.tsx';
 import { Field, FieldLabel } from '@/components/ui/field';
 import { Input } from '@/components/ui/input.tsx';
 import { isMobilePlatform } from '@/lib/backend.ts';
+import { useHoldNotices } from '@/store/dialogs.store.ts';
 import {
   Select,
   SelectContent,
@@ -138,6 +139,8 @@ function Settings() {
 
   const [expiryError, setExpiryError] = useState('');
   const [stockError, setStockError] = useState('');
+  // A valid limit is saved as it is typed, so only an invalid entry is unsaved text.
+  useHoldNotices(Boolean(expiryError || stockError));
   const mobile = isMobilePlatform();
   // On phones every control spans the card; desktop keeps the fixed 12.5rem width.
   const fieldWidth = mobile ? 'w-full' : 'w-50';

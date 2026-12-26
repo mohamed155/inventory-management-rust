@@ -1,8 +1,9 @@
 import { useQueryClient } from '@tanstack/react-query';
 import { Check, Pencil, Trash2, X } from 'lucide-react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { ReviewMark } from '@/components/conflicts/review-mark.tsx';
 import { useCurrency } from '@/hooks/use-currency.ts';
 import { Button } from '@/components/ui/button.tsx';
 import {
@@ -31,10 +32,13 @@ function ManageInventoriesDialog({
   open,
   onClose,
   inventories,
+  editId,
 }: {
   open: boolean;
   onClose: () => void;
   inventories: Inventory[];
+  /** An inventory to rename at once, as when a link asked for it. */
+  editId?: string;
 }) {
   const { t } = useTranslation();
   const { confirm } = useConfirm();
@@ -84,10 +88,22 @@ function ManageInventoriesDialog({
 
   // Closing with typed input asks first on mobile, like other form dialogs. Discarding clears the input so
   // a reopened dialog does not show it. Desktop closes as before.
-  const openChange = useUnsavedGuard({ formState: { isDirty: hasPendingInput } }, () => {
+  // Set while a review mark waits for the close: its page opens only if the dialog does close.
+  const leaveRef = useRef<(() => void) | null>(null);
+  const guardedClose = useUnsavedGuard({ formState: { isDirty: hasPendingInput } }, () => {
     if (isMobilePlatform()) clearPendingInput();
     onClose();
+    leaveRef.current?.();
+    leaveRef.current = null;
   });
+  const openChange = (next: boolean) => {
+    leaveRef.current = null;
+    guardedClose(next);
+  };
+  const leaveFor = (go: () => void) => {
+    leaveRef.current = go;
+    guardedClose(false);
+  };
 
   const handleAdd = async () => {
     const trimmed = newName.trim();
@@ -131,6 +147,16 @@ function ManageInventoriesDialog({
     setEditingName(inventory.name);
     setEditingOriginal(inventory.name);
   };
+
+  // Once: a cancelled rename must not come back.
+  const startedRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    if (!editId) startedRef.current = undefined;
+    const linked = inventories.find((one) => one.id === editId);
+    if (!open || !linked || startedRef.current === editId) return;
+    startedRef.current = editId;
+    startEdit(linked);
+  });
 
   const cancelEdit = () => {
     setEditingId(null);
@@ -199,7 +225,10 @@ function ManageInventoriesDialog({
                 </>
               ) : (
                 <>
-                  <span className="text-sm font-medium truncate">{inv.name}</span>
+                  <span className="flex min-w-0 flex-wrap items-center gap-2">
+                    <span className="text-sm font-medium truncate">{inv.name}</span>
+                    <ReviewMark records={[{ type: 'Inventory', id: inv.id }]} onOpen={leaveFor} />
+                  </span>
                   <div className="flex items-center gap-1 shrink-0">
                     <Button
                       variant="ghost"

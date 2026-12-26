@@ -7,6 +7,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const toast = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock('sonner', () => ({ toast }));
+const conflicts = vi.hoisted(() => ({ getConflictMarks: vi.fn() }));
+vi.mock('@/services/conflicts.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/conflicts.ts')>()),
+  getConflictMarks: conflicts.getConflictMarks,
+}));
 const products = vi.hoisted(() => ({
   getAllProductBatchesPaginated: vi.fn(),
   createProductBatch: vi.fn(),
@@ -32,12 +37,15 @@ vi.mock('@/lib/backend.ts', async (importOriginal) => ({
 import { BackendError } from '@/lib/backend-errors.ts';
 import { createAppQueryClient } from '@/lib/query-client.ts';
 import Inventory from '@/pages/inventory.tsx';
+import { At } from '../../setup/marks.tsx';
+import { useCurrentUserStore } from '@/store/user.store.ts';
 import i18n from 'i18next';
 import '@/i18n/i18n.ts';
 
 afterEach(cleanup);
 beforeEach(async () => {
   vi.clearAllMocks();
+  conflicts.getConflictMarks.mockResolvedValue([]);
   await i18n.changeLanguage('en');
 });
 
@@ -48,7 +56,7 @@ function renderInventory(overrides: Record<string, unknown> = {}) {
   });
   Object.assign(products, overrides);
   const queryClient = createAppQueryClient();
-  render(<MemoryRouter><QueryClientProvider client={queryClient}><ConfirmProvider><Inventory /></ConfirmProvider></QueryClientProvider></MemoryRouter>);
+  render(<MemoryRouter><QueryClientProvider client={queryClient}><ConfirmProvider><Inventory /><At /></ConfirmProvider></QueryClientProvider></MemoryRouter>);
   return { queryClient };
 }
 
@@ -160,7 +168,7 @@ describe('Inventory batch history action', () => {
 
   it.each([
     ['en', 'History', 'Batch History', 'Resulting quantity: 6', 'Stock correction'],
-    ['ar', 'السجل', 'سجل الدفعة', 'الكمية بعد الحركة: 6', 'تصحيح المخزون'],
+    ['ar', 'السجل', 'سجل الدفعة', 'الكمية الناتجة: 6', 'تصحيح المخزون'],
   ])('opens the batch history in %s from the row action', async (lang, historyLabel, title, resulting, movementType) => {
     await i18n.changeLanguage(lang);
     ledger.getBatchHistory.mockResolvedValue([{
@@ -176,5 +184,32 @@ describe('Inventory batch history action', () => {
     expect(await within(dialog).findByText(resulting)).toBeTruthy();
     expect(within(dialog).getByText(movementType)).toBeTruthy();
     queryClient.clear();
+  });
+});
+
+describe('Inventory review mark (FR-013)', () => {
+  afterEach(() => useCurrentUserStore.setState({ currentUser: null }));
+
+  it('marks the row in a conflict and opens its list', async () => {
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
+    conflicts.getConflictMarks.mockResolvedValue([{ recordType: 'Product', recordId: 'product-1', conflictIds: ['c1'] }]);
+    const { queryClient: client } = renderInventory();
+
+    const mark = await screen.findByRole('button', { name: 'Needs review' });
+    expect(mark.closest('tr')?.textContent).toContain('Tea');
+    fireEvent.click(mark);
+    expect(screen.getByTestId('at').textContent).toBe('/conflicts?record=product-1');
+    expect(conflicts.getConflictMarks).toHaveBeenCalledWith('user-1');
+    client.clear();
+  });
+
+  it('marks a row whose batch is in a conflict', async () => {
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
+    conflicts.getConflictMarks.mockResolvedValue([{ recordType: 'ProductBatch', recordId: 'batch-1', conflictIds: ['c1'] }]);
+    const { queryClient: client } = renderInventory();
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Needs review' }));
+    expect(screen.getByTestId('at').textContent).toBe('/conflicts?record=batch-1');
+    client.clear();
   });
 });

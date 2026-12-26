@@ -12,6 +12,7 @@ use common::sync::{
 use inventory_management::error::ErrorCode;
 use inventory_management::startup::migrate;
 use inventory_management::sync::format::{Change, Operation};
+use inventory_management::sync::replay::rebuild_all;
 use inventory_management::sync::transaction::LoggedTransaction;
 use inventory_management::users::password;
 use inventory_management::users::repo::{self, NewUser, UserUpdate};
@@ -923,6 +924,268 @@ fn a_delete_the_last_admin_rule_held_blocks_once_another_admin_can_sign_in() {
         Err(ErrorCode::SignInBlocked)
     );
     assert_invariants(&a);
+}
+
+// ---- sign-in with a held username (spec 012, T086, FR-060, FR-061) ---------------------------------
+
+/// Two users who both chose `sara`, each on one device, with these passwords. The first keeps it.
+fn two_saras(first: &str, second: &str) -> (Replica, Replica, Shop, String, String) {
+    let (a, b, shop) = two_devices();
+    let keeper = member(&a, &shop.user, "sara", "assistant");
+    change_password(&a, &shop.user, &keeper, first);
+    tick();
+    let held = member(&b, &shop.user, "sara", "assistant");
+    change_password(&b, &shop.user, &held, second);
+    converge(&[&a, &b]);
+    (a, b, shop, keeper, held)
+}
+
+fn claims(replica: &Replica) -> Vec<(String, Option<String>)> {
+    replica
+        .prepare("SELECT userId, claimed FROM SignInBlock ORDER BY userId")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+fn read(replica: &Replica, id: &str) -> repo::SafeUser {
+    repo::get_by_id(replica, id)
+        .expect("read")
+        .expect("the user")
+}
+
+fn try_unlock(replica: &Replica, id: &str, password: &str) -> Result<Option<String>, ErrorCode> {
+    repo::unlock_session(replica, id, password)
+        .map(|user| user.map(|user| user.id))
+        .map_err(|error| error.code)
+}
+
+#[test]
+fn a_held_username_is_named_only_after_the_users_own_password() {
+    let (a, b, _shop, keeper, held) = two_saras("keeper pass", "held pass");
+
+    for replica in [&a, &b] {
+        assert_eq!(claims(replica), [(held.clone(), Some("sara".to_owned()))]);
+        assert_eq!(
+            try_sign_in(replica, "sara", "held pass"),
+            Err(ErrorCode::UsernameHeld)
+        );
+        assert_eq!(try_sign_in(replica, "sara", "wrong"), Ok(None));
+        assert_eq!(
+            try_sign_in(replica, "sara", "keeper pass"),
+            Ok(Some(keeper.clone()))
+        );
+        assert_eq!(read(replica, &keeper).held_username, None);
+    }
+    assert_converged(&[&a, &b]);
+
+    rebuild_all(&a).expect("rebuild");
+    assert_eq!(claims(&a), [(held, Some("sara".to_owned()))]);
+}
+
+#[test]
+fn with_the_same_password_the_chosen_name_signs_in_the_user_who_keeps_it() {
+    let (a, b, _shop, keeper, _held) = two_saras("same pass", "same pass");
+
+    for replica in [&a, &b] {
+        assert_eq!(
+            try_sign_in(replica, "sara", "same pass"),
+            Ok(Some(keeper.clone()))
+        );
+    }
+}
+
+#[test]
+fn every_user_who_claims_the_name_is_told() {
+    let (a, b, shop) = two_devices();
+    let c = Replica::new_install();
+    c.pull(&a);
+    tick();
+    let users: Vec<String> = [(&a, "first pass"), (&b, "second pass"), (&c, "third pass")]
+        .into_iter()
+        .map(|(replica, password)| {
+            let id = member(replica, &shop.user, "sara", "assistant");
+            change_password(replica, &shop.user, &id, password);
+            tick();
+            id
+        })
+        .collect();
+
+    converge(&[&a, &b, &c]);
+
+    let mut held = vec![users[1].clone(), users[2].clone()];
+    held.sort();
+    let held: Vec<_> = held
+        .into_iter()
+        .map(|id| (id, Some("sara".to_owned())))
+        .collect();
+    for replica in [&a, &b, &c] {
+        assert_eq!(claims(replica), held);
+        for password in ["second pass", "third pass"] {
+            assert_eq!(
+                try_sign_in(replica, "sara", password),
+                Err(ErrorCode::UsernameHeld)
+            );
+        }
+        assert_eq!(
+            try_sign_in(replica, "sara", "first pass"),
+            Ok(Some(users[0].clone()))
+        );
+        assert_eq!(try_sign_in(replica, "sara", "wrong"), Ok(None));
+    }
+    assert_converged(&[&a, &b, &c]);
+}
+
+#[test]
+fn a_signed_in_user_whose_username_is_held_stays_and_can_unlock() {
+    let (a, b, _shop, _keeper, held) = two_saras("keeper pass", "held pass");
+
+    for replica in [&a, &b] {
+        let user = read(replica, &held);
+        assert!(!user.sign_in_blocked);
+        assert_eq!(user.held_username.as_deref(), Some("sara"));
+        assert!(repo::get_all(replica)
+            .expect("list")
+            .iter()
+            .any(|listed| listed.id == held
+                && !listed.sign_in_blocked
+                && listed.held_username.as_deref() == Some("sara")));
+        assert_eq!(
+            try_unlock(replica, &held, "held pass"),
+            Ok(Some(held.clone()))
+        );
+        assert_eq!(try_unlock(replica, &held, "keeper pass"), Ok(None));
+        assert_eq!(try_unlock(replica, "nobody", "held pass"), Ok(None));
+    }
+}
+
+#[test]
+fn a_new_username_ends_the_hold() {
+    let (a, b, shop, _keeper, held) = two_saras("keeper pass", "held pass");
+    let rename = UserUpdate {
+        username: Some("sara b".to_owned()),
+        ..UserUpdate::default()
+    };
+    tick();
+
+    repo::update(&a, &held, rename, &shop.user).expect("rename");
+    converge(&[&a, &b]);
+
+    for replica in [&a, &b] {
+        assert_eq!(claims(replica), []);
+        assert_eq!(
+            try_sign_in(replica, "sara b", "held pass"),
+            Ok(Some(held.clone()))
+        );
+        assert_eq!(try_sign_in(replica, "sara", "held pass"), Ok(None));
+        assert_eq!(read(replica, &held).held_username, None);
+    }
+}
+
+#[test]
+fn a_session_ends_for_a_password_conflict_even_with_a_held_username() {
+    let (a, b, shop, _keeper, held) = two_saras("keeper pass", "held pass");
+    tick();
+    change_password(&a, &shop.user, &held, "one");
+    tick();
+    change_password(&b, &shop.user, &held, "two");
+
+    converge(&[&a, &b]);
+
+    for replica in [&a, &b] {
+        assert_eq!(blocks(replica), blocked(&held, "password_conflict"));
+        assert_eq!(claims(replica), [(held.clone(), None)]);
+        let user = read(replica, &held);
+        assert!(user.sign_in_blocked);
+        assert_eq!(user.held_username, None);
+        assert_eq!(try_sign_in(replica, "sara", "one"), Ok(None));
+        assert_eq!(
+            try_unlock(replica, &held, "one"),
+            Err(ErrorCode::SignInBlocked)
+        );
+        assert_eq!(try_unlock(replica, &held, "wrong"), Ok(None));
+    }
+}
+
+#[test]
+fn a_session_ends_for_a_held_delete() {
+    let (a, b, shop) = two_devices();
+    let user = member(&a, &shop.user, "sara", "assistant");
+    b.pull(&a);
+    tick();
+    repo::delete(&a, &user, &shop.user).expect("delete");
+    tick();
+    b.sell(
+        &Shop {
+            user: user.clone(),
+            ..shop.clone()
+        },
+        1,
+    );
+
+    converge(&[&a, &b]);
+
+    for replica in [&a, &b] {
+        assert!(read(replica, &user).sign_in_blocked);
+        assert_eq!(
+            try_unlock(replica, &user, "secret"),
+            Err(ErrorCode::SignInBlocked)
+        );
+    }
+}
+
+/// A delete that applies is held on a device whose left out row still names the user (spec 011), and
+/// that hold replaces the held username: the user stays signed out (spec 012, FR-061).
+#[test]
+fn a_user_with_a_held_username_whom_a_left_out_row_keeps_cannot_sign_in() {
+    let (a, b, shop, _keeper, held) = two_saras("keeper pass", "held pass");
+    // A sale that no change holds, as an upgrade leaves it: only this database knows it.
+    a.execute_batch("UPDATE SyncState SET mode = 'apply' WHERE id = 1")
+        .unwrap();
+    a.execute(
+        "INSERT INTO Sale (id, userId, customerId, inventoryId, paidAmount, discount, date, payDueDate, createdAt, updatedAt)
+         SELECT 'left-out', ?1, id, inventoryId, 0, 0, createdAt, createdAt, createdAt, createdAt
+         FROM Customer WHERE id = ?2",
+        [&held, &shop.customer],
+    )
+    .unwrap();
+    a.execute_batch("UPDATE SyncState SET mode = 'none' WHERE id = 1")
+        .unwrap();
+    tick();
+    repo::delete(&b, &held, &shop.user).expect("delete");
+
+    a.pull(&b);
+
+    assert_eq!(blocks(&a), blocked(&held, "delete_held"));
+    assert_eq!(claims(&a), [(held.clone(), None)]);
+    assert!(read(&a, &held).sign_in_blocked);
+    assert_eq!(
+        try_unlock(&a, &held, "held pass"),
+        Err(ErrorCode::SignInBlocked)
+    );
+}
+
+#[test]
+fn a_held_delete_counts_before_a_held_username() {
+    let (a, b, shop, _keeper, held) = two_saras("keeper pass", "held pass");
+    tick();
+    repo::delete(&a, &held, &shop.user).expect("delete");
+    tick();
+    b.sell(&shop.as_user(&held), 1);
+
+    converge(&[&a, &b]);
+
+    for replica in [&a, &b] {
+        assert_eq!(blocks(replica), blocked(&held, "delete_held"));
+        assert_eq!(claims(replica), [(held.clone(), None)]);
+        assert_eq!(
+            try_unlock(replica, &held, "held pass"),
+            Err(ErrorCode::SignInBlocked)
+        );
+    }
+    assert_converged(&[&a, &b]);
 }
 
 // ---- only the roles the app has (spec 011, T086) ---------------------------------------------------

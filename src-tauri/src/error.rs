@@ -47,6 +47,12 @@ pub enum ErrorCode {
     SetMalformed,
     InvalidRole,
     PriceBelowZero,
+    ConflictChanged,
+    ConflictClosed,
+    ResolutionNotAllowed,
+    ChoiceNotAvailable,
+    ChoiceIncomplete,
+    UsernameHeld,
     Internal,
 }
 
@@ -96,7 +102,13 @@ impl ErrorCode {
             | Self::SetTooLarge
             | Self::SetMalformed
             | Self::InvalidRole
-            | Self::PriceBelowZero => false,
+            | Self::PriceBelowZero
+            | Self::ConflictChanged
+            | Self::ConflictClosed
+            | Self::ResolutionNotAllowed
+            | Self::ChoiceNotAvailable
+            | Self::ChoiceIncomplete
+            | Self::UsernameHeld => false,
         }
     }
 }
@@ -288,6 +300,21 @@ mod tests {
     fn sign_in_blocked_and_change_too_large_are_not_reported() {
         for code in [ErrorCode::SignInBlocked, ErrorCode::ChangeTooLarge] {
             assert!(!code.is_reported(), "{code:?} is an expected outcome");
+        }
+    }
+
+    #[test]
+    fn conflict_codes_are_expected_outcomes_with_stable_names() {
+        for (code, name) in [
+            (ErrorCode::ConflictChanged, "CONFLICT_CHANGED"),
+            (ErrorCode::ConflictClosed, "CONFLICT_CLOSED"),
+            (ErrorCode::ResolutionNotAllowed, "RESOLUTION_NOT_ALLOWED"),
+            (ErrorCode::ChoiceNotAvailable, "CHOICE_NOT_AVAILABLE"),
+            (ErrorCode::ChoiceIncomplete, "CHOICE_INCOMPLETE"),
+            (ErrorCode::UsernameHeld, "USERNAME_HELD"),
+        ] {
+            assert!(!code.is_reported(), "{code:?} is an expected outcome");
+            assert_eq!(serde_json::to_value(code).unwrap(), name);
         }
     }
 

@@ -8,7 +8,9 @@ import {
   waitFor,
 } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
 import { stubBackend } from '../../setup/backend.ts';
+import { At, marking } from '../../setup/marks.tsx';
 import { ConfirmProvider } from '@/context/confirm-context.tsx';
 import ManageInventoriesDialog from '@/components/dialogs/manage-inventories-dialog.tsx';
 import { useInvalidateOnInventorySwitch } from '@/hooks/use-invalidate-on-inventory-switch.ts';
@@ -122,5 +124,34 @@ describe('ManageInventoriesDialog new inventory', () => {
     await waitFor(() =>
       expect(mock.createInventory).toHaveBeenCalledWith('Branch', 'SAR', 'user-1'),
     );
+  });
+});
+
+describe('ManageInventoriesDialog review mark (FR-013)', () => {
+  const inventory = (id: string, name: string) => ({ id, name, createdAt: new Date(), updatedAt: new Date() });
+
+  it('marks the inventory in a conflict, and closes to open its list', async () => {
+    await i18n.changeLanguage('en');
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
+    stubBackend({ getConflictMarks: marking(['Inventory', 'second']) });
+    const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const onClose = vi.fn();
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={queryClient}>
+          <ConfirmProvider>
+            <ManageInventoriesDialog open onClose={onClose}
+              inventories={[inventory('first', 'First'), inventory('second', 'Second')]} />
+            <At />
+          </ConfirmProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+
+    const mark = await screen.findByRole('button', { name: 'Needs review' });
+    expect(mark.parentElement?.textContent).toContain('Second');
+    fireEvent.click(mark);
+    expect(onClose).toHaveBeenCalledOnce();
+    expect(screen.getByTestId('at').textContent).toBe('/conflicts?record=second');
   });
 });

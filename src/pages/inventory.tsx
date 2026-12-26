@@ -11,6 +11,8 @@ import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useNavigate } from 'react-router';
 import { toast } from 'sonner';
+import { ReviewMark } from '@/components/conflicts/review-mark.tsx';
+import { useLinkedRecord } from '@/hooks/use-linked-record.ts';
 import { useCurrency } from '@/hooks/use-currency.ts';
 import DataTable from '@/components/data-table.tsx';
 import BatchHistoryDialog from '@/components/dialogs/batch-history-dialog.tsx';
@@ -27,6 +29,7 @@ import {
   deleteProductBatch,
   getAllProductBatchesPaginated,
   updateProductBatch,
+  getAllProductBatches,
 } from '@/services/products.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 import type { Product, ProductBatch } from '../../generated/prisma/browser.ts';
@@ -129,6 +132,15 @@ function Inventory() {
     setDialogOpen(true);
   }, []);
 
+  useLinkedRecord(['ProductBatch', 'Product'], async ({ type, id }) => {
+    const batches = (await getAllProductBatches()) as (Product & ProductBatch & { product: Product })[];
+    // A product has no form of its own; it is edited with one of its batches.
+    const batch = batches.find((one) => (type === 'Product' ? one.productId : one.id) === id);
+    if (!batch) return;
+    const { name, description, unitPrice, isExpirable } = batch.product as Product & ProductBatch;
+    editProduct({ ...batch, name, description, unitPrice, isExpirable } as Product & ProductBatch);
+  });
+
   const deleteProduct = useCallback(
     async (id: string) => {
       const confirmDelete = await confirm({
@@ -158,6 +170,12 @@ function Inventory() {
             {hasOpenIssue(info.row.original) && (
               <Badge variant="destructive">{t('Needs attention')}</Badge>
             )}
+            <ReviewMark
+              records={[
+                { type: 'ProductBatch', id: info.row.original.id },
+                { type: 'Product', id: info.row.original.productId },
+              ]}
+            />
           </span>
         ),
         meta: { mobile: 'primary' },
@@ -327,8 +345,15 @@ function Inventory() {
       />
       <BatchHistoryDialog
         open={!!historyBatch}
+        batchId={historyBatch?.id}
         batchName={historyBatch?.name ?? ''}
         movements={batchMovements ?? []}
+        records={
+          historyBatch && [
+            { type: 'ProductBatch', id: historyBatch.id },
+            { type: 'Product', id: historyBatch.productId },
+          ]
+        }
         onClose={() => setHistoryBatch(undefined)}
         onOpenRecord={(link) => navigate(link.kind === 'sale' ? '/sales' : '/purchases')}
       />

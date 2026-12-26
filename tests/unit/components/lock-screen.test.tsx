@@ -5,8 +5,8 @@ import i18n from 'i18next';
 import type { ReactNode } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-const auth = vi.hoisted(() => ({ signIn: vi.fn() }));
-vi.mock('@/services/auth.ts', () => ({ signIn: auth.signIn }));
+const auth = vi.hoisted(() => ({ signIn: vi.fn(), unlockSession: vi.fn() }));
+vi.mock('@/services/auth.ts', () => ({ signIn: auth.signIn, unlockSession: auth.unlockSession }));
 vi.mock('@/lib/backend.ts', () => ({ isMobilePlatform: () => true, backend: { setWindowTitle: vi.fn() } }));
 
 import { LockScreen } from '@/components/lock-screen.tsx';
@@ -38,6 +38,7 @@ function renderLock(openDialog: ReactNode = (
 beforeEach(async () => {
   await i18n.changeLanguage('en');
   auth.signIn.mockReset();
+  auth.unlockSession.mockReset();
   useCurrentUserStore.setState({ currentUser: lockedUser });
   useLockStore.setState({ locked: true, appKey: 0, backgroundedAt: 100 });
 });
@@ -91,7 +92,7 @@ describe('LockScreen', () => {
 
   it('unlocks as the same user and leaves the unfinished form mounted', async () => {
     const view = renderLock();
-    auth.signIn.mockResolvedValue(lockedUser);
+    auth.unlockSession.mockResolvedValue(lockedUser);
     const lockDialog = document.querySelector('#lock-screen-dialog') as HTMLElement;
     fireEvent.change(lockDialog.querySelector('input[type="password"]') as HTMLInputElement, { target: { value: 'correct horse' } });
     fireEvent.click(lockDialog.querySelector('button[type="submit"]') as HTMLButtonElement);
@@ -114,7 +115,7 @@ describe('LockScreen', () => {
   });
 
   it('tells a blocked user to ask an admin', async () => {
-    auth.signIn.mockRejectedValue(new BackendError('SIGN_IN_BLOCKED'));
+    auth.unlockSession.mockRejectedValue(new BackendError('SIGN_IN_BLOCKED'));
     renderLock();
     await waitFor(() => expect(document.querySelector('#lock-screen-dialog input[type="password"]')).toBeTruthy());
     const password = document.querySelector('#lock-screen-dialog input[type="password"]') as HTMLInputElement;
@@ -128,11 +129,40 @@ describe('LockScreen', () => {
 
   it('shows the translated error for an invalid password', async () => {
     renderLock();
-    auth.signIn.mockResolvedValue(null);
+    auth.unlockSession.mockResolvedValue(null);
     const lockDialog = document.querySelector('#lock-screen-dialog') as HTMLElement;
     fireEvent.change(lockDialog.querySelector('input[type="password"]') as HTMLInputElement, { target: { value: 'wrong' } });
     fireEvent.click(lockDialog.querySelector('button[type="submit"]') as HTMLButtonElement);
     await waitFor(() => expect(lockDialog.textContent).toContain('The password is incorrect.'));
+    expect(useLockStore.getState().locked).toBe(true);
+  });
+
+  const submitPassword = async (value: string) => {
+    await waitFor(() => expect(document.querySelector('#lock-screen-dialog input[type="password"]')).toBeTruthy());
+    const password = document.querySelector('#lock-screen-dialog input[type="password"]') as HTMLInputElement;
+    fireEvent.change(password, { target: { value } });
+    fireEvent.submit(password.closest('form') as HTMLFormElement);
+  };
+
+  it('unlocks by id, so a username that became held does not matter (spec 012, FR-061)', async () => {
+    useCurrentUserStore.setState({ currentUser: { ...lockedUser, username: 'sara#user-a' } });
+    auth.unlockSession.mockResolvedValue({ ...lockedUser, username: 'sara#user-a', heldUsername: 'sara' });
+    renderLock();
+    await submitPassword('secret123');
+    await waitFor(() => expect(useLockStore.getState().locked).toBe(false));
+    expect(auth.unlockSession).toHaveBeenCalledWith('user-a', 'secret123');
+    expect(auth.signIn).not.toHaveBeenCalled();
+  });
+
+  it('tells another user that their username is held (spec 012, FR-060)', async () => {
+    auth.signIn.mockRejectedValue(new BackendError('USERNAME_HELD'));
+    renderLock();
+    await waitFor(() => expect(document.querySelector('#lock-screen-dialog')).toBeTruthy());
+    const lockDialog = document.querySelector('#lock-screen-dialog') as HTMLElement;
+    fireEvent.click(Array.from(lockDialog.querySelectorAll('button')).find((button) => button.textContent?.includes('Sign in as someone else')) as HTMLButtonElement);
+    fireEvent.change(lockDialog.querySelector('input[autocomplete="username"]') as HTMLInputElement, { target: { value: 'omar' } });
+    await submitPassword('secret123');
+    await waitFor(() => expect(lockDialog.textContent).toContain('Someone else uses this username.'));
     expect(useLockStore.getState().locked).toBe(true);
   });
 });

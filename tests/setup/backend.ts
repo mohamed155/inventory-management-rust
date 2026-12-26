@@ -43,6 +43,12 @@ export function createMockBackend(overrides: Record<string, unknown> = {}) {
     getUsersCount: vi.fn().mockResolvedValue(ok(0)),
     createUser: vi.fn().mockResolvedValue(ok({})),
     signIn: vi.fn().mockResolvedValue(ok(null)),
+    // conflicts
+    getConflictSummary: vi.fn().mockResolvedValue(
+      ok({ unresolved: 0, resolvableIds: [], updateNeeded: 0, everHad: false }),
+    ),
+    getConflictMarks: vi.fn().mockResolvedValue(ok([])),
+    listConflicts: vi.fn().mockResolvedValue(ok([])),
     // products
     getAllProductsPaginated: vi
       .fn()

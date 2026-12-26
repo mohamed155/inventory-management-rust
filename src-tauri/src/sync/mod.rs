@@ -8,6 +8,7 @@ pub mod format;
 pub mod identity;
 pub mod receive;
 pub mod replay;
+pub mod resolve;
 pub(crate) mod start;
 pub mod transaction;
 pub mod validate;

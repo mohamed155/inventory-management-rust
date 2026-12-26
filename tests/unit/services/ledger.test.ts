@@ -108,3 +108,41 @@ describe('ledger service', () => {
     expect(rows[1].kind).toBe('before_upgrade');
   });
 });
+
+describe('ledger service, entries of a conflict decision (spec 012)', () => {
+  it('keeps the purpose and the history entry of a stock movement', async () => {
+    stubBackend({
+      getBatchHistory: vi.fn().mockResolvedValue({
+        success: true,
+        data: [{ id: 'm1', createdAt: '2026-03-02T09:00:00.000Z', type: 'stock_correction', change: 2,
+          resultingQuantity: 2, userName: 'Ada', note: null, saleId: null, purchaseId: null,
+          reference: null, beforeUpgrade: false, purpose: 'handed_over', conflictEntryId: 'c1' }],
+      }),
+    });
+    const { getBatchHistory } = await import('../../../src/services/ledger.ts');
+
+    const [row] = await getBatchHistory('batch-1');
+
+    expect(row).toMatchObject({ purpose: 'handed_over', conflictEntryId: 'c1' });
+  });
+
+  it('keeps the purpose, the history entry and the removed flag of a payment', async () => {
+    stubBackend({
+      getSalePayments: vi.fn().mockResolvedValue({
+        success: true,
+        data: [
+          { id: 'p2', createdAt: '2026-03-02T09:00:00.000Z', amount: -50, kind: 'correction',
+            userName: 'Ada', purpose: 'removed', conflictEntryId: 'c1', removed: false },
+          { id: 'p1', createdAt: '2026-03-01T09:00:00.000Z', amount: 50, kind: 'payment',
+            userName: 'Ada', purpose: null, conflictEntryId: null, removed: true },
+        ],
+      }),
+    });
+    const { getSalePayments } = await import('../../../src/services/ledger.ts');
+
+    const rows = await getSalePayments('sale-1');
+
+    expect(rows[0]).toMatchObject({ purpose: 'removed', conflictEntryId: 'c1', removed: false });
+    expect(rows[1]).toMatchObject({ purpose: null, conflictEntryId: null, removed: true });
+  });
+});

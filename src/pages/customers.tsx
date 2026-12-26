@@ -9,16 +9,19 @@ import { Edit, Eye, Funnel, FunnelX, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { ReviewMark } from '@/components/conflicts/review-mark.tsx';
 import DataTable from '@/components/data-table.tsx';
 import CustomerDetailsDialog from '@/components/dialogs/customer-details-dialog.tsx';
 import CustomerDialog from '@/components/dialogs/customer-dialog.tsx';
 import { Button } from '@/components/ui/button.tsx';
+import { useLinkedRecord } from '@/hooks/use-linked-record.ts';
 import { useConfirm } from '@/context/confirm-context.tsx';
 import {
   createCustomer,
   deleteCustomer,
   getAllCustomersPaginated,
   updateCustomer,
+  getCustomerById,
 } from '@/services/customers.ts';
 import { isPhoneConflictError } from '@/util/phone.ts';
 import type { Customer } from '../../generated/prisma/browser.ts';
@@ -84,6 +87,11 @@ function Customers() {
     setDialogOpen(true);
   }, []);
 
+  useLinkedRecord(['Customer'], async ({ id }) => {
+    const customer = await getCustomerById(id);
+    if (customer) editCustomer(customer as unknown as Customer);
+  });
+
   const viewCustomer = useCallback((customer: Customer) => {
     setViewingCustomer(customer);
     setDetailsOpen(true);
@@ -114,7 +122,17 @@ function Customers() {
 
   const columns = useMemo<ColumnDef<Customer>[]>(
     () => [
-      { accessorKey: 'firstname', header: () => t('First Name'), meta: { mobile: 'primary' } },
+      {
+        accessorKey: 'firstname',
+        header: () => t('First Name'),
+        cell: (info) => (
+          <span className="flex flex-wrap items-center gap-2">
+            {info.getValue() as string}
+            <ReviewMark records={[{ type: 'Customer', id: info.row.original.id }]} />
+          </span>
+        ),
+        meta: { mobile: 'primary' },
+      },
       { accessorKey: 'lastname', header: () => t('Last Name') },
       { accessorKey: 'phone', header: () => t('Phone') },
       { accessorKey: 'address', header: () => t('Address') },

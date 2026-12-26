@@ -235,6 +235,53 @@ fn older_backup_applies_missing_migrations() {
     .is_empty());
 }
 
+/// Spec 012 data-model.md "Backups": `Decision` is shared data, `ReviewCheck` is a store of results of
+/// this device that a restore empties.
+#[test]
+fn a_restore_keeps_decisions_and_empties_review_checks() {
+    let (source_path, source_db) = fixture("electron-latest.db");
+    let (target_path, target_db) = target_fixture();
+    let backup_path = source_path.with_extension("imsbackup");
+    {
+        let connection = source_db.0.lock().expect("lock source");
+        inventory_management::startup::migrate::apply_pending(&connection).expect("migrate source");
+        connection
+            .execute_batch(
+                "INSERT INTO Decision (device, seq, conflictId, round, choice, state)
+                 VALUES (1, 1, 'conflict', 1, 'keep', 'applied');
+                 INSERT INTO ReviewCheck (device, seq, basis, stillExists) VALUES (1, 1, 'hash', 1);",
+            )
+            .expect("seed source");
+    }
+    export_fixture(&source_db, &backup_path);
+
+    let outcome = restore::restore_from(
+        &target_db,
+        target_path.parent().expect("target parent"),
+        &backup_path,
+        BACKUP_PASSWORD,
+        Some(&admin()),
+    )
+    .expect("restore backup");
+
+    let restore::RestoreOutcome::Restored { counts } = outcome;
+    assert_eq!(counts.get("Decision"), Some(&1));
+    assert!(!counts.contains_key("ReviewCheck"));
+    let connection = target_db.0.lock().expect("lock restored");
+    let count = |table: &str| -> i64 {
+        connection
+            .query_row(&format!("SELECT COUNT(*) FROM {table}"), [], |row| {
+                row.get(0)
+            })
+            .expect("count rows")
+    };
+    assert_eq!(count("Decision"), 1);
+    assert_eq!(count("ReviewCheck"), 0);
+
+    let _ = fs::remove_file(backup_path);
+    let _ = fs::remove_file(source_path);
+}
+
 #[test]
 fn unknown_migrations_are_rejected_as_too_new() {
     let (source_path, source_db) = fixture("electron-latest.db");

@@ -18,6 +18,27 @@ pub mod payments;
 
 pub use crate::sync::actor::{acting_user, Actor};
 
+/// What a write does about a refusal that a resolution lets the user settle (spec 012, research R6).
+/// Normal commands refuse.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum OnProblem {
+    Refuse,
+    Report,
+}
+
+/// What [`OnProblem::Report`] wrote anyway, for the user to settle before saving (FR-026).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum Problem {
+    /// The paid amount is above the new total by `cents`.
+    ExtraMoney {
+        record_type: &'static str,
+        record_id: String,
+        cents: i64,
+    },
+    /// The batch is short of `units`; its quantity stays at 0 or above.
+    MissingUnits { batch_id: String, units: i64 },
+}
+
 /// Reads a stored `snake_case` enum text (for example `negative_stock`) back into its type.
 pub fn parse_stored<T: serde::de::DeserializeOwned>(text: &str) -> Result<T, AppError> {
     serde_json::from_value(serde_json::Value::String(text.to_owned()))
@@ -119,6 +140,10 @@ pub struct BatchMovement {
     pub purchase_id: Option<String>,
     pub reference: Option<String>,
     pub before_upgrade: bool,
+    /// Why a resolution made this movement; `None` for normal work.
+    pub purpose: Option<movements::Purpose>,
+    /// The history entry of the conflict whose resolution made it (spec 012, FR-052).
+    pub conflict_entry_id: Option<String>,
 }
 
 /// A payment of one sale or purchase, as shown in its payment history (contracts/ipc-commands.md).
@@ -130,6 +155,22 @@ pub struct PaymentRecord {
     pub amount: f64,
     pub kind: PaymentKind,
     pub user_name: Option<String>,
+    /// Why a resolution made this entry; `None` for normal work.
+    pub purpose: Option<PaymentPurpose>,
+    /// The history entry of the conflict whose resolution made it (spec 012, FR-052).
+    pub conflict_entry_id: Option<String>,
+    /// Whether a later entry removed this payment (spec 012, FR-043).
+    pub removed: bool,
+}
+
+/// Why a resolution made a payment entry (data-model.md `Payment.purpose`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum PaymentPurpose {
+    /// The opposite entry of a removed payment.
+    Removed,
+    /// Extra money that was returned.
+    Returned,
 }
 
 /// An item of the "needs attention" list (contracts/ipc-commands.md).

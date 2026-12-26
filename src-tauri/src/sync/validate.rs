@@ -7,11 +7,12 @@
 //!
 //! [`check_local`] asks the same of a change this device is about to save (research R1).
 //!
+//! A version 2 body holds a resolution and nothing else; its checks are in `validate_v2.rs` (spec 012).
+//!
 //! **Change format version 1 is frozen.** Stored and exchanged payloads are kept byte for byte, and every
 //! device must reach the same result from them. Never edit what version 1 accepts: a new or changed
 //! check, operation or field needs a new body version `v`.
 
-use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
@@ -23,17 +24,20 @@ use crate::error::{AppError, ErrorCode};
 use crate::sync::clock::Clock;
 use crate::sync::compose::{BUILTIN_INVENTORY, COUNT_CORRECTION, ITEMS, PAID_CORRECTION};
 use crate::sync::format::{
-    Change, Envelope, FieldChange, Items, Line, Movement, MovementOp, Operation, PaymentOp,
-    Replaces, Resolve, WriteRef,
+    v2, Change, Envelope, FieldChange, Items, Line, Movement, MovementOp, Operation, PaymentOp,
+    Replaces, Resolve, Touch, WriteRef,
 };
 use crate::sync::start::PAID_REMAINDER;
 use crate::time;
+
+#[path = "validate_v2.rs"]
+mod validate_v2;
 
 /// The largest change, envelope and body (research R13).
 const MAX_CHANGE_BYTES: usize = 4 * 1024 * 1024;
 
 /// The newest body version this app can read.
-const KNOWN_BODY_VERSION: u32 = 1;
+const KNOWN_BODY_VERSION: u32 = v2::VERSION;
 
 /// The longest id of a record from before the upgrade, in bytes.
 const MAX_ID_BYTES: usize = 200;
@@ -294,6 +298,59 @@ pub fn check_local(connection: &Connection, change: &Change) -> Result<(), AppEr
     }
 }
 
+/// The touches that the body of `draft`, a resolution being built here, comes to (spec 012 R6). The
+/// draft lists none; [`check_local`] then checks it whole.
+pub(super) fn resolution_touches(
+    connection: &Connection,
+    draft: &Change,
+) -> Result<Vec<Touch>, AppError> {
+    let past = Past {
+        envelope: &draft.envelope,
+    };
+    let mut validator = Validator::default();
+    let checked = validator.check_body(connection, &past);
+    match (validator.computed.take(), checked) {
+        (Some(touches), _) => Ok(touches),
+        (None, Err(Failure::Database(error))) => Err(error),
+        (None, Err(Failure::Rejected(reason))) => Err(AppError::internal(format!(
+            "the change does not pass: {reason}"
+        ))),
+        (None, Ok(())) => Err(AppError::internal("the touches were not computed")),
+    }
+}
+
+/// Whether the change `write` names created the record or wrote `field` of it, as `replaces` asks, and
+/// the IDs of the lines it gave the record.
+pub(super) fn written_by(
+    connection: &Connection,
+    write: &WriteRef,
+    record_type: &str,
+    id: &str,
+    field: &str,
+) -> Result<(bool, Vec<String>), AppError> {
+    let row: i64 = connection.query_row(
+        "SELECT c.id FROM \"Change\" c JOIN Device d ON d.localId = c.device
+         WHERE d.deviceId = ?1 AND c.seq = ?2",
+        params![write.0, to_stored(write.1)?],
+        |row| row.get(0),
+    )?;
+    let summary = Validator::default().summary(connection, row)?;
+    let Some(kind) = self::record_type(record_type) else {
+        return Ok((false, Vec::new()));
+    };
+    let key = (kind, id.to_owned());
+    let wrote = summary.creates.contains_key(&key)
+        || summary.writes.contains(&(key.clone(), field.to_owned()));
+    let lines = summary
+        .items
+        .get(&key)
+        .into_iter()
+        .flatten()
+        .map(|line| line.id.clone())
+        .collect();
+    Ok((wrote, lines))
+}
+
 /// The changes a change had seen: each other device's up to `seen`, and its own earlier ones. All of
 /// them have a status before the change gets one.
 struct Past<'a> {
@@ -323,26 +380,37 @@ impl Past<'_> {
 /// Whether the change is a resolution that settles a change set aside for an update, which it had
 /// applied. It waits too: its operations may name nothing that shows the dependency.
 fn settles_unreadable(connection: &Connection, past: &Past<'_>) -> Result<bool, AppError> {
-    let Ok(operations) = past.envelope.operations() else {
-        return Ok(false);
+    let envelope = past.envelope;
+    // The writes a resolution names: those it settles, or in version 2 every one.
+    let writes: Vec<WriteRef> = if envelope.v == v2::VERSION {
+        envelope
+            .resolution()
+            .map(|resolve| validate_v2::writes_named(&resolve))
+            .unwrap_or_default()
+    } else {
+        envelope
+            .operations()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|operation| match operation {
+                Operation::Resolve(resolve) => Some(resolve.settles),
+                _ => None,
+            })
+            .flatten()
+            .collect()
     };
-    for operation in operations {
-        let Operation::Resolve(resolve) = operation else {
+    for write in writes {
+        if !past.had_applied(&write.0, write.1) {
             continue;
-        };
-        for write in resolve.settles {
-            if !past.had_applied(&write.0, write.1) {
-                continue;
-            }
-            let set_aside: bool = connection
-                .prepare_cached(
-                    "SELECT EXISTS (SELECT 1 FROM \"Change\" c JOIN Device d ON d.localId = c.device
-                     WHERE d.deviceId = ?1 AND c.seq = ?2 AND c.status = 'needs_update')",
-                )?
-                .query_row(params![write.0, to_stored(write.1)?], |row| row.get(0))?;
-            if set_aside {
-                return Ok(true);
-            }
+        }
+        let set_aside: bool = connection
+            .prepare_cached(
+                "SELECT EXISTS (SELECT 1 FROM \"Change\" c JOIN Device d ON d.localId = c.device
+                 WHERE d.deviceId = ?1 AND c.seq = ?2 AND c.status = 'needs_update')",
+            )?
+            .query_row(params![write.0, to_stored(write.1)?], |row| row.get(0))?;
+        if set_aside {
+            return Ok(true);
         }
     }
     Ok(false)
@@ -435,6 +503,25 @@ struct Summary {
     items: HashMap<Record, Vec<Line>>,
     /// The starting quantity its `baseline` gives each batch.
     baselines: HashMap<String, i64>,
+    // What only a resolution of version 2 asks of earlier changes.
+    /// The batches whose stock its `items` of a sale or purchase moved.
+    item_batches: HashMap<Record, Vec<String>>,
+    /// Each payment it makes, with its record and amount.
+    payments: HashMap<String, (Record, i64)>,
+    /// The payments it removes.
+    removed: HashSet<String>,
+    /// The records it deletes.
+    deletes: HashSet<Record>,
+    /// The password it gives a user.
+    passwords: HashMap<Record, Json>,
+    /// The conflict it resolves and in which round.
+    resolution: Option<(String, u64)>,
+    /// The sides of a resolution of version 2; for a dispute, those of what it disputes.
+    sides: Vec<v2::SidePart>,
+    /// What a resolution of version 1 settles.
+    settles: Vec<WriteRef>,
+    /// Each sale or purchase with a customer or provider it gives it.
+    referred: HashSet<(Record, String)>,
 }
 
 impl Summary {
@@ -450,6 +537,15 @@ impl Summary {
                         .and_then(|(_, field)| fields.get(field))
                         .and_then(Json::as_str)
                         .map(str::to_owned);
+                    for column in ["customerId", "providerId"] {
+                        if let Some(other) = fields.get(column).and_then(Json::as_str) {
+                            let key = (kind, id.clone());
+                            self.referred.insert((key, other.to_owned()));
+                        }
+                    }
+                    if let Some(password) = fields.get("password") {
+                        self.passwords.insert((kind, id.clone()), password.clone());
+                    }
                     self.creates.insert((kind, id), parent);
                 }
             }
@@ -459,7 +555,15 @@ impl Summary {
                 fields,
             } => {
                 if let Some(kind) = record_type(&name) {
-                    for field in fields.into_keys() {
+                    for (field, change) in fields {
+                        if field == "password" {
+                            self.passwords.insert((kind, id.clone()), change.value);
+                        } else if let ("customerId" | "providerId", Some(other)) =
+                            (field.as_str(), change.value.as_str())
+                        {
+                            let key = (kind, id.clone());
+                            self.referred.insert((key, other.to_owned()));
+                        }
                         self.writes.insert(((kind, id.clone()), field));
                     }
                 }
@@ -468,6 +572,8 @@ impl Summary {
                 if let Some(kind) = record_type(&items.record_type) {
                     let key = (kind, items.id);
                     self.writes.insert((key.clone(), ITEMS.to_owned()));
+                    let batches = items.movements.into_iter().map(|one| one.batch_id);
+                    self.item_batches.insert(key.clone(), batches.collect());
                     self.items.insert(key, items.lines);
                     if let Some(payment) = items.payment {
                         self.add(Operation::Payment(payment));
@@ -481,13 +587,18 @@ impl Summary {
                 }
             }
             Operation::Payment(payment) => {
-                if payment.replaces.is_some() {
-                    if let Ok(key) = payment_target(&payment) {
-                        self.writes.insert((key, PAID_CORRECTION.to_owned()));
+                if let Ok(key) = payment_target(&payment) {
+                    if payment.replaces.is_some() {
+                        self.writes
+                            .insert((key.clone(), PAID_CORRECTION.to_owned()));
                     }
+                    self.payments.insert(payment.id, (key, payment.cents));
                 }
             }
             Operation::Resolve(resolve) => {
+                // A version 1 resolution is round 1.
+                self.resolution = Some((resolve.conflict_id, 1));
+                self.settles = resolve.settles;
                 for operation in resolve.ops {
                     self.add(operation);
                 }
@@ -495,7 +606,11 @@ impl Summary {
             Operation::Baseline(baseline) => {
                 self.baselines.insert(baseline.batch_id, baseline.quantity);
             }
-            Operation::Delete(_) => {}
+            Operation::Delete(delete) => {
+                if let Some(kind) = record_type(&delete.record_type) {
+                    self.deletes.insert((kind, delete.id));
+                }
+            }
         }
     }
 }
@@ -532,6 +647,8 @@ pub(super) struct Validator {
     summaries: HashMap<i64, Rc<Summary>>,
     /// The `seq` up to which each device's changes are all starting changes.
     starting: HashMap<String, u64>,
+    /// The touches the last body checked comes to, for [`resolution_touches`].
+    computed: Option<Vec<Touch>>,
 }
 
 impl Default for Validator {
@@ -546,6 +663,7 @@ impl Validator {
             known_version,
             summaries: HashMap::new(),
             starting: HashMap::new(),
+            computed: None,
         }
     }
 
@@ -624,21 +742,26 @@ impl Validator {
     }
 
     fn summary(&mut self, connection: &Connection, row_id: i64) -> Result<Rc<Summary>, AppError> {
-        let entry = match self.summaries.entry(row_id) {
-            Entry::Occupied(entry) => return Ok(Rc::clone(entry.get())),
-            Entry::Vacant(entry) => entry,
-        };
+        if let Some(summary) = self.summaries.get(&row_id) {
+            return Ok(Rc::clone(summary));
+        }
         let bytes: Vec<u8> = connection
             .prepare_cached("SELECT payload FROM \"Change\" WHERE id = ?1")?
             .query_row([row_id], |row| row.get(0))?;
-        let operations = Change::from_stored(&bytes)
-            .and_then(|change| change.operations())
-            .map_err(|_| AppError::internal("a stored change cannot be read"))?;
+        let unreadable = |_| AppError::internal("a stored change cannot be read");
+        let change = Change::from_stored(&bytes).map_err(unreadable)?;
         let mut summary = Summary::default();
-        for operation in operations {
-            summary.add(operation);
+        if change.envelope.v == v2::VERSION {
+            let resolve = change.envelope.resolution().map_err(unreadable)?;
+            validate_v2::summarize(self, connection, resolve, &mut summary)?;
+        } else {
+            for operation in change.operations().map_err(unreadable)? {
+                summary.add(operation);
+            }
         }
-        Ok(Rc::clone(entry.insert(Rc::new(summary))))
+        let summary = Rc::new(summary);
+        self.summaries.insert(row_id, Rc::clone(&summary));
+        Ok(summary)
     }
 
     /// The id of the containing record of a record that a readable change in the past creates, or
@@ -744,6 +867,9 @@ impl Validator {
     fn check_body(&mut self, connection: &Connection, past: &Past<'_>) -> Check {
         let envelope = past.envelope;
         ensure(envelope.user.is_some() || envelope.start, "no user")?;
+        if envelope.v == v2::VERSION {
+            return validate_v2::check(self, connection, past);
+        }
         // `start` is only a claim, and the currency handover makes it later too (research R12), so it
         // exempts no more than the missing user. The exemptions for old data are for an upgrade's own
         // changes: its device's first, which saw no other device, so they reach only what that
@@ -779,17 +905,7 @@ impl Validator {
         for operation in operations {
             body.check(operation, false)?;
         }
-        let touches = std::mem::take(&mut body.touches);
-        let listed: BTreeSet<(&str, &str, &str)> = envelope
-            .touches
-            .iter()
-            .map(|touch| (touch.0.as_str(), touch.1.as_str(), touch.2.as_str()))
-            .collect();
-        let computed: BTreeSet<(&str, &str, &str)> = touches
-            .iter()
-            .map(|(kind, id, role)| (*kind, id.as_str(), *role))
-            .collect();
-        ensure(listed == computed, "touches differ from the body")
+        body.listed_touches()
     }
 }
 
@@ -812,6 +928,31 @@ struct Body<'a, 'p> {
 }
 
 impl Body<'_, '_> {
+    /// The envelope lists exactly what the body touches.
+    fn listed_touches(&mut self) -> Check {
+        let touches = std::mem::take(&mut self.touches);
+        let listed: BTreeSet<(&str, &str, &str)> = self
+            .past
+            .envelope
+            .touches
+            .iter()
+            .map(|touch| (touch.0.as_str(), touch.1.as_str(), touch.2.as_str()))
+            .collect();
+        let computed: BTreeSet<(&str, &str, &str)> = touches
+            .iter()
+            .map(|(kind, id, role)| (*kind, id.as_str(), *role))
+            .collect();
+        self.validator.computed = Some(
+            computed
+                .iter()
+                .map(|(kind, id, role)| {
+                    Touch((*kind).to_owned(), (*id).to_owned(), (*role).to_owned())
+                })
+                .collect(),
+        );
+        ensure(listed == computed, "touches differ from the body")
+    }
+
     fn collect_creates(&mut self, operation: &Operation) {
         if matches!(operation, Operation::Create { .. }) {
             self.own.add(operation.clone());
@@ -942,7 +1083,7 @@ impl Body<'_, '_> {
                 id,
                 fields,
             } => self.set(&record_type, id, &fields, resolving),
-            Operation::Items(items) => self.items(items, resolving),
+            Operation::Items(items) => self.items(items, resolving, false),
             Operation::Movement(movement) => self.movement_op(movement, resolving),
             Operation::Payment(payment) => self.loose_payment(payment, resolving),
             Operation::Delete(delete) => {
@@ -1268,7 +1409,9 @@ impl Body<'_, '_> {
     }
 
     /// The lines of a sale or purchase with the movements and correction payment of the same edit.
-    fn items(&mut self, items: Items, resolving: bool) -> Check {
+    /// With `keeps_merged`, as in a resolution of version 2, a line of any replaced version keeps its
+    /// id and batch.
+    fn items(&mut self, items: Items, resolving: bool, keeps_merged: bool) -> Check {
         let kind = match items.record_type.as_str() {
             "Sale" => "Sale",
             "Purchase" => "Purchase",
@@ -1303,8 +1446,11 @@ impl Body<'_, '_> {
             }
         }
 
-        let old_ids: HashSet<&str> = old.iter().map(|line| line.id.as_str()).collect();
-        let old_batches: HashSet<&str> = old.iter().map(|line| line.batch_id.as_str()).collect();
+        let kept = old
+            .iter()
+            .chain(merged.iter().flatten().filter(|_| keeps_merged));
+        let old_ids: HashSet<&str> = kept.clone().map(|line| line.id.as_str()).collect();
+        let old_batches: HashSet<&str> = kept.map(|line| line.batch_id.as_str()).collect();
         let mut line_ids = HashSet::new();
         for line in &items.lines {
             if old_ids.contains(line.id.as_str()) {

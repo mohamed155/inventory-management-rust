@@ -14,6 +14,10 @@ export type MovementType =
 
 export type PaymentKind = 'payment' | 'correction' | 'before_upgrade';
 
+/** Why a conflict resolution made a stock or payment entry (spec 012). */
+export type MovementPurpose = 'handed_over' | 'other_batch' | 'recount';
+export type PaymentPurpose = 'removed' | 'returned';
+
 export type MovementRow = {
   id: string;
   createdAt: Date;
@@ -26,6 +30,8 @@ export type MovementRow = {
   purchaseId: string | null;
   reference: string | null;
   beforeUpgrade: boolean;
+  purpose: MovementPurpose | null;
+  conflictEntryId: string | null;
 };
 
 export type PaymentRow = {
@@ -34,6 +40,10 @@ export type PaymentRow = {
   amount: number;
   kind: PaymentKind;
   userName: string | null;
+  purpose: PaymentPurpose | null;
+  conflictEntryId: string | null;
+  /** A conflict resolution removed this payment; the opposite entry is listed too. */
+  removed: boolean;
 };
 
 /** The sale or purchase a history row points to, while it still exists. */

@@ -7,7 +7,8 @@
 mod common;
 
 use common::sync::{
-    assert_converged, converge, now_ms, snapshot, Replica, Shop, INVENTORY, PRICE, STOCK,
+    assert_converged, converge, now_ms, snapshot, tick, Replica, Resolving, Shop, INVENTORY, PRICE,
+    STOCK,
 };
 use inventory_management::customers::{repo as customers, CustomerInput};
 use inventory_management::handover::preferences::CurrencyCode;
@@ -15,6 +16,7 @@ use inventory_management::inventories::repo as inventories;
 use inventory_management::products::{repo as products, ProductBatchInput};
 use inventory_management::sales::{write as sale_write, SalePaymentInput};
 use inventory_management::sync::replay::rebuild_all;
+use inventory_management::users::repo as users;
 
 /// A shop on the first database that the others have received.
 fn shared<const N: usize>() -> ([Replica; N], Shop) {
@@ -677,5 +679,134 @@ fn a_reused_batch_id_leaves_a_batch_upgraded_below_zero_as_it_was() {
         let kept = snapshot(replica);
         rebuild_all(replica).unwrap();
         assert_eq!(snapshot(replica), kept);
+    }
+}
+
+// ---- an admin whose delete was held (spec 012 T131) ---------------------------------------------
+
+fn role(replica: &Replica, user: &str) -> Option<String> {
+    has(replica, "User", user).then(|| replica.value("User", user, "role"))
+}
+
+fn open_conflicts(replica: &Replica) -> Vec<String> {
+    replica
+        .prepare("SELECT type FROM Conflict WHERE state IN ('open', 'needs_review') ORDER BY type")
+        .unwrap()
+        .query_map([], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// Two admins delete each other: the second one's delete of the owner is held.
+fn deleted_each_other() -> ([Replica; 2], String, String) {
+    let ([one, two], shop) = shared::<2>();
+    let owner = shop.user.clone();
+    let second = one.user_at(now_ms(), &owner, "second", "admin");
+    two.pull(&one);
+    tick();
+    users::delete(&one, &second, &owner).unwrap();
+    tick();
+    users::delete(&two, &owner, &second).unwrap();
+    tick();
+    converge(&[&one, &two]);
+    assert_eq!(role(&one, &owner).as_deref(), Some("admin"));
+    assert_eq!(open_conflicts(&one), ["last_admin"]);
+    ([one, two], owner, second)
+}
+
+/// The owner keeps what applies.
+fn keep_the_admin(replica: &Replica, owner: &str) {
+    let conflict: String = replica
+        .query_row(
+            "SELECT id FROM Conflict WHERE type = 'last_admin'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    let keep = Resolving::of(replica, &conflict, serde_json::json!({"kind": "keep"}));
+    keep.check(replica, owner).expect("a valid resolution");
+    keep.store(replica, owner);
+    tick();
+}
+
+#[test]
+fn a_held_admin_is_deleted_later_once_another_admin_exists() {
+    for kept_by_decision in [false, true] {
+        let ([one, two], owner, _) = deleted_each_other();
+        if kept_by_decision {
+            keep_the_admin(&one, &owner);
+        }
+        let third = one.user_at(now_ms(), &owner, "third", "admin");
+        tick();
+
+        users::delete(&one, &owner, &third).unwrap();
+
+        assert_eq!(role(&one, &owner), None, "{kept_by_decision}");
+        rebuild_all(&one).unwrap();
+        assert_eq!(role(&one, &owner), None, "{kept_by_decision}");
+        converge(&[&one, &two]);
+        assert_converged(&[&one, &two]);
+        for replica in [&one, &two] {
+            assert_eq!(role(replica, &owner), None, "{kept_by_decision}");
+            assert!(open_conflicts(replica).is_empty(), "{kept_by_decision}");
+        }
+    }
+}
+
+/// The later delete is judged at its own place: here the held admin takes the other one's role, or
+/// deletes them, at the same time.
+#[test]
+fn a_held_admin_deleted_again_while_still_the_last_is_held_again() {
+    for kept_by_decision in [false, true] {
+        for delete_first in [true, false] {
+            for demotes in [true, false] {
+                let case = format!(
+                    "decided {kept_by_decision}, delete first {delete_first}, demotes {demotes}"
+                );
+                let ([one, two], owner, _) = deleted_each_other();
+                if kept_by_decision {
+                    keep_the_admin(&one, &owner);
+                }
+                let third = one.user_at(now_ms(), &owner, "third", "admin");
+                converge(&[&one, &two]);
+                tick();
+                let again = || {
+                    users::delete(&two, &owner, &third).unwrap();
+                    tick();
+                };
+                let against = || {
+                    if demotes {
+                        one.edit_at(now_ms(), &owner, "User", &third, "role", "assistant");
+                    } else {
+                        users::delete(&one, &third, &owner).unwrap();
+                    }
+                    tick();
+                };
+                if delete_first {
+                    again();
+                    against();
+                } else {
+                    against();
+                    again();
+                }
+                converge(&[&one, &two]);
+                assert_converged(&[&one, &two]);
+
+                for replica in [&one, &two] {
+                    for rebuilt in [false, true] {
+                        if rebuilt {
+                            rebuild_all(replica).unwrap();
+                        }
+                        let admins = [&owner, &third]
+                            .iter()
+                            .filter(|user| role(replica, user).as_deref() == Some("admin"))
+                            .count();
+                        assert_eq!(admins, 1, "{case}");
+                        assert_eq!(open_conflicts(replica), ["last_admin"], "{case}");
+                    }
+                }
+            }
+        }
     }
 }

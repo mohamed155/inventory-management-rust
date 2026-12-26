@@ -201,11 +201,13 @@ fn validate_and_migrate(
 }
 
 /// Gives the validated restore file a new device ID before it becomes the database, so that no `seq` is
-/// used twice (research R11).
+/// used twice (research R11). Also empties `ReviewCheck`, which holds only results of the device that
+/// made the file (spec 012, data-model.md "Backups").
 fn assign_new_identity(path: &Path) -> Result<(), AppError> {
     let connection = connection_for(path)?;
     let transaction = connection.unchecked_transaction()?;
     identity::replace_this_device(&transaction)?;
+    transaction.execute("DELETE FROM ReviewCheck", [])?;
     transaction.commit()?;
     connection.close().map_err(|_| restore_error())
 }

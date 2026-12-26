@@ -1,5 +1,6 @@
 import { backend } from '@/lib/backend.ts';
 import { unwrap } from '@/lib/ipc.ts';
+import { afterWrite } from '@/lib/local-writes.ts';
 import { getAllInventories } from '@/services/inventory.ts';
 import { useInventoryStore } from '@/store/inventory.store.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
@@ -13,7 +14,7 @@ import { useCurrentSettings } from '@/store/settings.store.ts';
  */
 export async function handOverCurrency(): Promise<void> {
   try {
-    unwrap(await backend.adoptDeviceCurrency(useCurrentSettings.getState().currency));
+    afterWrite(unwrap(await backend.adoptDeviceCurrency(useCurrentSettings.getState().currency)));
   } catch {
     // The app must open; see above.
   }

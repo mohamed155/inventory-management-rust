@@ -3,12 +3,14 @@
 use std::collections::HashMap;
 
 use rusqlite::{params, OptionalExtension, Transaction};
+use serde::{Deserialize, Serialize};
+use specta::Type;
 use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode};
-use crate::ledger::{reference_text, Actor, MovementType};
+use crate::ledger::{reference_text, Actor, MovementType, OnProblem};
 use crate::sync::format::{Change, Movement, Operation};
-use crate::sync::transaction::cancel_shortage;
+use crate::sync::transaction::{cancel_shortage, hold_short};
 use crate::time;
 
 /// Longest stored note, in characters (data-model.md `StockMovement.note`).
@@ -36,10 +38,52 @@ pub fn record_movement(
     note: Option<&str>,
     link: MovementLink<'_>,
 ) -> Result<(), AppError> {
-    if change == 0 {
-        return Ok(());
-    }
+    let movement = NewMovement {
+        batch_id,
+        change,
+        movement_type,
+        note,
+        link,
+    };
+    write_movement(transaction, actor, movement, OnProblem::Refuse).map(|_| ())
+}
 
+/// [`record_movement`] for a resolution (spec 012 R6). With [`OnProblem::Report`], a change that the
+/// batch cannot take is recorded whole but applied only down to 0, and the units missing are returned.
+pub(crate) fn record_movement_on(
+    transaction: &Transaction<'_>,
+    actor: &Actor,
+    batch_id: &str,
+    change: i64,
+    movement_type: MovementType,
+    link: MovementLink<'_>,
+    on: OnProblem,
+) -> Result<i64, AppError> {
+    let movement = NewMovement {
+        batch_id,
+        change,
+        movement_type,
+        note: None,
+        link,
+    };
+    write_movement(transaction, actor, movement, on)
+}
+
+struct NewMovement<'a> {
+    batch_id: &'a str,
+    change: i64,
+    movement_type: MovementType,
+    note: Option<&'a str>,
+    link: MovementLink<'a>,
+}
+
+/// The units the batch holds, and the units a change of it finds missing.
+fn shortfall(
+    transaction: &Transaction<'_>,
+    batch_id: &str,
+    change: i64,
+    on: OnProblem,
+) -> Result<(i64, i64), AppError> {
     let (current, product_id): (i64, String) = transaction
         .query_row(
             "SELECT quantity, productId FROM ProductBatch WHERE id = ?1",
@@ -49,15 +93,38 @@ pub fn record_movement(
         .optional()?
         .ok_or_else(|| AppError::new(ErrorCode::NotFound))?;
     let next = current + change;
-    if next < 0 && next < current {
+    if next >= 0 || next >= current {
+        return Ok((current, 0));
+    }
+    match on {
         // The detail names the product, like every other INSUFFICIENT_STOCK error, because the
         // frontend looks the line up by product.
-        return Err(AppError::with_detail(
+        OnProblem::Refuse => Err(AppError::with_detail(
             ErrorCode::InsufficientStock,
             format!("{product_id}:{current}"),
-        ));
+        )),
+        OnProblem::Report => Ok((current, -change - current.max(0))),
+    }
+}
+
+fn write_movement(
+    transaction: &Transaction<'_>,
+    actor: &Actor,
+    movement: NewMovement<'_>,
+    on: OnProblem,
+) -> Result<i64, AppError> {
+    let NewMovement {
+        batch_id,
+        change,
+        movement_type,
+        note,
+        link,
+    } = movement;
+    if change == 0 {
+        return Ok(0);
     }
 
+    let (current, missing) = shortfall(transaction, batch_id, change, on)?;
     let reference = link_reference(transaction, link)?;
     let (sale_id, purchase_id) = match link {
         MovementLink::None => (None, None),
@@ -69,6 +136,8 @@ pub fn record_movement(
     if change > 0 {
         // Stock that never left, because the batch ran short, does not come back.
         cancel_shortage(transaction, &id, batch_id, sale_id, purchase_id, change)?;
+    } else if missing > 0 {
+        hold_short(transaction, &id, -current.max(0))?;
     }
 
     transaction.execute(
@@ -87,6 +156,67 @@ pub fn record_movement(
             reference,
         ],
     )?;
+    Ok(missing)
+}
+
+/// Why a resolution corrects a batch (data-model.md `StockMovement.purpose`).
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize, Type)]
+#[serde(rename_all = "snake_case")]
+pub enum Purpose {
+    /// The goods had been handed over: the units cover the shortage.
+    HandedOver,
+    /// One half of taking units from another batch.
+    OtherBatch,
+    /// The real count, entered by an admin.
+    Recount,
+}
+
+impl Purpose {
+    const fn as_str(self) -> &'static str {
+        match self {
+            Self::HandedOver => "handed_over",
+            Self::OtherBatch => "other_batch",
+            Self::Recount => "recount",
+        }
+    }
+}
+
+/// A stock correction that a resolution of `conflict_id` makes (spec 012 R4). A zero change saves
+/// nothing, and a decrease is refused like any other. `CHOICE_NOT_AVAILABLE` for goods handed over
+/// that are not an increase.
+pub fn record_covering(
+    transaction: &Transaction<'_>,
+    actor: &Actor,
+    batch_id: &str,
+    change: i64,
+    purpose: Purpose,
+    conflict_id: &str,
+) -> Result<(), AppError> {
+    if change == 0 {
+        return Ok(());
+    }
+    if purpose == Purpose::HandedOver && change < 0 {
+        return Err(AppError::new(ErrorCode::ChoiceNotAvailable));
+    }
+    shortfall(transaction, batch_id, change, OnProblem::Refuse)?;
+    let id = Uuid::new_v4().to_string();
+    if change > 0 {
+        cancel_shortage(transaction, &id, batch_id, None, None, change)?;
+    }
+    transaction.execute(
+        "INSERT INTO StockMovement (id, batchId, change, type, createdAt, userId, userName, beforeUpgrade, purpose, conflictId) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 0, ?8, ?9)",
+        params![
+            id,
+            batch_id,
+            change,
+            MovementType::StockCorrection.as_str(),
+            time::current_db_time(),
+            actor.id,
+            actor.user_name,
+            purpose.as_str(),
+            conflict_id,
+        ],
+    )?;
     Ok(())
 }
 
@@ -95,9 +225,10 @@ pub fn record_movement(
 pub(crate) fn restore(
     connection: &rusqlite::Connection,
     movement: &Movement,
+    mark: &crate::sync::format::Mark,
 ) -> Result<(), AppError> {
     connection.execute(
-        "INSERT INTO StockMovement (id, batchId, change, type, createdAt, userId, userName, note, saleId, purchaseId, reference, beforeUpgrade) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+        "INSERT INTO StockMovement (id, batchId, change, type, createdAt, userId, userName, note, saleId, purchaseId, reference, beforeUpgrade, conflictId, purpose) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)",
         params![
             movement.id,
             movement.batch_id,
@@ -111,6 +242,8 @@ pub(crate) fn restore(
             movement.purchase_id,
             movement.reference,
             movement.before_upgrade,
+            mark.conflict_id,
+            mark.purpose,
         ],
     )?;
     Ok(())
@@ -176,12 +309,14 @@ pub fn batch_history(
         Option<String>,
         Option<String>,
         bool,
+        Option<String>,
+        Option<String>,
     );
     let mut statement = connection.prepare(
         "SELECT m.id, m.createdAt, m.type, COALESCE(a.applied, m.change), m.userName, m.note,
                 CASE WHEN s.id IS NOT NULL THEN m.saleId END,
                 CASE WHEN p.id IS NOT NULL THEN m.purchaseId END,
-                m.reference, m.beforeUpgrade
+                m.reference, m.beforeUpgrade, m.purpose, m.conflictId
          FROM StockMovement m
          LEFT JOIN Sale s ON s.id = m.saleId
          LEFT JOIN Purchase p ON p.id = m.purchaseId
@@ -202,6 +337,8 @@ pub fn batch_history(
                 row.get(7)?,
                 row.get(8)?,
                 row.get(9)?,
+                row.get(10)?,
+                row.get(11)?,
             ))
         })?
         .collect::<rusqlite::Result<Vec<Raw>>>()?;
@@ -222,6 +359,8 @@ pub fn batch_history(
         purchase_id,
         reference,
         before_upgrade,
+        purpose,
+        conflict_entry_id,
     ) in rows
     {
         quantity += change;
@@ -237,6 +376,11 @@ pub fn batch_history(
             purchase_id,
             reference,
             before_upgrade,
+            purpose: purpose
+                .as_deref()
+                .map(crate::ledger::parse_stored)
+                .transpose()?,
+            conflict_entry_id,
         });
     }
     history.reverse();
@@ -270,7 +414,7 @@ fn agreed_order(
         }
         let (clock, counter, device): (i64, i64, String) = (row.get(1)?, row.get(2)?, row.get(3)?);
         let mut ids = Vec::new();
-        movement_ids(change.operations().map_err(unreadable)?, &mut ids);
+        movement_ids(change.effects().map_err(unreadable)?, &mut ids);
         for (index, id) in ids.into_iter().enumerate() {
             places
                 .entry(id)

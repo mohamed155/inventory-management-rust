@@ -1,4 +1,7 @@
 import { useTranslation } from 'react-i18next';
+import { ReviewMark, type MarkedRecord } from '@/components/conflicts/review-mark.tsx';
+import { BatchDecisions } from '@/components/dialogs/decision-entries.tsx';
+import DecisionLink from '@/components/dialogs/decision-link.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import {
   Dialog,
@@ -13,9 +16,13 @@ import { useCurrentSettings } from '@/store/settings.store.ts';
 
 type BatchHistoryDialogProps = {
   open: boolean;
+  /** To list the conflict decisions that changed the batch. */
+  batchId?: string;
   batchName: string;
   movements: MovementRow[];
   onClose: () => void;
+  /** The batch and its product, for the "Needs review" mark. */
+  records?: MarkedRecord[];
   /** Opens the sale or purchase of a row; only offered while that record still exists. */
   onOpenRecord?: (link: HistoryLink) => void;
 };
@@ -23,9 +30,11 @@ type BatchHistoryDialogProps = {
 /** Newest first, as the rows are given. A narrow screen wraps each row; nothing scrolls sideways. */
 function BatchHistoryDialog({
   open,
+  batchId,
   batchName,
   movements,
   onClose,
+  records,
   onOpenRecord,
 }: BatchHistoryDialogProps) {
   const { t } = useTranslation();
@@ -42,6 +51,7 @@ function BatchHistoryDialog({
         <DialogHeader>
           <DialogTitle>{t('Batch History')}</DialogTitle>
           <p className="text-sm text-muted-foreground">{batchName}</p>
+          {records && <ReviewMark records={records} className="self-start" />}
         </DialogHeader>
 
         {movements.length === 0 ? (
@@ -60,7 +70,7 @@ function BatchHistoryDialog({
                     {formatDate(movement.createdAt, dateFormat)}
                   </span>
                   <span className="font-medium">
-                    {movementTypeLabel(t, movement.type)}
+                    {movementTypeLabel(t, movement.type, movement.purpose)}
                   </span>
                   <span className="tabular-nums">{signedChange(movement.change)}</span>
                   <span>{`${t('Resulting quantity')}: ${movement.resultingQuantity}`}</span>
@@ -74,11 +84,13 @@ function BatchHistoryDialog({
                   ) : (
                     movement.reference && <span className="text-muted-foreground break-words">{movement.reference}</span>
                   )}
+                  {movement.conflictEntryId && <DecisionLink entryId={movement.conflictEntryId} />}
                 </li>
               );
             })}
           </ul>
         )}
+        {batchId && <BatchDecisions batchId={batchId} />}
       </DialogContent>
     </Dialog>
   );

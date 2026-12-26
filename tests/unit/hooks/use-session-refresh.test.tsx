@@ -61,6 +61,21 @@ describe('the signed-in user of an open session', () => {
     await waitFor(() => expect(current()).toBeNull());
   });
 
+  it('stays signed in when their username becomes held (spec 012, FR-061)', async () => {
+    const channel = dataChangedChannel();
+    const getUserById = vi.fn().mockResolvedValue(ok(stored()));
+    stubBackend({ getUserById, onDataChanged: channel.onDataChanged });
+    renderHook(() => useDataChanged(), { wrapper });
+    await waitFor(() => expect(getUserById).toHaveBeenCalledTimes(1));
+
+    getUserById.mockResolvedValue(ok(stored({ username: 'sara#u1', heldUsername: 'sara' })));
+    act(() => channel.emit([{ type: 'User', id: 'u1' }]));
+
+    // The stored name, which the backup commands look the user up by.
+    await waitFor(() => expect(current()?.username).toBe('sara#u1'));
+    expect(current()?.id).toBe('u1');
+  });
+
   it('is signed out when they are deleted', async () => {
     stubBackend({ getUserById: vi.fn().mockResolvedValue(ok(null)) });
 

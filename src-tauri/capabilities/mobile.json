@@ -10,6 +10,7 @@
     "core:event:allow-listen",
     "core:event:allow-unlisten",
     "allow-sign-in",
+    "allow-unlock-session",
     "allow-get-users-count",
     "allow-get-user-by-id",
     "allow-get-user-by-username",
@@ -90,6 +91,16 @@
     "allow-restore-backup",
     "allow-get-safety-copy",
     "allow-restore-safety-copy",
-    "allow-delete-safety-copy"
+    "allow-delete-safety-copy",
+    "allow-get-conflict-summary",
+    "allow-get-conflict-marks",
+    "allow-list-conflicts",
+    "allow-list-conflict-history",
+    "allow-get-conflict-history",
+    "allow-get-record-history",
+    "allow-get-conflict",
+    "allow-get-uncovered-units",
+    "allow-preview-resolution",
+    "allow-resolve-conflict"
   ]
 }

@@ -366,7 +366,7 @@ fn a_body_that_does_not_parse_is_rejected_but_kept_and_counted_as_seen() {
 fn newer_format_history() -> Vec<Made> {
     let create = Made::new(PEER, 1, LATER).creates_customer(C1, "Ann");
     let mut newer = Made::new(PEER, 2, LATER + 1)
-        .version(2)
+        .version(3)
         .touch("Customer", C1, "write")
         .touch("Inventory", "default", "child");
     newer.envelope.body = json!({"something": "new"});
@@ -422,7 +422,7 @@ fn newer_changes_and_what_depends_on_them_wait_for_an_update_in_any_order() {
 fn a_record_that_only_a_newer_change_can_have_created_makes_its_contents_wait() {
     let database = database();
     let mut newer = Made::new(PEER, 1, LATER)
-        .version(2)
+        .version(3)
         .touch("Inventory", "inv-new", "write");
     newer.envelope.body = json!({"x": 1});
     let inside = Made::new(PEER, 2, LATER + 1)
@@ -698,7 +698,7 @@ fn the_starting_changes_of_the_fixtures_are_all_applied_on_a_new_install() {
 /// The same change as a newer format would send it: a higher `v`, which this app cannot read.
 fn newer_version(line: &[u8]) -> Vec<u8> {
     let mut change = sync::envelope(line);
-    change["v"] = json!(2);
+    change["v"] = json!(3);
     change.to_string().into_bytes()
 }
 
@@ -769,12 +769,12 @@ fn a_newer_change_is_stored_passed_on_and_applied_after_the_update() {
     std::thread::sleep(std::time::Duration::from_millis(5));
     assert_eq!(take_up_as(&old, 1).unwrap(), 0);
     assert_eq!(common::dump(&old.path()).unwrap(), before);
-    assert_eq!(take_up_as(&old, 2).unwrap(), 2);
+    assert_eq!(take_up_as(&old, 3).unwrap(), 2);
 
     assert!(statuses_of(&old).iter().all(|status| status == "ready"));
     assert_eq!(without_log(&old), without_log(&reference));
     sync::assert_invariants(&old);
-    assert_eq!(take_up_as(&old, 2).unwrap(), 0);
+    assert_eq!(take_up_as(&old, 3).unwrap(), 0);
 }
 
 #[test]

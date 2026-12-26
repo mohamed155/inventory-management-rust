@@ -6,14 +6,15 @@ import * as __TAURI_EVENT from "@tauri-apps/api/event";
 
 /** Commands */
 export const commands = {
-	signIn: (username: string, password: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser | null>("sign_in", { username, password }, options),
+	signIn: (username: string, password: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser_Serialize | null>("sign_in", { username, password }, options),
+	unlockSession: (userId: string, password: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser_Serialize | null>("unlock_session", { userId, password }, options),
 	getUsersCount: (options?: InvokeOptions) => __TAURI_INVOKE<number>("get_users_count", undefined, options),
-	getUserById: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser | null>("get_user_by_id", { id }, options),
-	getUserByUsername: (username: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser | null>("get_user_by_username", { username }, options),
-	createUser: (user: NewUser_Deserialize, userId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser>("create_user", { user, userId }, options),
-	getUsers: (options?: InvokeOptions) => __TAURI_INVOKE<SafeUser[]>("get_users", undefined, options),
-	updateUser: (id: string, data: UserUpdate_Deserialize, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser>("update_user", { id, data, userId }, options),
-	deleteUser: (id: string, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser>("delete_user", { id, userId }, options),
+	getUserById: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser_Serialize | null>("get_user_by_id", { id }, options),
+	getUserByUsername: (username: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser_Serialize | null>("get_user_by_username", { username }, options),
+	createUser: (user: NewUser_Deserialize, userId: string | null, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser_Serialize>("create_user", { user, userId }, options),
+	getUsers: (options?: InvokeOptions) => __TAURI_INVOKE<SafeUser_Serialize[]>("get_users", undefined, options),
+	updateUser: (id: string, data: UserUpdate_Deserialize, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser_Serialize>("update_user", { id, data, userId }, options),
+	deleteUser: (id: string, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<SafeUser_Serialize>("delete_user", { id, userId }, options),
 	getAllInventories: (options?: InvokeOptions) => __TAURI_INVOKE<Inventory_Serialize[]>("get_all_inventories", undefined, options),
 	createInventory: (name: string, currency: CurrencyCode | null, userId: string, options?: InvokeOptions) => __TAURI_INVOKE<Inventory_Serialize>("create_inventory", { name, currency, userId }, options),
 	getInventoryById: (id: string, options?: InvokeOptions) => __TAURI_INVOKE<Inventory_Serialize | null>("get_inventory_by_id", { id }, options),
@@ -97,6 +98,17 @@ export const commands = {
 	getSafetyCopy: (options?: InvokeOptions) => __TAURI_INVOKE<SafetyCopyInfo | null>("get_safety_copy", undefined, options),
 	restoreSafetyCopy: (admin: AdminCredentials, options?: InvokeOptions) => __TAURI_INVOKE<RestoreCommandOutcome>("restore_safety_copy", { admin }, options),
 	deleteSafetyCopy: (admin: AdminCredentials, options?: InvokeOptions) => __TAURI_INVOKE<null>("delete_safety_copy", { admin }, options),
+	getConflictSummary: (userId: string, options?: InvokeOptions) => __TAURI_INVOKE<ConflictSummary>("get_conflict_summary", { userId }, options),
+	getConflictMarks: (userId: string, options?: InvokeOptions) => __TAURI_INVOKE<ConflictMark[]>("get_conflict_marks", { userId }, options),
+	listConflicts: (userId: string, filter: ConflictFilter_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ConflictListItem_Serialize[]>("list_conflicts", { userId, filter }, options),
+	listConflictHistory: (userId: string, page: number, pageSize: number, filter: ConflictFilter_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<HistoryPage_Serialize>("list_conflict_history", { userId, page, pageSize, filter }, options),
+	/**  `entry_id` may also be a conflict ID: the batch and payment history link by it. */
+	getConflictHistory: (userId: string, entryId: string, options?: InvokeOptions) => __TAURI_INVOKE<HistoryDetails_Serialize>("get_conflict_history", { userId, entryId }, options),
+	getRecordHistory: (userId: string, recordType: string, recordId: string, options?: InvokeOptions) => __TAURI_INVOKE<HistoryItem_Serialize[]>("get_record_history", { userId, recordType, recordId }, options),
+	getConflict: (userId: string, id: string, options?: InvokeOptions) => __TAURI_INVOKE<ConflictDetails_Serialize>("get_conflict", { userId, id }, options),
+	getUncoveredUnits: (userId: string, id: string, choice: Choice_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<number>("get_uncovered_units", { userId, id, choice }, options),
+	previewResolution: (userId: string, id: string, token: string, choice: Choice_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<ResolutionPreview_Serialize>("preview_resolution", { userId, id, token, choice }, options),
+	resolveConflict: (userId: string, id: string, token: string, choice: Choice_Deserialize, options?: InvokeOptions) => __TAURI_INVOKE<HistoryDetails_Serialize>("resolve_conflict", { userId, id, token, choice }, options),
 };
 
 /** Events */
@@ -111,6 +123,23 @@ export const events = {
 export type AdminCredentials = {
 	username: string,
 	password: string,
+};
+
+/**  Answers to the problems a choice causes (FR-026). */
+export type AlsoInput = AlsoInput_Serialize | AlsoInput_Deserialize;
+
+/**  Answers to the problems a choice causes (FR-026). */
+export type AlsoInput_Deserialize = {
+	/**  Sale or purchase id to what happens to its extra money. */
+	money?: { [key in string]: MoneyAnswer },
+	cover?: CoverInput[],
+};
+
+/**  Answers to the problems a choice causes (FR-026). */
+export type AlsoInput_Serialize = {
+	/**  Sale or purchase id to what happens to its extra money. */
+	money: { [key in string]: MoneyAnswer },
+	cover: CoverInput[],
 };
 
 /**  An error safe to serialize over IPC. */
@@ -146,6 +175,10 @@ export type BatchMovement_Deserialize = {
 	purchaseId?: string | null,
 	reference?: string | null,
 	beforeUpgrade: boolean,
+	/**  Why a resolution made this movement; `None` for normal work. */
+	purpose?: Purpose | null,
+	/**  The history entry of the conflict whose resolution made it (spec 012, FR-052). */
+	conflictEntryId?: string | null,
 };
 
 /**  A stock movement of one batch, as shown in the batch history (contracts/ipc-commands.md). */
@@ -161,6 +194,10 @@ export type BatchMovement_Serialize = {
 	purchaseId: string | null,
 	reference: string | null,
 	beforeUpgrade: boolean,
+	/**  Why a resolution made this movement; `None` for normal work. */
+	purpose: Purpose | null,
+	/**  The history entry of the conflict whose resolution made it (spec 012, FR-052). */
+	conflictEntryId: string | null,
 };
 
 /**  A batch and its complete product for batch pickers. */
@@ -187,6 +224,193 @@ export type BatchWithProduct_Serialize = {
 	createdAt: string,
 	product: Product_Serialize,
 };
+
+/**
+ *  The choice as the dialog sends it (contracts/ipc-and-ui.md). A side is named by its key. No `Debug`:
+ *  it can hold a password.
+ */
+export type Choice = Choice_Serialize | Choice_Deserialize;
+
+export type ChoiceOption = ChoiceOption_Serialize | ChoiceOption_Deserialize;
+
+export type ChoiceOption_Deserialize = {
+	kind: string,
+	available: boolean,
+	/**  Why it isn't available. */
+	reason?: ErrorCode | null,
+	options: ChoiceTarget_Deserialize[],
+	/**  Whether it cancels, deletes or removes a payment, so the user confirms it. */
+	confirm: boolean,
+};
+
+export type ChoiceOption_Serialize = {
+	kind: string,
+	available: boolean,
+	/**  Why it isn't available. */
+	reason: ErrorCode | null,
+	options: ChoiceTarget_Serialize[],
+	/**  Whether it cancels, deletes or removes a payment, so the user confirms it. */
+	confirm: boolean,
+};
+
+/**  Something a choice can be applied to: a side, batch, sale, payment, user or inventory. */
+export type ChoiceTarget = ChoiceTarget_Serialize | ChoiceTarget_Deserialize;
+
+/**  Something a choice can be applied to: a side, batch, sale, payment, user or inventory. */
+export type ChoiceTarget_Deserialize = {
+	recordType: string,
+	id: string,
+	title: string,
+	/**  Its stock, units or amount. */
+	amount?: number | null,
+	/**  Of a sale or payment: when it was made. */
+	date?: string | null,
+	/**  Of a sale: what it comes to after its discount. */
+	total?: number | null,
+	/**  Of a batch. */
+	productionDate?: string | null,
+	expirationDate?: string | null,
+	/**  Of a side to keep: why it can't be kept now. */
+	reason?: ErrorCode | null,
+};
+
+/**  Something a choice can be applied to: a side, batch, sale, payment, user or inventory. */
+export type ChoiceTarget_Serialize = {
+	recordType: string,
+	id: string,
+	title: string,
+	/**  Its stock, units or amount. */
+	amount: number | null,
+	/**  Of a sale or payment: when it was made. */
+	date: string | null,
+	/**  Of a sale: what it comes to after its discount. */
+	total: number | null,
+	/**  Of a batch. */
+	productionDate: string | null,
+	expirationDate: string | null,
+	/**  Of a side to keep: why it can't be kept now. */
+	reason: ErrorCode | null,
+};
+
+/**
+ *  The choice as the dialog sends it (contracts/ipc-and-ui.md). A side is named by its key. No `Debug`:
+ *  it can hold a password.
+ */
+export type Choice_Deserialize = 
+/**  A field: a side's value, a new password, or else `value`, where none is no value. */
+{ kind: "value"; value?: FieldValue | null; side?: string | null; password?: string | null } | { kind: "keep" } | { kind: "delete" } | { kind: "keep_side"; side: string; also?: AlsoInput_Deserialize | null } | { kind: "edit"; lines: LineInput_Deserialize[]; discount: number | null; also?: AlsoInput_Deserialize | null } | { kind: "count"; count: number } | 
+/**  The paid amount there is to be. */
+{ kind: "amount"; amount: number | null } | { kind: "assign"; keeper: string; others: { [key in string]: string | null } } | { kind: "promote"; admin: string; user: string } | { kind: "swap"; inventory: string } | { kind: "move"; to: string } | { kind: "remove"; payments: string[] } | { kind: "returned" } | { kind: "cover"; parts: CoverInput[]; also?: AlsoInput_Deserialize | null } | 
+/**  The decision that counts, of two: the side of a dispute. */
+{ kind: "adopt"; side: string; also?: AlsoInput_Deserialize | null } | 
+/**  Checked again. For a shortage, the real count of each batch the decision touched. */
+{ kind: "confirm"; counts?: { [key in string]: number } };
+
+/**
+ *  The choice as the dialog sends it (contracts/ipc-and-ui.md). A side is named by its key. No `Debug`:
+ *  it can hold a password.
+ */
+export type Choice_Serialize = 
+/**  A field: a side's value, a new password, or else `value`, where none is no value. */
+{ kind: "value"; value: FieldValue | null; side: string | null; password: string | null } | { kind: "keep" } | { kind: "delete" } | { kind: "keep_side"; side: string; also: AlsoInput_Serialize | null } | { kind: "edit"; lines: LineInput_Serialize[]; discount: number | null; also: AlsoInput_Serialize | null } | { kind: "count"; count: number } | 
+/**  The paid amount there is to be. */
+{ kind: "amount"; amount: number | null } | { kind: "assign"; keeper: string; others: { [key in string]: string | null } } | { kind: "promote"; admin: string; user: string } | { kind: "swap"; inventory: string } | { kind: "move"; to: string } | { kind: "remove"; payments: string[] } | { kind: "returned" } | { kind: "cover"; parts: CoverInput[]; also: AlsoInput_Serialize | null } | 
+/**  The decision that counts, of two: the side of a dispute. */
+{ kind: "adopt"; side: string; also: AlsoInput_Serialize | null } | 
+/**  Checked again. For a shortage, the real count of each batch the decision touched. */
+{ kind: "confirm"; counts: { [key in string]: number } };
+
+export type CloseReason = "record_deleted" | "changed_here" | "changes_received";
+
+export type ConflictDetails = ConflictDetails_Serialize | ConflictDetails_Deserialize;
+
+export type ConflictDetails_Deserialize = {
+	token: string,
+	currency?: CurrencyCode | null,
+	sides: Side_Deserialize[],
+	records: RecordFigures_Deserialize[],
+	/**  Empty when the user may not resolve it. */
+	choices: ChoiceOption_Deserialize[],
+	/**  For a decision to check again, and for two different decisions. */
+	previous?: HistoryDetails_Deserialize | null,
+} & ConflictListItem_Deserialize;
+
+export type ConflictDetails_Serialize = {
+	token: string,
+	currency: CurrencyCode | null,
+	sides: Side_Serialize[],
+	records: RecordFigures_Serialize[],
+	/**  Empty when the user may not resolve it. */
+	choices: ChoiceOption_Serialize[],
+	/**  For a decision to check again, and for two different decisions. */
+	previous: HistoryDetails_Serialize | null,
+} & ConflictListItem_Serialize;
+
+export type ConflictFilter = ConflictFilter_Serialize | ConflictFilter_Deserialize;
+
+export type ConflictFilter_Deserialize = {
+	type?: string | null,
+	inventoryId?: string | null,
+};
+
+export type ConflictFilter_Serialize = {
+	type: string | null,
+	inventoryId: string | null,
+};
+
+export type ConflictListItem = ConflictListItem_Serialize | ConflictListItem_Deserialize;
+
+export type ConflictListItem_Deserialize = {
+	id: string,
+	type: string,
+	field?: string | null,
+	state: ConflictState,
+	title: string,
+	inventoryId?: string | null,
+	inventoryName?: string | null,
+	makers: Maker_Deserialize[],
+	since: string,
+	/**  The missing units of a shortage. */
+	units?: number | null,
+	canResolve: boolean,
+};
+
+export type ConflictListItem_Serialize = {
+	id: string,
+	type: string,
+	field: string | null,
+	state: ConflictState,
+	title: string,
+	inventoryId: string | null,
+	inventoryName: string | null,
+	makers: Maker_Serialize[],
+	since: string,
+	/**  The missing units of a shortage. */
+	units: number | null,
+	canResolve: boolean,
+};
+
+export type ConflictMark = {
+	recordType: string,
+	recordId: string,
+	conflictIds: string[],
+};
+
+/**  The state of a listed conflict. A resolved one is in the history instead. */
+export type ConflictState = "open" | "needs_review";
+
+export type ConflictSummary = {
+	/**  Unresolved and visible to the user. */
+	unresolved: number,
+	resolvableIds: string[],
+	/**  Changes in a newer format. */
+	updateNeeded: number,
+	/**  Whether the page and its entry exist. */
+	everHad: boolean,
+};
+
+/**  One way of covering missing units. */
+export type CoverInput = { how: "handed_over"; batchId: string; units: number } | { how: "other_batch"; batchId: string; otherBatchId: string; units: number } | { how: "reduce"; saleId: string; batchId: string; units: number } | { how: "cancel"; saleId: string };
 
 /**  The imported currency setting. */
 export type CurrencyCode = "EGP" | "USD" | "EUR" | "SAR" | "AED" | "GBP";
@@ -349,8 +573,52 @@ export type DayRange = {
 	to: string,
 };
 
+export type DeleteCount = {
+	recordType: string,
+	count: number,
+};
+
+export type DeviceKind = "this" | "other";
+
+export type DeviceLabel = DeviceLabel_Serialize | DeviceLabel_Deserialize;
+
+export type DeviceLabel_Deserialize = {
+	kind: DeviceKind,
+	/**  Only for another device, when there are several. */
+	number?: number | null,
+};
+
+export type DeviceLabel_Serialize = {
+	kind: DeviceKind,
+	/**  Only for another device, when there are several. */
+	number: number | null,
+};
+
+/**  A side's line as the edit form takes it. */
+export type EditLine = EditLine_Serialize | EditLine_Deserialize;
+
+/**  A side's line as the edit form takes it. */
+export type EditLine_Deserialize = {
+	productId: string,
+	quantity: number,
+	unitPrice: number | null,
+	/**  Of a purchase line, from its batch. */
+	productionDate?: string | null,
+	expirationDate?: string | null,
+};
+
+/**  A side's line as the edit form takes it. */
+export type EditLine_Serialize = {
+	productId: string,
+	quantity: number,
+	unitPrice: number | null,
+	/**  Of a purchase line, from its batch. */
+	productionDate: string | null,
+	expirationDate: string | null,
+};
+
 /**  Stable error codes returned across the backend boundary. */
-export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "CUSTOMER_NOT_IN_INVENTORY" | "SALE_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "NOT_SUPPORTED" | "NOT_ADMIN" | "BACKUP_PASSWORD_TOO_SHORT" | "BACKUP_WRONG_PASSWORD" | "BACKUP_DAMAGED" | "BACKUP_TOO_NEW" | "BACKUP_WRITE_FAILED" | "RESTORE_FAILED" | "DB_BUSY" | "DATABASE" | "INVALID_DASHBOARD_SETTING" | "PRODUCT_IN_USE" | "PAID_EXCEEDS_TOTAL" | "PAID_BELOW_ZERO" | "INVALID_PAYMENT_AMOUNT" | "ISSUE_NOT_ACKNOWLEDGEABLE" | "SIGN_IN_BLOCKED" | "CHANGE_TOO_LARGE" | "DATASET_MISMATCH" | "SET_TOO_LARGE" | "SET_MALFORMED" | "INVALID_ROLE" | "PRICE_BELOW_ZERO" | "INTERNAL";
+export type ErrorCode = "PHONE_CONFLICT" | "CUSTOMER_HAS_SALES" | "PROVIDER_HAS_PURCHASES" | "PROVIDER_NOT_IN_INVENTORY" | "CUSTOMER_NOT_IN_INVENTORY" | "SALE_NOT_IN_INVENTORY" | "PURCHASE_NOT_IN_INVENTORY" | "PURCHASE_STOCK_SOLD" | "INSUFFICIENT_STOCK" | "PRODUCT_NOT_IN_INVENTORY" | "BATCH_IN_USE" | "USERNAME_TAKEN" | "LAST_ADMIN_DEMOTE" | "LAST_ADMIN_DELETE" | "LAST_INVENTORY" | "USER_HAS_RECORDS" | "NOT_FOUND" | "NOT_IMPLEMENTED" | "NOT_SUPPORTED" | "NOT_ADMIN" | "BACKUP_PASSWORD_TOO_SHORT" | "BACKUP_WRONG_PASSWORD" | "BACKUP_DAMAGED" | "BACKUP_TOO_NEW" | "BACKUP_WRITE_FAILED" | "RESTORE_FAILED" | "DB_BUSY" | "DATABASE" | "INVALID_DASHBOARD_SETTING" | "PRODUCT_IN_USE" | "PAID_EXCEEDS_TOTAL" | "PAID_BELOW_ZERO" | "INVALID_PAYMENT_AMOUNT" | "ISSUE_NOT_ACKNOWLEDGEABLE" | "SIGN_IN_BLOCKED" | "CHANGE_TOO_LARGE" | "DATASET_MISMATCH" | "SET_TOO_LARGE" | "SET_MALFORMED" | "INVALID_ROLE" | "PRICE_BELOW_ZERO" | "CONFLICT_CHANGED" | "CONFLICT_CLOSED" | "RESOLUTION_NOT_ALLOWED" | "CHOICE_NOT_AVAILABLE" | "CHOICE_INCOMPLETE" | "USERNAME_HELD" | "INTERNAL";
 
 /**  A product batch whose expiration date has passed. */
 export type ExpiredBatch = {
@@ -366,6 +634,130 @@ export type ExpiringBatch = {
 	expirationDate: string,
 	quantity: number,
 };
+
+/**  A value a user chose or entered for one field. */
+export type FieldValue = boolean | number | null | string;
+
+export type Figure = Figure_Serialize | Figure_Deserialize;
+
+export type FigureChange = FigureChange_Serialize | FigureChange_Deserialize;
+
+export type FigureChange_Deserialize = {
+	recordType: string,
+	recordId: string,
+	title: string,
+	field: string,
+	before?: SideValue_Deserialize | null,
+	after?: SideValue_Deserialize | null,
+};
+
+export type FigureChange_Serialize = {
+	recordType: string,
+	recordId: string,
+	title: string,
+	field: string,
+	before: SideValue_Serialize | null,
+	after: SideValue_Serialize | null,
+};
+
+export type Figure_Deserialize = {
+	field: string,
+	value: SideValue_Deserialize,
+};
+
+export type Figure_Serialize = {
+	field: string,
+	value: SideValue_Serialize,
+};
+
+export type HistoryDetails = HistoryDetails_Serialize | HistoryDetails_Deserialize;
+
+export type HistoryDetails_Deserialize = {
+	/**  The field concerned, of a conflict about one field. */
+	field?: string | null,
+	/**  The currency of the inventory's amounts. */
+	currency?: CurrencyCode | null,
+	sides: Side_Deserialize[],
+	/**  The values of the choice. */
+	values: Figure_Deserialize[],
+	changes: FigureChange_Deserialize[],
+	/**  The number of changes left out. */
+	cut: number,
+	/**  How many records of each kind went with a delete. */
+	deletes: DeleteCount[],
+	/**  Others who made the same decision. */
+	alsoBy: Maker_Deserialize[],
+	/**  Why it closed by itself. */
+	reason?: CloseReason | null,
+} & HistoryItem_Deserialize;
+
+export type HistoryDetails_Serialize = {
+	/**  The field concerned, of a conflict about one field. */
+	field: string | null,
+	/**  The currency of the inventory's amounts. */
+	currency: CurrencyCode | null,
+	sides: Side_Serialize[],
+	/**  The values of the choice. */
+	values: Figure_Serialize[],
+	changes: FigureChange_Serialize[],
+	/**  The number of changes left out. */
+	cut: number,
+	/**  How many records of each kind went with a delete. */
+	deletes: DeleteCount[],
+	/**  Others who made the same decision. */
+	alsoBy: Maker_Serialize[],
+	/**  Why it closed by itself. */
+	reason: CloseReason | null,
+} & HistoryItem_Serialize;
+
+export type HistoryItem = HistoryItem_Serialize | HistoryItem_Deserialize;
+
+export type HistoryItem_Deserialize = {
+	id: string,
+	/**  Empty for a note written before spec 012, and for a version 1 resolution. */
+	type?: string | null,
+	title: string,
+	inventoryName?: string | null,
+	choice?: string | null,
+	userName?: string | null,
+	device: DeviceLabel_Deserialize,
+	at: string,
+	source: HistorySource,
+	/**  `false` for a decision that another one took the place of. */
+	used: boolean,
+};
+
+export type HistoryItem_Serialize = {
+	id: string,
+	/**  Empty for a note written before spec 012, and for a version 1 resolution. */
+	type: string | null,
+	title: string,
+	inventoryName: string | null,
+	choice: string | null,
+	userName: string | null,
+	device: DeviceLabel_Serialize,
+	at: string,
+	source: HistorySource,
+	/**  `false` for a decision that another one took the place of. */
+	used: boolean,
+};
+
+/**  One page of the history, newest first. */
+export type HistoryPage = HistoryPage_Serialize | HistoryPage_Deserialize;
+
+/**  One page of the history, newest first. */
+export type HistoryPage_Deserialize = {
+	items: HistoryItem_Deserialize[],
+	total: number,
+};
+
+/**  One page of the history, newest first. */
+export type HistoryPage_Serialize = {
+	items: HistoryItem_Serialize[],
+	total: number,
+};
+
+export type HistorySource = "decision" | "closed_by_itself";
 
 /**  Preferences that can safely be applied to the current app stores. */
 export type ImportedPreferences = ImportedPreferences_Serialize | ImportedPreferences_Deserialize;
@@ -423,11 +815,74 @@ export type IssueKind = "negative_stock" | "paid_out_of_range" | "rounded" | "mi
 /**  The imported language setting. */
 export type Language = "en" | "ar";
 
+/**
+ *  A line of an edited sale or purchase, as the sale and purchase forms give it. The batches are chosen
+ *  here, as in a normal edit.
+ */
+export type LineInput = LineInput_Serialize | LineInput_Deserialize;
+
+/**
+ *  A line of an edited sale or purchase, as the sale and purchase forms give it. The batches are chosen
+ *  here, as in a normal edit.
+ */
+export type LineInput_Deserialize = {
+	/**  Empty for a product that the line adds, which has a `name`. */
+	productId: string,
+	/**  Of a purchase line that adds a product. */
+	name?: string | null,
+	quantity: number,
+	unitPrice: number | null,
+	isExpirable?: boolean | null,
+	/**  Of a purchase line. */
+	productionDate?: string | null,
+	expirationDate?: string | null,
+};
+
+/**
+ *  A line of an edited sale or purchase, as the sale and purchase forms give it. The batches are chosen
+ *  here, as in a normal edit.
+ */
+export type LineInput_Serialize = {
+	/**  Empty for a product that the line adds, which has a `name`. */
+	productId: string,
+	/**  Of a purchase line that adds a product. */
+	name: string | null,
+	quantity: number,
+	unitPrice: number | null,
+	isExpirable: boolean | null,
+	/**  Of a purchase line. */
+	productionDate: string | null,
+	expirationDate: string | null,
+};
+
+export type LineValue = {
+	productName: string,
+	quantity: number,
+	unitPrice: number | null,
+};
+
 /**  A product whose total stock is at or below the configured threshold. */
 export type LowStockProduct = {
 	name: string,
 	totalQuantity: number,
 };
+
+export type Maker = Maker_Serialize | Maker_Deserialize;
+
+export type Maker_Deserialize = {
+	device: DeviceLabel_Deserialize,
+	userName?: string | null,
+	at: string,
+};
+
+export type Maker_Serialize = {
+	device: DeviceLabel_Serialize,
+	userName: string | null,
+	at: string,
+};
+
+/**  What happens to the extra money of a sale or purchase: `"returned"`, or the payments to remove. */
+export type MoneyAnswer = Returned | string[];
 
 /**  Paid amounts and gross profit for one local calendar month. */
 export type MonthlyPoint = {
@@ -483,6 +938,13 @@ export type Page<T> = {
 /**  Kind of a payment record (data-model.md `Payment.kind`). */
 export type PaymentKind = "payment" | "correction" | "before_upgrade";
 
+/**  Why a resolution made a payment entry (data-model.md `Payment.purpose`). */
+export type PaymentPurpose = 
+/**  The opposite entry of a removed payment. */
+"removed" | 
+/**  Extra money that was returned. */
+"returned";
+
 /**  A payment of one sale or purchase, as shown in its payment history (contracts/ipc-commands.md). */
 export type PaymentRecord = PaymentRecord_Serialize | PaymentRecord_Deserialize;
 
@@ -493,6 +955,12 @@ export type PaymentRecord_Deserialize = {
 	amount: number | null,
 	kind: PaymentKind,
 	userName?: string | null,
+	/**  Why a resolution made this entry; `None` for normal work. */
+	purpose?: PaymentPurpose | null,
+	/**  The history entry of the conflict whose resolution made it (spec 012, FR-052). */
+	conflictEntryId?: string | null,
+	/**  Whether a later entry removed this payment (spec 012, FR-043). */
+	removed: boolean,
 };
 
 /**  A payment of one sale or purchase, as shown in its payment history (contracts/ipc-commands.md). */
@@ -502,6 +970,12 @@ export type PaymentRecord_Serialize = {
 	amount: number | null,
 	kind: PaymentKind,
 	userName: string | null,
+	/**  Why a resolution made this entry; `None` for normal work. */
+	purpose: PaymentPurpose | null,
+	/**  The history entry of the conflict whose resolution made it (spec 012, FR-052). */
+	conflictEntryId: string | null,
+	/**  Whether a later entry removed this payment (spec 012, FR-043). */
+	removed: boolean,
 };
 
 export type PlatformValue = "win32" | "darwin" | "linux" | "android" | "ios";
@@ -522,6 +996,40 @@ export type PrintPageLabels = {
 	prefix: string,
 	middle: string,
 	suffix: string,
+};
+
+export type Problem = Problem_Serialize | Problem_Deserialize;
+
+export type ProblemCode = "EXTRA_MONEY" | "MISSING_UNITS";
+
+export type Problem_Deserialize = {
+	code: ProblemCode,
+	recordType: string,
+	recordId: string,
+	title: string,
+	amount: number | null,
+	/**  For missing units: the sales that can be reduced or cancelled, each with its units of the batch. */
+	sales: ChoiceTarget_Deserialize[],
+	/**
+	 *  For missing units: the other batches of the product that have stock, as the choice leaves
+	 *  them.
+	 */
+	batches: ChoiceTarget_Deserialize[],
+};
+
+export type Problem_Serialize = {
+	code: ProblemCode,
+	recordType: string,
+	recordId: string,
+	title: string,
+	amount: number | null,
+	/**  For missing units: the sales that can be reduced or cancelled, each with its units of the batch. */
+	sales: ChoiceTarget_Serialize[],
+	/**
+	 *  For missing units: the other batches of the product that have stock, as the choice leaves
+	 *  them.
+	 */
+	batches: ChoiceTarget_Serialize[],
 };
 
 /**  Product fields exposed on the IPC boundary. */
@@ -958,16 +1466,71 @@ export type PurchaseSort = "date" | "payDueDate" | "paidAmount" | "discount" | "
 /**  Payment state derived from a purchase's remaining amount. */
 export type PurchaseStatus = "paid" | "partial";
 
+/**  Why a resolution corrects a batch (data-model.md `StockMovement.purpose`). */
+export type Purpose = 
+/**  The goods had been handed over: the units cover the shortage. */
+"handed_over" | 
+/**  One half of taking units from another batch. */
+"other_batch" | 
+/**  The real count, entered by an admin. */
+"recount";
+
+/**  A record of a conflict as it is now. */
+export type RecordFigures = RecordFigures_Serialize | RecordFigures_Deserialize;
+
+/**  A record of a conflict as it is now. */
+export type RecordFigures_Deserialize = {
+	recordType: string,
+	recordId: string,
+	title: string,
+	figures: Figure_Deserialize[],
+};
+
+/**  A record of a conflict as it is now. */
+export type RecordFigures_Serialize = {
+	recordType: string,
+	recordId: string,
+	title: string,
+	figures: Figure_Serialize[],
+};
+
 /**  A record that a received change set altered. */
 export type RecordRef = {
 	type: string,
 	id: string,
 };
 
+export type ResolutionPreview = ResolutionPreview_Serialize | ResolutionPreview_Deserialize;
+
+export type ResolutionPreview_Deserialize = {
+	token: string,
+	changes: FigureChange_Deserialize[],
+	deletes: DeleteCount[],
+	/**  The paid amount that goes with cancelled sales. */
+	removedPayments: number | null,
+	/**  Saving is possible only when empty. */
+	problems: Problem_Deserialize[],
+};
+
+export type ResolutionPreview_Serialize = {
+	token: string,
+	changes: FigureChange_Serialize[],
+	deletes: DeleteCount[],
+	/**  The paid amount that goes with cancelled sales. */
+	removedPayments: number | null,
+	/**  Saving is possible only when empty. */
+	problems: Problem_Serialize[],
+};
+
 export type RestoreCommandOutcome = { status: "restored"; counts: { [key in string]: number } } | { status: "cancelled" };
 
+export type Returned = "returned";
+
 /**  User fields safe to return to the frontend. */
-export type SafeUser = {
+export type SafeUser = SafeUser_Serialize | SafeUser_Deserialize;
+
+/**  User fields safe to return to the frontend. */
+export type SafeUser_Deserialize = {
 	id: string,
 	firstname: string,
 	lastname: string,
@@ -977,9 +1540,29 @@ export type SafeUser = {
 	updatedAt: string,
 	/**
 	 *  Whether an open conflict stops this user from signing in (spec 011, FR-048). An open session of
-	 *  such a user ends.
+	 *  such a user ends. A held username alone does not count here (spec 012, FR-061).
 	 */
 	signInBlocked: boolean,
+	/**  The username this user chose, while someone else holds it. */
+	heldUsername?: string | null,
+};
+
+/**  User fields safe to return to the frontend. */
+export type SafeUser_Serialize = {
+	id: string,
+	firstname: string,
+	lastname: string,
+	username: string,
+	role: string,
+	createdAt: string,
+	updatedAt: string,
+	/**
+	 *  Whether an open conflict stops this user from signing in (spec 011, FR-048). An open session of
+	 *  such a user ends. A held username alone does not count here (spec 012, FR-061).
+	 */
+	signInBlocked: boolean,
+	/**  The username this user chose, while someone else holds it. */
+	heldUsername: string | null,
 };
 
 export type SafetyCopyInfo = {
@@ -1160,6 +1743,53 @@ export type SaleSort = "date" | "payDueDate" | "paidAmount" | "discount" | "crea
 
 /**  Payment state derived from a sale's remaining amount. */
 export type SaleStatus = "paid" | "partial";
+
+export type Side = Side_Serialize | Side_Deserialize;
+
+/**  A value shown to the user: of a side, a current figure, or before and after in a preview. */
+export type SideValue = SideValue_Serialize | SideValue_Deserialize;
+
+/**  A value shown to the user: of a side, a current figure, or before and after in a preview. */
+export type SideValue_Deserialize = { kind: "text"; value?: string | null } | { kind: "number"; value: number | null } | 
+/**  The items of a sale or purchase. */
+{ kind: "lines"; lines: LineValue[]; discount?: number | null } | 
+/**  A password. */
+{ kind: "hidden" };
+
+/**  A value shown to the user: of a side, a current figure, or before and after in a preview. */
+export type SideValue_Serialize = { kind: "text"; value: string | null } | { kind: "number"; value: number | null } | 
+/**  The items of a sale or purchase. */
+{ kind: "lines"; lines: LineValue[]; discount: number | null } | 
+/**  A password. */
+{ kind: "hidden" };
+
+export type Side_Deserialize = {
+	/**  What a choice names the side by. */
+	key: string,
+	applied: boolean,
+	deleted: boolean,
+	value?: SideValue_Deserialize | null,
+	/**  The field that `value` is, when it is one. */
+	field?: string | null,
+	/**  Which parts differ between the sides. */
+	differs: string[],
+	/**  The lines of `value`, when it has lines, with what the edit form needs to start from them. */
+	editLines?: EditLine_Deserialize[] | null,
+} & Maker_Deserialize;
+
+export type Side_Serialize = {
+	/**  What a choice names the side by. */
+	key: string,
+	applied: boolean,
+	deleted: boolean,
+	value: SideValue_Serialize | null,
+	/**  The field that `value` is, when it is one. */
+	field: string | null,
+	/**  Which parts differ between the sides. */
+	differs: string[],
+	/**  The lines of `value`, when it has lines, with what the edit form needs to start from them. */
+	editLines: EditLine_Serialize[] | null,
+} & Maker_Serialize;
 
 /**  Direction used by the closed customer and provider sort enums. */
 export type SortDirection = "asc" | "desc";

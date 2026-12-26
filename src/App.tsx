@@ -6,7 +6,7 @@ import { Toaster } from '@/components/ui/sonner.tsx';
 import { ConfirmProvider } from '@/context/confirm-context.tsx';
 import { applyPrimaryColor } from '@/lib/color-theme.ts';
 import { queryClient } from '@/lib/query-client.ts';
-import Router from '@/router.tsx';
+import Router, { router } from '@/router.tsx';
 import { useCurrentLang } from '@/store/lang.store.ts';
 import { useCurrentSettings } from '@/store/settings.store.ts';
 import OldAppRemovalDialog from '@/components/dialogs/old-app-removal-dialog.tsx';
@@ -16,6 +16,7 @@ import { useBackButton } from '@/hooks/use-back-button.ts';
 import { useLock } from '@/hooks/use-lock.ts';
 import { useLockStore } from '@/store/lock.store.ts';
 import { LockScreen } from '@/components/lock-screen.tsx';
+import { ConflictNotice } from '@/components/conflicts/conflict-notice.tsx';
 import StartupGate from '@/components/startup-gate.tsx';
 
 // initialize translations
@@ -71,6 +72,8 @@ function AppRouter() {
     <>
       <Router key={appKey} />
       <LockScreen />
+      {/* Through the router, so the Android back button can leave the page again. */}
+      <ConflictNotice onReview={() => void router.navigate('/conflicts')} />
     </>
   );
 }

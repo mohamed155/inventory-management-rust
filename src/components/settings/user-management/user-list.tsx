@@ -3,6 +3,7 @@ import { Edit, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { ReviewMark } from '@/components/conflicts/review-mark.tsx';
 import { Button } from '@/components/ui/button.tsx';
 import {
   Table,
@@ -12,6 +13,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table.tsx';
+import { useLinkedRecord } from '@/hooks/use-linked-record.ts';
 import { useConfirm } from '@/context/confirm-context.tsx';
 import type { CurrentUser } from '@/models/user.ts';
 import { deleteUser, getUsers } from '@/services/auth.ts';
@@ -37,6 +39,11 @@ function UserList() {
     setEditingUser(user);
     setEditDialogOpen(true);
   };
+
+  useLinkedRecord(['User'], async ({ id }) => {
+    const user = (await getUsers()).find((one) => one.id === id);
+    if (user) handleEdit(user as CurrentUser);
+  });
 
   const handleDelete = async (user: CurrentUser) => {
     const confirmed = await confirm({
@@ -78,7 +85,12 @@ function UserList() {
             <TableRow key={user.id}>
               <TableCell>{user.firstname}</TableCell>
               <TableCell>{user.lastname}</TableCell>
-              <TableCell>{user.username}</TableCell>
+              <TableCell>
+                <span className="flex flex-wrap items-center gap-2">
+                  {user.username}
+                  <ReviewMark records={[{ type: 'User', id: user.id }]} />
+                </span>
+              </TableCell>
               <TableCell>{getRoleLabel(user.role)}</TableCell>
               <TableCell>
                 <div className="flex gap-2">

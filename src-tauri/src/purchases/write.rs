@@ -4,9 +4,9 @@ use uuid::Uuid;
 
 use crate::error::{AppError, ErrorCode};
 use crate::ledger::issues::close_paid_out_of_range_issue;
-use crate::ledger::movements::{record_movement, MovementLink};
+use crate::ledger::movements::{record_movement, record_movement_on, MovementLink};
 use crate::ledger::payments::{record_payment, to_cents, PaymentTarget};
-use crate::ledger::{self, Actor, MovementType, PaymentKind};
+use crate::ledger::{self, Actor, MovementType, OnProblem, PaymentKind, Problem};
 use crate::providers::{self, ProviderInput};
 use crate::sync::transaction::LoggedTransaction;
 use crate::time;
@@ -218,12 +218,13 @@ pub fn create(
 ) -> Result<Purchase, AppError> {
     let actor = ledger::acting_user(connection, &input.user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
-    let purchase = create_in_transaction(&transaction, &actor, inventory_id, input)?;
+    let purchase = create_in(&transaction, &actor, inventory_id, input)?;
     transaction.commit()?;
     Ok(purchase)
 }
 
-fn create_in_transaction(
+/// The inner part of [`create`], in the caller's change (spec 012, research R6).
+pub fn create_in(
     transaction: &Transaction<'_>,
     actor: &Actor,
     inventory_id: &str,
@@ -406,7 +407,14 @@ pub fn update_with_items(
 ) -> Result<Purchase, AppError> {
     let actor = ledger::acting_user(connection, &input.user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
-    let purchase = update_with_items_in_transaction(&transaction, &actor, inventory_id, id, input)?;
+    let (purchase, _) = update_with_items_in(
+        &transaction,
+        &actor,
+        inventory_id,
+        id,
+        input,
+        OnProblem::Refuse,
+    )?;
     transaction.commit()?;
     Ok(purchase)
 }
@@ -559,13 +567,18 @@ fn create_product_for_edit(
     Ok(product_id)
 }
 
-fn update_with_items_in_transaction(
+/// The inner part of [`update_with_items`], in the caller's change (spec 012, research R6).
+/// With [`OnProblem::Report`], units that were already sold and money above the new total are saved
+/// as far as they can be and returned as problems (FR-026).
+pub fn update_with_items_in(
     transaction: &Transaction<'_>,
     actor: &Actor,
     inventory_id: &str,
     purchase_id: &str,
     input: &PurchaseInput,
-) -> Result<Purchase, AppError> {
+    on: OnProblem,
+) -> Result<(Purchase, Vec<Problem>), AppError> {
+    let mut problems = Vec::new();
     let exists = transaction
         .query_row(
             "SELECT 1 FROM Purchase WHERE id = ?1 AND inventoryId = ?2",
@@ -733,9 +746,10 @@ fn update_with_items_in_transaction(
                 [&batch_id],
                 |row| row.get(0),
             )?;
-            if current_quantity
-                .checked_add(delta)
-                .is_none_or(|quantity| quantity < 0)
+            if on == OnProblem::Refuse
+                && current_quantity
+                    .checked_add(delta)
+                    .is_none_or(|quantity| quantity < 0)
             {
                 let floor = old_quantity.saturating_sub(current_quantity).max(0);
                 return Err(AppError::with_detail(
@@ -743,15 +757,16 @@ fn update_with_items_in_transaction(
                     format!("{}:{floor}", group.key.product_id),
                 ));
             }
-            record_movement(
+            let missing = record_movement_on(
                 transaction,
                 actor,
                 &batch_id,
                 i64::from(delta),
                 MovementType::PurchaseEdited,
-                None,
                 MovementLink::Purchase(purchase_id),
+                on,
             )?;
+            note_missing(&mut problems, &batch_id, missing);
         } else {
             let batch_id = Uuid::new_v4().to_string();
             group.batch_id.clone_from(&batch_id);
@@ -785,22 +800,23 @@ fn update_with_items_in_transaction(
         let Some(current_quantity) = current_quantity else {
             continue;
         };
-        if current_quantity < old.quantity {
+        if on == OnProblem::Refuse && current_quantity < old.quantity {
             let floor = (old.quantity - current_quantity).max(0);
             return Err(AppError::with_detail(
                 ErrorCode::InsufficientStock,
                 format!("{}:{floor}", old.key.product_id),
             ));
         }
-        record_movement(
+        let missing = record_movement_on(
             transaction,
             actor,
             &old.batch_id,
             -i64::from(old.quantity),
             MovementType::PurchaseEdited,
-            None,
             MovementLink::Purchase(purchase_id),
+            on,
         )?;
+        note_missing(&mut problems, &old.batch_id, missing);
     }
 
     let mut lines = Vec::with_capacity(resolved_lines.len());
@@ -866,13 +882,33 @@ fn update_with_items_in_transaction(
     if input.paid_amount < 0.0 {
         return Err(AppError::new(ErrorCode::PaidBelowZero));
     }
-    if input.paid_amount - (gross - input.discount.unwrap_or(0.0)) > 0.005 {
+    let total = gross - input.discount.unwrap_or(0.0);
+    let extra = input.paid_amount - total;
+    // No change of the payments settles a total below 0, so that is refused in every mode (FR-025).
+    if extra > 0.005 && (on == OnProblem::Refuse || total < -0.005) {
         return Err(AppError::new(ErrorCode::PaidExceedsTotal));
     }
     record_paid_change(transaction, actor, purchase_id, input.paid_amount)?;
-    // The paid amount was checked against the new total above, so a flagged paid amount is fixed.
-    close_paid_out_of_range_issue(transaction, actor, PaymentTarget::Purchase(purchase_id))?;
-    purchase_by_id(transaction, purchase_id)
+    if extra > 0.005 {
+        problems.push(Problem::ExtraMoney {
+            record_type: "Purchase",
+            record_id: purchase_id.to_owned(),
+            cents: (extra * 100.0).round() as i64,
+        });
+    } else {
+        // The paid amount is within the new total, so a flagged paid amount is fixed.
+        close_paid_out_of_range_issue(transaction, actor, PaymentTarget::Purchase(purchase_id))?;
+    }
+    Ok((purchase_by_id(transaction, purchase_id)?, problems))
+}
+
+fn note_missing(problems: &mut Vec<Problem>, batch_id: &str, units: i64) {
+    if units > 0 {
+        problems.push(Problem::MissingUnits {
+            batch_id: batch_id.to_owned(),
+            units,
+        });
+    }
 }
 
 /// Saves a new payment for a purchase (FR-021): `amount`, which must be above 0 and at most the
@@ -884,12 +920,13 @@ pub fn update_payment(
 ) -> Result<Purchase, AppError> {
     let actor = ledger::acting_user(connection, &input.user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
-    let purchase = update_payment_in_transaction(&transaction, &actor, id, input)?;
+    let purchase = update_payment_in(&transaction, &actor, id, input)?;
     transaction.commit()?;
     Ok(purchase)
 }
 
-fn update_payment_in_transaction(
+/// The inner part of [`update_payment`], in the caller's change (spec 012, research R6).
+pub fn update_payment_in(
     transaction: &Transaction<'_>,
     actor: &Actor,
     id: &str,
@@ -929,12 +966,13 @@ fn update_payment_in_transaction(
 pub fn delete(connection: &Connection, id: &str, user_id: &str) -> Result<Purchase, AppError> {
     let actor = ledger::acting_user(connection, user_id)?;
     let transaction = LoggedTransaction::begin(connection, &actor)?;
-    let purchase = delete_in_transaction(&transaction, &actor, id)?;
+    let purchase = delete_in(&transaction, &actor, id)?;
     transaction.commit()?;
     Ok(purchase)
 }
 
-fn delete_in_transaction(
+/// The inner part of [`delete`], in the caller's change (spec 012, research R6).
+pub fn delete_in(
     transaction: &Transaction<'_>,
     actor: &Actor,
     purchase_id: &str,

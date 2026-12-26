@@ -66,9 +66,10 @@ function Login() {
         toast(t('Invalid username or password'));
       }
     } catch (error) {
-      const blocked =
-        error instanceof BackendError && error.code === 'SIGN_IN_BLOCKED';
-      toast(blocked ? error.message : t('Invalid username or password'));
+      const explained =
+        error instanceof BackendError &&
+        (error.code === 'SIGN_IN_BLOCKED' || error.code === 'USERNAME_HELD');
+      toast(explained ? error.message : t('Invalid username or password'));
     }
   };
 

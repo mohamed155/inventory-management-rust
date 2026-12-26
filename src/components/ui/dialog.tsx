@@ -6,6 +6,7 @@ import type * as React from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { cn } from '@/lib/utils';
+import { useHoldNotices } from '@/store/dialogs.store.ts';
 
 function Dialog({
   ...props
@@ -47,6 +48,12 @@ function DialogOverlay({
   );
 }
 
+/** Mounted with the content, so controlled and triggered dialogs are both counted. */
+function HoldNotices() {
+  useHoldNotices(true);
+  return null;
+}
+
 function DialogContent({
   className,
   children,
@@ -77,6 +84,7 @@ function DialogContent({
         )}
         {...props}
       >
+        <HoldNotices />
         {children}
         {showCloseButton && (
           <DialogPrimitive.Close

@@ -47,6 +47,12 @@ const errorKeys = {
   DATASET_MISMATCH: 'These changes belong to a different shop.',
   SET_TOO_LARGE: 'This set of changes is too large.',
   SET_MALFORMED: 'This set of changes is damaged or not supported.',
+  CONFLICT_CHANGED: 'conflicts.error.CONFLICT_CHANGED',
+  CONFLICT_CLOSED: 'conflicts.error.CONFLICT_CLOSED',
+  RESOLUTION_NOT_ALLOWED: 'conflicts.error.RESOLUTION_NOT_ALLOWED',
+  CHOICE_NOT_AVAILABLE: 'conflicts.error.CHOICE_NOT_AVAILABLE',
+  CHOICE_INCOMPLETE: 'conflicts.error.CHOICE_INCOMPLETE',
+  USERNAME_HELD: 'conflicts.error.USERNAME_HELD',
 } satisfies Record<ErrorCode, string> & Record<string, string>;
 
 export type BackendErrorCode = keyof typeof errorKeys;

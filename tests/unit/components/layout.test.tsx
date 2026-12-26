@@ -1,8 +1,10 @@
 // @vitest-environment jsdom
 import { QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { MemoryRouter } from 'react-router';
+import { stubBackend } from '../../setup/backend.ts';
+import { useCurrentUserStore } from '@/store/user.store.ts';
+import { MemoryRouter, useNavigate } from 'react-router';
 import { ConfirmProvider } from '@/context/confirm-context.tsx';
 import Layout from '@/layout.tsx';
 import { createAppQueryClient } from '@/lib/query-client.ts';
@@ -27,7 +29,16 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-beforeEach(async () => { await i18n.changeLanguage('en'); });
+const updater = () => ({
+  onUpdateAvailable: vi.fn(),
+  onUpdateDownloaded: vi.fn(),
+  onUpdateError: vi.fn(),
+});
+
+beforeEach(async () => {
+  stubBackend(updater());
+  await i18n.changeLanguage('en');
+});
 
 describe('mobile layout', () => {
   it('opens a drawer containing navigation, inventory, settings, and logout below md', () => {
@@ -77,6 +88,69 @@ describe('mobile layout', () => {
 
     expect(screen.getByRole('button', { name: 'Dashboard' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: i18n.t('menu.open') })).toBeNull();
+    client.clear();
+  });
+});
+
+/** A page change that no menu item asked for, as a review mark in the drawer makes. */
+function Elsewhere() {
+  const navigate = useNavigate();
+  return <>
+    <button type="button" data-testid="elsewhere" onClick={() => navigate('/conflicts?record=a')}>go</button>
+    <button type="button" data-testid="back" onClick={() => navigate(-1)}>back</button>
+  </>;
+}
+
+describe('phone menu button with conflicts (FR-012)', () => {
+  afterEach(() => useCurrentUserStore.setState({ currentUser: null }));
+
+  const renderPhone = (unresolved: number) => {
+    matchMedia(true);
+    stubBackend({
+      ...updater(),
+      // The layout reads the signed-in user again, and signs out one it cannot find.
+      getUserById: vi.fn().mockResolvedValue({ success: true, data: { id: 'user-1' } }),
+      getConflictSummary: vi.fn().mockResolvedValue({
+        success: true,
+        data: { unresolved, resolvableIds: [], updateNeeded: 0, everHad: true },
+      }),
+    });
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
+    const client = createAppQueryClient();
+    render(<ConfirmProvider><MemoryRouter><QueryClientProvider client={client}><Layout /><Elsewhere /></QueryClientProvider></MemoryRouter></ConfirmProvider>);
+    return client;
+  };
+
+  it('shows the number on the menu button and says it', async () => {
+    const client = renderPhone(3);
+
+    const menu = await screen.findByRole('button', { name: 'Menu, 3 conflicts need review' });
+    expect(menu.querySelector('[aria-hidden="true"]:not(svg)')?.textContent).toBe('3');
+    expect(document.querySelector('header')?.children).toHaveLength(2);
+    client.clear();
+  });
+
+  it('keeps its name when there is nothing to review', async () => {
+    const client = renderPhone(0);
+
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const menu = screen.getByRole('button', { name: i18n.t('menu.open') });
+    expect(menu.textContent).toBe('');
+    client.clear();
+  });
+
+  it('closes the drawer when the page changes, as a mark inside it does', async () => {
+    const client = renderPhone(1);
+    fireEvent.click(await screen.findByRole('button', { name: /^Menu/ }));
+
+    expect(screen.getByRole('button', { name: i18n.t('menu.close') })).toBeTruthy();
+    fireEvent.click(screen.getByTestId('elsewhere'));
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: i18n.t('menu.close') })).toBeNull());
+    // Back returns to the page the menu was opened on; the menu stays closed.
+    fireEvent.click(screen.getByTestId('back'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole('button', { name: i18n.t('menu.close') })).toBeNull();
     client.clear();
   });
 });

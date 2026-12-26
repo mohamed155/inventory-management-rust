@@ -23,6 +23,8 @@ pub(super) enum Code {
     Rejected(&'static str),
     /// Another content under the `(device, seq)` of a stored change.
     IdReused,
+    /// A decision its user was not allowed to make.
+    NotAllowed,
     /// Failed an envelope check. Nothing in it can be trusted, so no change is named.
     NotStored,
 }
@@ -35,6 +37,7 @@ impl Code {
             Self::Rejected(reason) => format!("rejected: {reason}"),
             Self::IdReused => "id_reused".to_owned(),
             Self::NotStored => "not_stored".to_owned(),
+            Self::NotAllowed => "RESOLUTION_NOT_ALLOWED".to_owned(),
         }
     }
 }
@@ -61,6 +64,15 @@ fn place(connection: &Connection, change_id: i64) -> Result<(i64, i64), AppError
         [change_id],
         |row| Ok((row.get(0)?, row.get(1)?)),
     )?)
+}
+
+/// Notes once that the decision in the change `(device, seq)` was not allowed, and so has no effect
+/// (spec 012 FR-034).
+pub(super) fn note_not_allowed(
+    connection: &Connection,
+    (device, seq): (i64, i64),
+) -> Result<(), AppError> {
+    insert(connection, Code::NotAllowed, Some(device), Some(seq))
 }
 
 /// The reason of a change that replay leaves out because it uses an id that is taken.

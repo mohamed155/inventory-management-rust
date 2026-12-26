@@ -32,8 +32,13 @@ This repository rewrites the current Electron app at `/Volumes/external/inventor
   (`LoggedTransaction`), `capture.rs` and `compose.rs` (captured rows to one change), `format.rs` and
   `validate.rs` (change format and its checks), `clock.rs`, `actor.rs`, `identity.rs` (device and dataset
   IDs), `start.rs` (starting changes of an upgraded database), `receive.rs` (exchange), `replay/`
-  (business data from the log), `conflicts.rs` (listing and resolving) and `diagnostics.rs`. No release
-  build can receive or resolve changes (`src-tauri/tests/sync_not_exposed.rs`).
+  (business data from the log), `conflicts.rs` (conflict IDs and rows; its older `resolve` is for tests
+  only, do not call it from the app), `resolve.rs` (preview and save of one decision), `validate_v2.rs`
+  and `diagnostics.rs`. Release builds can resolve conflicts but cannot send, receive or exchange changes (`src-tauri/tests/sync_not_exposed.rs`).
+- `src-tauri/src/conflicts/`: listing and resolving conflicts (spec 012). `view.rs` and `history.rs`
+  (reads), `choices.rs` (what can be chosen), `effects.rs` (what a choice writes), `commands.rs` (IPC).
+- `src/components/conflicts/`: the popup, list, dialog, review marks and history entries; the page is
+  `src/pages/conflicts.tsx`.
 - `src-tauri/src/dashboard/`: read-only dashboard and report figures (`sql.rs` shared expressions,
   `figures.rs` SQL figures, `dates.rs` local-date figures, `commands.rs` IPC).
 - `src-tauri/src/reporting.rs` (Sentry, allowlist `before_send`), `updater.rs` (update state machine),
@@ -99,7 +104,8 @@ Formats and tables: `specs/011-change-log-merge/contracts/change-format.md` and 
 - **Change format version 1 is frozen.** Stored and exchanged payloads are kept byte for byte, and every
   device must reach the same result from them. A new or changed check, operation or field needs a new
   body version `v`; never edit what version 1 accepts. The field lists, enum values and limits are
-  written out in `sync/validate.rs`, not read from the tables.
+  written out in `sync/validate.rs`, not read from the tables. Version 2's checks are in
+  `sync/validate_v2.rs`.
 - **`Change.payload` is stored compressed** (zlib). Read it with `Change::from_stored` or
   `sync::format::stored_bytes` (both bounded), and set `resolves` on every insert. Exchange, comparisons
   and size limits use the uncompressed bytes.
@@ -115,6 +121,28 @@ Formats and tables: `specs/011-change-log-merge/contracts/change-format.md` and 
 
 Only `src/lib/backend.ts` may import `@tauri-apps/api` or `src/lib/bindings.ts`.
 Treat `/Volumes/external/inventory-management` as read-only reference code and data.
+
+## Resolving conflicts (spec 012)
+
+Formats and tables: `specs/012-resolve-conflicts/contracts/resolution-format.md`, `ipc-and-ui.md` and
+`data-model.md`.
+
+- **`sync::resolve::run` is the only path that resolves in the app.** A choice runs the normal write
+  functions where one exists, and a preview runs the same steps as a save, then rolls the database
+  back. Do not work out the figures of a preview separately. Only `src/conflicts/` calls it from outside `sync/`.
+- **Body version 2 is for resolutions only**: exactly one `resolve` operation. Every other change keeps
+  `v: 1`. Version 1 stays frozen; the one difference is that a resolution its user was not allowed to
+  make now has no effect.
+- **Who may decide** follows from the conflict's type, record type and field
+  (`sync/replay/permission.rs`), checked on the device and again in replay. For a dispute, the original
+  conflict counts.
+- **`purpose` and `conflictId`** mark the stock movements and payments a resolution makes, and are null
+  for normal work. Stock: `handed_over`, `other_batch`, `recount`. Payments: `removed` (with
+  `removesId`) and `returned`. New entries of these go through `ledger/`.
+- **Dialogs do not replace each other**: `ConfirmProvider` queues a second question behind the first.
+  `DialogContent` (`ui/dialog.tsx`) counts itself in `src/store/dialogs.store.ts`, and the conflict popup
+  waits until the count is 0. A page that holds typed, unsaved text, or a dialog built without
+  `DialogContent`, reports itself with `useHoldNotices`.
 
 ## Required gates
 

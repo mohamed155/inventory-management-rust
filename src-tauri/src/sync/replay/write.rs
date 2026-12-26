@@ -12,9 +12,9 @@ use rusqlite::{params, params_from_iter, Connection, Transaction};
 
 use crate::error::AppError;
 use crate::ledger;
-use crate::sync::capture::current_row;
+use crate::sync::capture::{current_row, Row};
 use crate::sync::compose::{lines, movement, payment};
-use crate::sync::format::Movement;
+use crate::sync::format::{Mark, Movement, PaymentOp};
 use crate::sync::replay::payments::Paid;
 use crate::sync::replay::{stock, unique, Key, Record, State, RECORD_TABLES};
 use crate::sync::start;
@@ -79,6 +79,7 @@ pub(super) fn apply(transaction: &Transaction<'_>, state: &State) -> Result<Vec<
     }
     insert_lines(transaction, state, &changed_units)?;
     applied_amounts(transaction, state)?;
+    delete_skipped_rows(transaction, state)?;
     insert_movements(transaction, state)?;
     insert_payments(transaction, state)?;
     field_heads(transaction, state)?;
@@ -370,6 +371,17 @@ fn applied_amounts(connection: &Connection, state: &State) -> Result<(), AppErro
     Ok(())
 }
 
+/// Whether a stored row holds what `mark` says, in the columns only a resolution writes.
+pub(super) fn same_mark(row: &Row, mark: &Mark) -> bool {
+    let text = |column: &str| match row.get(column) {
+        Some(SqlValue::Text(text)) => Some(text.as_str()),
+        _ => None,
+    };
+    text("conflictId") == mark.conflict_id.as_deref()
+        && text("purpose") == mark.purpose.as_deref()
+        && text("removesId") == mark.removes.as_deref()
+}
+
 /// Whether a stored movement is the one the log holds. A link to a record that the log does not hold is
 /// only in this database.
 pub(super) fn same_movement(
@@ -390,9 +402,50 @@ pub(super) fn same_movement(
     Ok(stored == *logged)
 }
 
-/// Removes a movement or payment row whose id the log gives to another one, which only a received
-/// change that used a taken id can have written. The rows are otherwise never removed, which `trigger`
-/// sees to; it is put back at once, in the same transaction.
+/// Removes the rows that only decisions without effect write: the same decision as one that counts,
+/// which may have needed fewer of them (research R3), or one that was not allowed.
+fn delete_skipped_rows(connection: &Connection, state: &State) -> Result<(), AppError> {
+    let written: HashSet<&str> = state
+        .payments
+        .iter()
+        .map(|payment| payment.id.as_str())
+        .collect();
+    for id in &state.resolutions.skipped_rows {
+        if state.movement_index.contains_key(id) || written.contains(id.as_str()) {
+            continue;
+        }
+        for (table, trigger, links) in [
+            (
+                "StockMovement",
+                "stock_movement_no_delete",
+                &["batchId"][..],
+            ),
+            (
+                "Payment",
+                "payment_no_delete",
+                &["saleId", "purchaseId"][..],
+            ),
+        ] {
+            let Some(row) = current_row(connection, table, id)? else {
+                continue;
+            };
+            // Part of the log says nothing about the rows of the records it did not select.
+            let own = links.iter().any(|link| {
+                matches!(row.get(*link), Some(SqlValue::Text(record)) if state.wants_id(record))
+            });
+            if own {
+                replace_row(connection, table, trigger, id)?;
+                connection.execute("DELETE FROM AppliedAmount WHERE recordId = ?1", [id])?;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Removes a movement or payment row: one whose id the log gives to another one, which only a
+/// received change that used a taken id can have written, or one that no change writes now. The rows
+/// are otherwise never removed, which `trigger` sees to; it is put back at once, in the same
+/// transaction.
 fn replace_row(
     connection: &Connection,
     table: &str,
@@ -410,6 +463,13 @@ fn replace_row(
     Ok(())
 }
 
+/// Whether a stored payment is the one the log holds. What a correction replaces is not stored.
+fn stored_payment(row: &Row, logged: &PaymentOp) -> Result<bool, AppError> {
+    let mut logged = logged.clone();
+    logged.replaces = None;
+    Ok(payment(row)? == logged)
+}
+
 /// Adds the movements that are missing. A stored movement is never edited: one that differs from the log
 /// is replaced.
 fn insert_movements(connection: &Connection, state: &State) -> Result<(), AppError> {
@@ -420,12 +480,14 @@ fn insert_movements(connection: &Connection, state: &State) -> Result<(), AppErr
             continue;
         }
         match current_row(connection, "StockMovement", &moved.movement.id)? {
-            None => ledger::movements::restore(connection, &moved.movement)?,
-            Some(row) if same_movement(connection, movement(&row)?, &moved.movement)? => {}
+            None => ledger::movements::restore(connection, &moved.movement, &moved.mark)?,
+            Some(row)
+                if same_mark(&row, &moved.mark)
+                    && same_movement(connection, movement(&row)?, &moved.movement)? => {}
             Some(_) => {
                 let id = &moved.movement.id;
                 replace_row(connection, "StockMovement", "stock_movement_no_delete", id)?;
-                ledger::movements::restore(connection, &moved.movement)?;
+                ledger::movements::restore(connection, &moved.movement, &moved.mark)?;
             }
         }
     }
@@ -433,7 +495,7 @@ fn insert_movements(connection: &Connection, state: &State) -> Result<(), AppErr
 }
 
 fn insert_payments(connection: &Connection, state: &State) -> Result<(), AppError> {
-    for wanted in &state.payments {
+    for (wanted, mark) in state.payments.iter().zip(&state.payment_marks) {
         let removed = match (&wanted.sale_id, &wanted.purchase_id) {
             (Some(id), _) => state.is_removed("Sale", id),
             (_, Some(id)) => state.is_removed("Purchase", id),
@@ -444,11 +506,11 @@ fn insert_payments(connection: &Connection, state: &State) -> Result<(), AppErro
             continue;
         }
         match current_row(connection, "Payment", &wanted.id)? {
-            None => ledger::payments::restore(connection, wanted)?,
-            Some(row) if payment(&row)? == *wanted => {}
+            None => ledger::payments::restore(connection, wanted, mark)?,
+            Some(row) if same_mark(&row, mark) && stored_payment(&row, wanted)? => {}
             Some(_) => {
                 replace_row(connection, "Payment", "payment_no_delete", &wanted.id)?;
-                ledger::payments::restore(connection, wanted)?;
+                ledger::payments::restore(connection, wanted, mark)?;
             }
         }
     }

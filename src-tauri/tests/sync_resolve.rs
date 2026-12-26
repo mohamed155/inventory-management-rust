@@ -544,7 +544,7 @@ fn a_body_that_cannot_be_read_counts_as_one_that_may_resolve() {
     let mut envelope: Value = serde_json::from_slice(&line).unwrap();
     assert!(!Change::parse(&line).unwrap().may_resolve());
 
-    envelope["v"] = json!(2);
+    envelope["v"] = json!(3);
     envelope["body"] = json!({"ops": [{"op": "something-newer"}]});
     let newer = serde_json::to_vec(&envelope).unwrap();
 

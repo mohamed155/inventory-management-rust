@@ -197,6 +197,20 @@ fn sales_commands_are_registered_in_all_three_surfaces() {
 }
 
 #[test]
+fn unlock_session_is_registered_in_every_surface() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for (file, entry) in [
+        ("src/lib.rs", "users::commands::unlock_session"),
+        ("build.rs", "\"unlock_session\""),
+        ("capabilities/main.json", "\"allow-unlock-session\""),
+        ("capabilities/mobile.json", "\"allow-unlock-session\""),
+    ] {
+        let source = fs::read_to_string(root.join(file)).expect("read the surface");
+        assert!(source.contains(entry), "{entry} missing from {file}");
+    }
+}
+
+#[test]
 fn sales_request_types_are_closed_and_encode_the_contract_names() {
     let params: SaleListParams = serde_json::from_str(
         r#"{"page":1,"sort":"customerName","direction":"desc","filter":{"date":{"from":"2026-12-09T00:00:00.000Z","to":"2026-12-09T23:59:59.999Z"},"paidAmount":0,"status":"partial"}}"#,
@@ -359,4 +373,32 @@ fn every_command_is_allowed_on_desktop_and_on_mobile() {
             .all(|permission| !permission.starts_with("core:window:")),
         "mobile.json must not grant window permissions"
     );
+}
+
+#[test]
+fn the_conflict_read_commands_are_registered_in_every_surface() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    for command in [
+        "get_conflict_summary",
+        "get_conflict_marks",
+        "list_conflicts",
+        "list_conflict_history",
+        "get_conflict_history",
+        "get_record_history",
+        "get_conflict",
+        "get_uncovered_units",
+        "preview_resolution",
+        "resolve_conflict",
+    ] {
+        let permission = format!("\"allow-{}\"", command.replace('_', "-"));
+        for (file, entry) in [
+            ("src/lib.rs", format!("conflicts::commands::{command}")),
+            ("build.rs", format!("\"{command}\"")),
+            ("capabilities/main.json", permission.clone()),
+            ("capabilities/mobile.json", permission.clone()),
+        ] {
+            let source = fs::read_to_string(root.join(file)).expect("read the surface");
+            assert!(source.contains(&entry), "{entry} missing from {file}");
+        }
+    }
 }

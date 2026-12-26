@@ -9,16 +9,19 @@ import { Edit, Eye, Funnel, FunnelX, Plus, Trash2 } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import { toast } from 'sonner';
+import { ReviewMark } from '@/components/conflicts/review-mark.tsx';
 import DataTable from '@/components/data-table.tsx';
 import ProviderDetailsDialog from '@/components/dialogs/provider-details-dialog.tsx';
 import ProviderDialog from '@/components/dialogs/provider-dialog.tsx';
 import { Button } from '@/components/ui/button.tsx';
+import { useLinkedRecord } from '@/hooks/use-linked-record.ts';
 import { useConfirm } from '@/context/confirm-context.tsx';
 import {
   createProvider,
   deleteProvider,
   getAllProvidersPaginated,
   updateProvider,
+  getProviderById,
 } from '@/services/providers.ts';
 import { isPhoneConflictError } from '@/util/phone.ts';
 import type { Provider } from '../../generated/prisma/browser.ts';
@@ -82,6 +85,11 @@ function Providers() {
     setDialogOpen(true);
   }, []);
 
+  useLinkedRecord(['Provider'], async ({ id }) => {
+    const provider = await getProviderById(id);
+    if (provider) editProvider(provider as unknown as Provider);
+  });
+
   const viewProvider = useCallback((provider: Provider) => {
     setViewingProvider(provider);
     setDetailsOpen(true);
@@ -112,7 +120,17 @@ function Providers() {
 
   const columns = useMemo<ColumnDef<Provider>[]>(
     () => [
-      { accessorKey: 'name', header: () => t('Name'), meta: { mobile: 'primary' } },
+      {
+        accessorKey: 'name',
+        header: () => t('Name'),
+        cell: (info) => (
+          <span className="flex flex-wrap items-center gap-2">
+            {info.getValue() as string}
+            <ReviewMark records={[{ type: 'Provider', id: info.row.original.id }]} />
+          </span>
+        ),
+        meta: { mobile: 'primary' },
+      },
       { accessorKey: 'phone', header: () => t('Phone') },
       { accessorKey: 'address', header: () => t('Address') },
       {

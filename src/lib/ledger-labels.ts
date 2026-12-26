@@ -1,7 +1,26 @@
 import type { TFunction } from 'i18next';
-import type { IssueKind, MovementType, PaymentKind } from '@/models/ledger.ts';
+import type {
+  IssueKind,
+  MovementPurpose,
+  MovementType,
+  PaymentKind,
+  PaymentPurpose,
+} from '@/models/ledger.ts';
 
-export function movementTypeLabel(t: TFunction, type: MovementType): string {
+export function movementTypeLabel(
+  t: TFunction,
+  type: MovementType,
+  purpose: MovementPurpose | null = null,
+): string {
+  // A decision's entry is named for why it was made, not as an ordinary correction (spec 012).
+  switch (purpose) {
+    case 'handed_over':
+      return t('Handed over, shortage covered');
+    case 'other_batch':
+      return t('Moved between batches');
+    case 'recount':
+      return t('Stock recount');
+  }
   switch (type) {
     case 'starting_quantity':
       return t('Starting quantity');
@@ -24,7 +43,17 @@ export function movementTypeLabel(t: TFunction, type: MovementType): string {
   }
 }
 
-export function paymentKindLabel(t: TFunction, kind: PaymentKind): string {
+export function paymentKindLabel(
+  t: TFunction,
+  kind: PaymentKind,
+  purpose: PaymentPurpose | null = null,
+): string {
+  switch (purpose) {
+    case 'removed':
+      return t('Removal of a payment');
+    case 'returned':
+      return t('Money returned');
+  }
   switch (kind) {
     case 'payment':
       return t('Payment');

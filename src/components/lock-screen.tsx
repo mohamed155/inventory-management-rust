@@ -11,7 +11,7 @@ import {
 import { Input } from '@/components/ui/input.tsx';
 import { isMobilePlatform } from '@/lib/backend.ts';
 import { BackendError } from '@/lib/backend-errors.ts';
-import { signIn } from '@/services/auth.ts';
+import { signIn, unlockSession } from '@/services/auth.ts';
 import { useCurrentUserStore } from '@/store/user.store.ts';
 import { useLockStore } from '@/store/lock.store.ts';
 
@@ -37,11 +37,13 @@ export function LockScreen() {
 
   const submit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const loginName = otherUserMode ? username : currentUser?.username;
-    if (!loginName) return;
+    if (!currentUser || (otherUserMode && !username)) return;
     setError('');
     try {
-      const user = await signIn(loginName, password);
+      // By id for the signed-in user, whose username may have changed since (spec 012, FR-061).
+      const user = otherUserMode
+        ? await signIn(username, password)
+        : await unlockSession(currentUser.id, password);
       if (!user) {
         setError(t('lock.wrongPassword'));
         return;
@@ -56,9 +58,10 @@ export function LockScreen() {
       setPassword('');
       setUsername('');
     } catch (error) {
-      const blocked =
-        error instanceof BackendError && error.code === 'SIGN_IN_BLOCKED';
-      setError(blocked ? error.message : t('lock.wrongPassword'));
+      const explained =
+        error instanceof BackendError &&
+        (error.code === 'SIGN_IN_BLOCKED' || error.code === 'USERNAME_HELD');
+      setError(explained ? error.message : t('lock.wrongPassword'));
     }
   };
 

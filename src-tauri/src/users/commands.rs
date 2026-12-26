@@ -20,6 +20,19 @@ pub async fn sign_in(
 
 #[tauri::command]
 #[specta::specta]
+pub async fn unlock_session(
+    db: State<'_, Db>,
+    user_id: String,
+    password: String,
+) -> Result<Option<SafeUser>, AppError> {
+    db.run("unlock_session", move |connection| {
+        repo::unlock_session(connection, &user_id, &password)
+    })
+    .await
+}
+
+#[tauri::command]
+#[specta::specta]
 pub async fn get_users_count(db: State<'_, Db>) -> Result<i32, AppError> {
     db.run("get_users_count", |connection| {
         ipc_count(repo::count(connection)?)

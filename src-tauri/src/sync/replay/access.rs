@@ -33,6 +33,23 @@ impl Reason {
     }
 }
 
+/// One `SignInBlock` row.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct Block {
+    pub(super) reason: Reason,
+    /// The username the user chose, only for [`Reason::UsernameHeld`].
+    claimed: Option<String>,
+}
+
+impl From<Reason> for Block {
+    fn from(reason: Reason) -> Self {
+        Self {
+            reason,
+            claimed: None,
+        }
+    }
+}
+
 /// The username of every user as its own writes leave it, by id. Taken before [`unique::settle`], which
 /// gives another one to a user whose claim is held.
 pub(super) fn usernames(state: &State) -> HashMap<String, SqlValue> {
@@ -85,7 +102,12 @@ pub(super) fn settle(
                 .insert("role".to_owned(), text("assistant".to_owned()));
         }
         if let Some(&reason) = user.reasons.first() {
-            state.blocks.insert(record.key.1.clone(), reason);
+            let id = &record.key.1;
+            let claimed = match wanted.get(id) {
+                Some(SqlValue::Text(name)) if reason == Reason::UsernameHeld => Some(name.clone()),
+                _ => None,
+            };
+            state.blocks.insert(id.clone(), Block { reason, claimed });
         }
     }
 }
@@ -260,14 +282,14 @@ fn swap_claims(state: &mut State, kept: &str, name: &str) {
 /// Makes `SignInBlock` hold exactly `blocks`, writing only what differs.
 pub(super) fn store(
     connection: &Connection,
-    blocks: &BTreeMap<String, Reason>,
+    blocks: &BTreeMap<String, Block>,
 ) -> Result<(), AppError> {
-    for (user, reason) in blocks {
+    for (user, block) in blocks {
         connection.execute(
-            "INSERT INTO SignInBlock (userId, reason) VALUES (?1, ?2)
-             ON CONFLICT(userId) DO UPDATE SET reason = excluded.reason
-             WHERE reason IS NOT excluded.reason",
-            params![user, reason.as_str()],
+            "INSERT INTO SignInBlock (userId, reason, claimed) VALUES (?1, ?2, ?3)
+             ON CONFLICT(userId) DO UPDATE SET reason = excluded.reason, claimed = excluded.claimed
+             WHERE reason IS NOT excluded.reason OR claimed IS NOT excluded.claimed",
+            params![user, block.reason.as_str(), block.claimed],
         )?;
     }
     let stored = connection

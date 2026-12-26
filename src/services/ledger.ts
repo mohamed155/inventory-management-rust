@@ -30,6 +30,8 @@ const toMovement = (row: BatchMovementDto): MovementRow => ({
   purchaseId: row.purchaseId ?? null,
   reference: row.reference ?? null,
   beforeUpgrade: row.beforeUpgrade,
+  purpose: row.purpose ?? null,
+  conflictEntryId: row.conflictEntryId ?? null,
 });
 
 const toPayment = (row: PaymentRecordDto): PaymentRow => ({
@@ -38,6 +40,9 @@ const toPayment = (row: PaymentRecordDto): PaymentRow => ({
   amount: row.amount ?? 0,
   kind: row.kind,
   userName: row.userName ?? null,
+  purpose: row.purpose ?? null,
+  conflictEntryId: row.conflictEntryId ?? null,
+  removed: row.removed ?? false,
 });
 
 const toIssue = (row: DataIssueDto): DataIssueRow => ({

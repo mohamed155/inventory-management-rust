@@ -3,6 +3,7 @@
 use tauri::Manager;
 
 pub mod backup;
+pub mod conflicts;
 pub mod contacts;
 pub mod customers;
 pub mod dashboard;
@@ -36,6 +37,7 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
         ])
         .commands(tauri_specta::collect_commands![
             users::commands::sign_in,
+            users::commands::unlock_session,
             users::commands::get_users_count,
             users::commands::get_user_by_id,
             users::commands::get_user_by_username,
@@ -117,6 +119,16 @@ pub fn specta_builder() -> tauri_specta::Builder<tauri::Wry> {
             backup::commands::get_safety_copy,
             backup::commands::restore_safety_copy,
             backup::commands::delete_safety_copy,
+            conflicts::commands::get_conflict_summary,
+            conflicts::commands::get_conflict_marks,
+            conflicts::commands::list_conflicts,
+            conflicts::commands::list_conflict_history,
+            conflicts::commands::get_conflict_history,
+            conflicts::commands::get_record_history,
+            conflicts::commands::get_conflict,
+            conflicts::commands::get_uncovered_units,
+            conflicts::commands::preview_resolution,
+            conflicts::commands::resolve_conflict,
         ])
 }
 

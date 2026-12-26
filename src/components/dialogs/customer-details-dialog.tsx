@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
+import { ReviewMark } from '@/components/conflicts/review-mark.tsx';
 import { useCurrency } from '@/hooks/use-currency.ts';
 import { Badge } from '@/components/ui/badge.tsx';
 import {
@@ -61,6 +62,7 @@ function CustomerDetailsDialog({
       <DialogContent className="w-fit sm:max-w-fit max-w-[calc(100%-2rem)] max-h-[85vh] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>{t('Customer Details')}</DialogTitle>
+          <ReviewMark records={[{ type: 'Customer', id: customer.id }]} className="self-start" />
         </DialogHeader>
 
         <div className="space-y-4">
@@ -137,9 +139,12 @@ function CustomerDetailsDialog({
                             {sale.remainingCost} {t(currency)}
                           </TableCell>
                           <TableCell>
-                            <Badge variant={isPaid ? 'default' : 'secondary'}>
-                              {isPaid ? t('Paid') : t('Partial')}
-                            </Badge>
+                            <span className="flex flex-wrap items-center gap-2">
+                              <Badge variant={isPaid ? 'default' : 'secondary'}>
+                                {isPaid ? t('Paid') : t('Partial')}
+                              </Badge>
+                              <ReviewMark records={[{ type: 'Sale', id: sale.id }]} />
+                            </span>
                           </TableCell>
                         </TableRow>
                       );

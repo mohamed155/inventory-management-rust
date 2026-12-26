@@ -21,9 +21,15 @@ use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
 use common::sync::{
-    assert_converged, assert_invariants, converge, db_time, envelope, lines_of, now_ms, set_of,
-    snapshot, Replica, Shop, DAY_MS, INVENTORY, STOCK,
+    assert_converged, assert_invariants, assert_nothing_unlisted, assert_stored, converge, db_time,
+    envelope, lines_of, now_ms, records, set_of, snapshot, tick, Replica, Resolving, Shop, World,
+    DAY_MS, INVENTORY, PRICE, STOCK,
 };
+use inventory_management::conflicts::effects::{Choice, CoverInput, FieldValue, LineInput};
+use inventory_management::conflicts::view::{
+    details, preview, save as save_choice, uncovered_units,
+};
+use inventory_management::conflicts::{ChoiceOption, ChoiceTarget, FigureChange};
 use inventory_management::customers::{repo as customers, CustomerInput};
 use inventory_management::error::{AppError, ErrorCode};
 use inventory_management::inventories::repo as inventories;
@@ -35,17 +41,20 @@ use inventory_management::purchases::write as purchase_write;
 use inventory_management::purchases::{PurchaseInput, PurchaseLineInput, PurchasePaymentInput};
 use inventory_management::sales::write as sale_write;
 use inventory_management::sales::{SaleInput, SaleLineInput, SalePaymentInput};
-use inventory_management::sync::actor::acting_user;
+use inventory_management::sync::actor::{acting_user, Actor};
 use inventory_management::sync::conflicts::{
     conflicts, resolve, ConflictFilter, FieldChoice, Resolution,
 };
-use inventory_management::sync::format::stored_bytes;
+use inventory_management::sync::format::{stored_bytes, v2};
+#[cfg(debug_assertions)]
+use inventory_management::sync::replay::replays;
 use inventory_management::users::repo as users;
 use proptest::collection::vec;
 use proptest::prelude::*;
 use proptest::test_runner::{Config, TestRunner};
 use rusqlite::types::Value;
 use rusqlite::{params, OptionalExtension};
+use serde_json::json;
 
 const DEFAULT_CASES: u32 = 24;
 const LONG_RUN_CASES: u32 = 200;
@@ -309,16 +318,66 @@ fn step<S: Strategy<Value = Save>>(save: fn() -> S) -> impl Strategy<Value = Ste
     ]
 }
 
-fn history<S: Strategy<Value = Save>>(save: fn() -> S) -> impl Strategy<Value = History> {
+/// Two databases change one field of a customer without seeing each other, one gets everything the
+/// other has and settles an open conflict. Single random steps seldom leave a conflict open where a
+/// `Resolve` falls, so a long run could otherwise have no resolution at all.
+fn dispute() -> impl Strategy<Value = Vec<Step>> {
+    (
+        0..5u8,
+        0..4u8,
+        any::<u64>(),
+        1..=4u8,
+        any::<u8>(),
+        any::<bool>(),
+    )
+        .prop_map(|(from, column, seed, set_size, target, rewrite)| {
+            // Neighbours, so they are two databases however many there are.
+            let to = from + 1;
+            let edit = |device| Step::Save {
+                device,
+                // The oldest customer, which every database holds unless it was deleted.
+                save: Save::EditCustomer { target: 0, column },
+            };
+            vec![
+                edit(from),
+                edit(to),
+                Step::Deliver {
+                    from,
+                    to,
+                    seed,
+                    share: 4,
+                    set_size,
+                    repeat: false,
+                    fault: Fault::None,
+                },
+                Step::Save {
+                    device: to,
+                    save: Save::Resolve { target, rewrite },
+                },
+            ]
+        })
+}
+
+/// With `disputes`, a few of the random steps are a `dispute` instead.
+fn history<S: Strategy<Value = Save> + 'static>(
+    save: fn() -> S,
+    disputes: bool,
+) -> impl Strategy<Value = History> {
     (3..=5usize).prop_flat_map(move |databases| {
+        let one = step(save).prop_map(|step| vec![step]);
+        let steps = if disputes {
+            prop_oneof![29 => one, 1 => dispute()].boxed()
+        } else {
+            one.boxed()
+        };
         (
             vec(-1..=1i64, databases),
-            vec(step(save), 1..=MAX_STEPS),
+            vec(steps, 1..=MAX_STEPS),
             any::<u64>(),
         )
             .prop_map(|(clocks, steps, newcomer_seed)| History {
                 clocks,
-                steps,
+                steps: steps.into_iter().flatten().collect(),
                 newcomer_seed,
             })
     })
@@ -1540,7 +1599,7 @@ fn open<'a>(clocks: &'a [i64], reached: &'a Reached) -> Run<'a> {
 #[test]
 fn random_histories_converge_without_losing_a_change() {
     let reached = Reached::default();
-    let cases = run_histories(any_save, false, &reached);
+    let cases = run_histories(any_save, false, true, &reached);
     if cases < DEFAULT_CASES {
         return;
     }
@@ -1585,16 +1644,18 @@ fn random_histories_converge_without_losing_a_change() {
 #[test]
 fn trading_histories_converge_without_losing_a_change() {
     let reached = Reached::default();
-    if run_histories(trading_save, true, &reached) >= LONG_RUN_CASES {
+    if run_histories(trading_save, true, false, &reached) >= LONG_RUN_CASES {
         assert!(reached.saves_beside_conflicts.get() > 0, "no save replayed");
     }
 }
 
 /// Runs `PROPTEST_CASES` histories made of `save`, and returns how many. With `shared`, the databases
-/// first exchange what they were set up with, so no customer or user arrives during a history.
-fn run_histories<S: Strategy<Value = Save>>(
+/// first exchange what they were set up with, so no customer or user arrives during a history. With
+/// `disputes`, the histories have `dispute` blocks.
+fn run_histories<S: Strategy<Value = Save> + 'static>(
     save: fn() -> S,
     shared: bool,
+    disputes: bool,
     reached: &Reached,
 ) -> u32 {
     let cases = std::env::var("PROPTEST_CASES")
@@ -1608,7 +1669,7 @@ fn run_histories<S: Strategy<Value = Save>>(
         failure_persistence: None,
         ..Config::default()
     });
-    let result = runner.run(&history(save), |history| {
+    let result = runner.run(&history(save, disputes), |history| {
         let mut run = open(&history.clocks, reached);
         let databases = run.replicas.len();
         if shared {
@@ -2017,4 +2078,1800 @@ fn the_same_first_edit_on_two_devices_counts_whoever_had_not_seen() {
 
     assert_converged(&[&a, &b, &c]);
     everywhere(&[&a, &b, &c], "Customer", &other, "phone", Some("0300"));
+}
+
+// ---- version 2 resolutions (spec 012 T045) ------------------------------------------------------
+
+#[derive(Clone, Debug)]
+enum Decided {
+    Sell {
+        db: usize,
+        batch: usize,
+        quantity: i32,
+    },
+    Count {
+        db: usize,
+        batch: usize,
+        quantity: i32,
+    },
+    DeleteSale {
+        db: usize,
+        pick: usize,
+    },
+    Address {
+        db: usize,
+        value: u8,
+    },
+    Exchange {
+        from: usize,
+        to: usize,
+    },
+    Resolve {
+        db: usize,
+        pick: usize,
+        cancel: bool,
+    },
+}
+
+fn decided() -> impl Strategy<Value = Decided> {
+    let db = 0..3_usize;
+    let batch = 0..2_usize;
+    prop_oneof![
+        5 => (db.clone(), batch.clone(), 1..=STOCK * 2 / 3)
+            .prop_map(|(db, batch, quantity)| Decided::Sell { db, batch, quantity }),
+        2 => (db.clone(), batch, 0..STOCK)
+            .prop_map(|(db, batch, quantity)| Decided::Count { db, batch, quantity }),
+        1 => (db.clone(), 0..8_usize).prop_map(|(db, pick)| Decided::DeleteSale { db, pick }),
+        2 => (db.clone(), 0..3_u8).prop_map(|(db, value)| Decided::Address { db, value }),
+        5 => (db.clone(), 1..3_usize)
+            .prop_map(|(from, step)| Decided::Exchange { from, to: (from + step) % 3 }),
+        4 => (db, 0..8_usize, any::<bool>())
+            .prop_map(|(db, pick, cancel)| Decided::Resolve { db, pick, cancel }),
+    ]
+}
+
+fn ids(replica: &Replica, sql: &str, of: &str) -> Vec<String> {
+    replica
+        .prepare(sql)
+        .unwrap()
+        .query_map([of], |row| row.get(0))
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap()
+}
+
+/// The decision about the open conflict, built from what `replica` holds. `None` for a type this
+/// test doesn't decide, or one whose figures don't allow it.
+fn decision(replica: &Replica, conflict: &str, cancel: bool) -> Option<(Resolving, String)> {
+    let (kind, scope, units): (String, String, Option<i64>) = replica
+        .query_row(
+            "SELECT type, scopeId, units FROM Conflict WHERE id = ?1",
+            [conflict],
+            |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+        )
+        .unwrap();
+    let mut resolving = Resolving::of(replica, conflict, json!({"kind": "keep"}));
+    resolving.round = replica
+        .query_row(
+            "SELECT COALESCE(MAX(round), 0) + 1 FROM Decision WHERE conflictId = ?1",
+            [conflict],
+            |row| row.get::<_, i64>(0),
+        )
+        .unwrap() as u64;
+    let writes = resolving.side_writes(None);
+    match kind.as_str() {
+        "field" => {
+            let column: String = replica
+                .query_row(
+                    "SELECT field FROM Conflict WHERE id = ?1",
+                    [conflict],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            if column != "address" {
+                return None;
+            }
+            resolving.choice = json!({"kind": "value", "value": "Decided St"});
+            resolving.ops = vec![json!({"op": "set", "type": "Customer", "id": scope,
+                "fields": {"address": {"value": "Decided St", "replaces": writes}}})];
+        }
+        "count_correction" => {
+            let side = writes.first()?.clone();
+            resolving.choice = json!({"kind": "keep_side", "write": side});
+            resolving.ops = vec![json!({"op": "pick", "type": "ProductBatch", "id": scope,
+                "field": "count_correction", "write": side})];
+        }
+        "shortage" => {
+            let units = units?;
+            resolving.covers = json!({ scope.clone(): units });
+            let short_sale = resolving.sides["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|part| part[3] == "Sale" && part[2] == "held")
+                .and_then(|part| part[4].as_str())
+                .map(str::to_owned);
+            let lines: Vec<(String, i64)> = short_sale.as_ref().map_or_else(Vec::new, |sale| {
+                replica
+                    .prepare("SELECT batchId, quantity FROM SaleItem WHERE saleId = ?1")
+                    .unwrap()
+                    .query_map([sale], |row| Ok((row.get(0)?, row.get(1)?)))
+                    .unwrap()
+                    .collect::<rusqlite::Result<_>>()
+                    .unwrap()
+            });
+            let returned: i64 = lines
+                .iter()
+                .filter(|line| line.0 == scope)
+                .map(|line| line.1)
+                .sum();
+            // Another batch of the product with the stock, when the short sale has the units here.
+            let other: Option<String> = replica
+                .query_row(
+                    "SELECT b.id FROM ProductBatch b JOIN ProductBatch s ON s.productId = b.productId
+                     WHERE s.id = ?1 AND b.id <> s.id AND b.quantity >= ?2 ORDER BY b.id LIMIT 1",
+                    params![scope, units],
+                    |row| row.get(0),
+                )
+                .optional()
+                .unwrap();
+            match short_sale {
+                Some(sale) if !cancel && returned >= units && other.is_some() => {
+                    let other = other?;
+                    let (product, price): (String, f64) = replica
+                        .query_row(
+                            "SELECT productId, unitPrice FROM SaleItem WHERE saleId = ?1 LIMIT 1",
+                            [&sale],
+                            |row| Ok((row.get(0)?, row.get(1)?)),
+                        )
+                        .unwrap();
+                    let mut moved: BTreeMap<String, i64> = BTreeMap::new();
+                    for (batch, quantity) in &lines {
+                        *moved.entry(batch.clone()).or_default() += quantity;
+                    }
+                    *moved.entry(scope.clone()).or_default() -= units;
+                    *moved.entry(other.clone()).or_default() += units;
+                    let new_lines: Vec<_> = moved
+                        .iter()
+                        .filter(|(_, &quantity)| quantity > 0)
+                        .map(|(batch, quantity)| {
+                            json!({"id": "", "productId": product, "batchId": batch,
+                                "quantity": quantity, "unitPrice": price})
+                        })
+                        .collect();
+                    let movements: Vec<_> = [(&scope, units), (&other, -units)]
+                        .iter()
+                        .map(|(batch, change)| {
+                            json!({"id": "", "batchId": batch, "change": change,
+                                "kind": "sale_edited", "saleId": sale,
+                                "createdAt": DATE, "beforeUpgrade": false})
+                        })
+                        .collect();
+                    let creation = replica
+                        .lines()
+                        .iter()
+                        .map(|line| envelope(line))
+                        .find(|change| {
+                            change["body"]["ops"].as_array().is_some_and(|ops| {
+                                ops.iter()
+                                    .any(|op| op["op"] == "create" && op["id"] == sale.as_str())
+                            })
+                        })
+                        .map(|change| json!([change["device"], change["seq"]]))?;
+                    resolving.choice = json!({"kind": "cover", "parts": [{"how": "other_batch",
+                        "batchId": scope, "otherBatchId": other, "units": units}]});
+                    resolving.ops = vec![json!({"op": "items", "type": "Sale", "id": sale,
+                        "lines": new_lines, "movements": movements, "replaces": [creation]})];
+                    return Some((resolving, "other_batch".to_owned()));
+                }
+                Some(sale) if cancel && returned >= units => {
+                    let movements: Vec<_> = lines
+                        .iter()
+                        .map(|(batch, quantity)| {
+                            json!({"id": "", "batchId": batch, "change": quantity,
+                                "kind": "sale_deleted", "saleId": sale,
+                                "createdAt": DATE, "beforeUpgrade": false})
+                        })
+                        .collect();
+                    resolving.choice =
+                        json!({"kind": "cover", "parts": [{"how": "cancel", "saleId": sale}]});
+                    resolving.ops = vec![json!({"op": "delete", "type": "Sale", "id": sale,
+                        "movements": movements})];
+                }
+                _ => {
+                    resolving.choice = json!({"kind": "cover", "parts": [
+                        {"how": "handed_over", "batchId": scope, "units": units}]});
+                    resolving.ops = vec![json!({"op": "movement", "id": "", "batchId": scope,
+                        "change": units, "kind": "stock_correction", "purpose": "handed_over",
+                        "createdAt": DATE, "beforeUpgrade": false})];
+                }
+            }
+        }
+        // The held decision or the applied one, taken as it is.
+        "resolution" => {
+            let role = if cancel { "held" } else { "applied" };
+            let write = resolving.sides["parts"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|part| part[2] == role)
+                .map(|part| json!([part[0], part[1]]))?;
+            resolving.choice = json!({"kind": "adopt", "write": write});
+            resolving.ops = vec![json!({"op": "adopt", "write": write})];
+            return Some((resolving, "adopt".to_owned()));
+        }
+        _ => return None,
+    }
+    Some((resolving, kind))
+}
+
+/// Decisions made one after another, among sales, counts and exchanges: replaying part of the log
+/// gives what replaying all of it does, and no batch goes below 0 (SC-004).
+#[test]
+fn version_2_decisions_replay_the_same_in_part_and_in_full() {
+    let cases = std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|cases| cases.parse().ok())
+        .unwrap_or(DEFAULT_CASES);
+    let mut runner = TestRunner::new(Config {
+        cases,
+        max_shrink_iters: 300,
+        failure_persistence: None,
+        ..Config::default()
+    });
+    let made: std::cell::RefCell<BTreeMap<String, usize>> = Default::default();
+    let result = runner.run(&vec(decided(), 10..40), |steps| {
+        let world = World::new(3);
+        let shop = world.product(0);
+        let second = products::create(
+            &world.dbs[0],
+            &world.inventories[0],
+            &ProductBatchInput {
+                id: None,
+                product_id: Some(shop.product.clone()),
+                name: None,
+                description: None,
+                unit_price: Some(PRICE),
+                is_expirable: Some(false),
+                quantity: STOCK,
+                production_date: None,
+                expiration_date: None,
+                user_id: world.admins[0].clone(),
+                note: None,
+            },
+        )
+        .unwrap()
+        .id;
+        world.merge();
+        let batches = [shop.batch.clone(), second];
+        let shop_of = |db: usize, batch: usize| Shop {
+            batch: batches[batch].clone(),
+            ..shop.as_user(&world.admins[db])
+        };
+        let quantity = |db: usize, batch: usize| -> i64 {
+            world.dbs[db].value("ProductBatch", &batches[batch], "quantity")
+        };
+        // The helper needs a change of its own on the database that decides.
+        world.dbs[2].edit_at(
+            now_ms(),
+            &world.admins[2],
+            "Customer",
+            &shop.customer,
+            "address",
+            "First St",
+        );
+        // Every case starts from a shortage, so that there is something to decide.
+        for db in [0, 1] {
+            world.dbs[db].sell_in(
+                &world.inventories[0],
+                &shop_of(db, 0),
+                &shop.customer,
+                STOCK,
+            );
+            tick();
+        }
+        world.merge();
+
+        for step in &steps {
+            #[cfg(debug_assertions)]
+            replays::take();
+            let changed = match *step {
+                Decided::Sell {
+                    db,
+                    batch,
+                    quantity: wanted,
+                } => {
+                    if quantity(db, batch) >= i64::from(wanted) {
+                        let shop = shop_of(db, batch);
+                        world.dbs[db].sell_in(&world.inventories[0], &shop, &shop.customer, wanted);
+                    }
+                    db
+                }
+                Decided::Count {
+                    db,
+                    batch,
+                    quantity: counted,
+                } => {
+                    let shop = shop_of(db, batch);
+                    let input = ProductBatchInput {
+                        id: Some(shop.batch.clone()),
+                        product_id: Some(shop.product.clone()),
+                        name: None,
+                        description: None,
+                        unit_price: Some(PRICE),
+                        is_expirable: Some(false),
+                        quantity: counted,
+                        production_date: None,
+                        expiration_date: None,
+                        user_id: shop.user.clone(),
+                        note: None,
+                    };
+                    products::update(&world.dbs[db], &shop.batch, &input).unwrap();
+                    db
+                }
+                Decided::DeleteSale { db, pick } => {
+                    let sales = ids(
+                        &world.dbs[db],
+                        "SELECT id FROM Sale WHERE inventoryId = ?1 ORDER BY id",
+                        &world.inventories[0],
+                    );
+                    if let Some(sale) = sales.get(pick % sales.len().max(1)) {
+                        world.dbs[db].delete_sale(&shop_of(db, 0), sale);
+                    }
+                    db
+                }
+                Decided::Address { db, value } => {
+                    world.dbs[db].edit_at(
+                        now_ms(),
+                        &world.admins[db],
+                        "Customer",
+                        &shop.customer,
+                        "address",
+                        format!("Street {value}"),
+                    );
+                    db
+                }
+                Decided::Exchange { from, to } => {
+                    world.dbs[to].pull(&world.dbs[from]);
+                    to
+                }
+                Decided::Resolve { db, pick, cancel } => {
+                    let replica = &world.dbs[db];
+                    let open = ids(
+                        replica,
+                        "SELECT id FROM Conflict WHERE state = 'open' AND ?1 = '' ORDER BY id",
+                        "",
+                    );
+                    if let Some(conflict) = open.get(pick % open.len().max(1)) {
+                        if let Some((resolving, kind)) = decision(replica, conflict, cancel) {
+                            let admin = &world.admins[db];
+                            if resolving.check(replica, admin).is_ok() {
+                                resolving.store(replica, admin);
+                                *made.borrow_mut().entry(kind).or_default() += 1;
+                            }
+                        }
+                    }
+                    db
+                }
+            };
+            // Without this, the comparison below could be of full replays only.
+            #[cfg(debug_assertions)]
+            if replays::take() == (0, 1) && made.borrow().contains_key("shortage") {
+                *made.borrow_mut().entry("partial".to_owned()).or_default() += 1;
+            }
+            tick();
+            // A full rebuild changes nothing.
+            assert_invariants(&world.dbs[changed]);
+            let below: i64 = world.dbs[changed]
+                .query_row(
+                    "SELECT COUNT(*) FROM ProductBatch WHERE quantity < 0",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            prop_assert_eq!(below, 0);
+        }
+        let all: Vec<&Replica> = world.dbs.iter().collect();
+        converge(&all);
+        assert_converged(&all);
+        Ok(())
+    });
+    if let Err(error) = result {
+        panic!("{error}");
+    }
+    let made = made.into_inner();
+    println!("{made:?}");
+    #[cfg(debug_assertions)]
+    assert!(
+        cases < DEFAULT_CASES || made.contains_key("partial"),
+        "no partial replay after a decision: {made:?}"
+    );
+    // Every case starts with a shortage. The others come up only a few times in a default run, so
+    // requiring them there would fail now and then for nothing.
+    let required = [
+        ("shortage", DEFAULT_CASES),
+        ("field", LONG_RUN_CASES),
+        ("count_correction", LONG_RUN_CASES),
+        ("other_batch", LONG_RUN_CASES),
+        ("adopt", LONG_RUN_CASES),
+    ];
+    for (kind, from) in required {
+        assert!(
+            cases < from || made.contains_key(kind),
+            "no {kind} decision in {made:?}"
+        );
+    }
+}
+
+// ---- who may decide (spec 012 T067) -------------------------------------------------------------
+
+#[derive(Clone, Debug)]
+enum Judged {
+    Address {
+        db: usize,
+        value: u8,
+    },
+    Price {
+        db: usize,
+        value: u8,
+    },
+    Role {
+        db: usize,
+        user: usize,
+        admin: bool,
+    },
+    Exchange {
+        from: usize,
+        to: usize,
+    },
+    Decide {
+        db: usize,
+        pick: usize,
+        assistant: bool,
+        side: bool,
+    },
+}
+
+fn judged() -> impl Strategy<Value = Judged> {
+    let db = 0..3_usize;
+    prop_oneof![
+        2 => (db.clone(), 0..3_u8).prop_map(|(db, value)| Judged::Address { db, value }),
+        2 => (db.clone(), 1..4_u8).prop_map(|(db, value)| Judged::Price { db, value }),
+        2 => (db.clone(), 0..6_usize, any::<bool>())
+            .prop_map(|(db, user, admin)| Judged::Role { db, user, admin }),
+        5 => (db.clone(), 1..3_usize)
+            .prop_map(|(from, step)| Judged::Exchange { from, to: (from + step) % 3 }),
+        4 => (db, 0..8_usize, any::<bool>(), any::<bool>()).prop_map(
+            |(db, pick, assistant, side)| Judged::Decide { db, pick, assistant, side }
+        ),
+    ]
+}
+
+/// Previews and saves the choice of one side of `conflict`, as the dialog would. `false` when the
+/// device refuses it.
+fn decide_by_command(replica: &Replica, user: &str, conflict: &str, side: bool) -> bool {
+    let Ok(actor) = acting_user(replica, user) else {
+        return false;
+    };
+    let Ok(shown) = details(replica, &actor, conflict) else {
+        return false;
+    };
+    let kind: String = replica.value("Conflict", conflict, "type");
+    let sides = ids(
+        replica,
+        "SELECT d.deviceId || ':' || p.seq FROM ConflictPart p
+         JOIN Device d ON d.localId = p.device
+         WHERE p.conflictId = ?1 AND p.role <> 'involved' ORDER BY 1",
+        conflict,
+    );
+    let Some(chosen) = sides.get(usize::from(side) % sides.len().max(1)).cloned() else {
+        return false;
+    };
+    let choice = match kind.as_str() {
+        "field" => Choice::Value {
+            value: None,
+            side: Some(chosen),
+            password: None,
+        },
+        "resolution" => Choice::Adopt {
+            side: chosen,
+            also: None,
+        },
+        _ => return false,
+    };
+    let Ok(seen) = preview(replica, &actor, conflict, &shown.token, &choice) else {
+        return false;
+    };
+    save_choice(replica, &actor, conflict, &seen.token, &choice).is_ok()
+}
+
+/// Admins and assistants decide while roles change on other devices: what a device saves, every
+/// device accepts (FR-033).
+#[test]
+fn a_decision_accepted_here_is_accepted_everywhere() {
+    let cases = std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|cases| cases.parse().ok())
+        .unwrap_or(DEFAULT_CASES);
+    let mut runner = TestRunner::new(Config {
+        cases,
+        max_shrink_iters: 300,
+        failure_persistence: None,
+        ..Config::default()
+    });
+    let reached: std::cell::RefCell<BTreeMap<&str, usize>> = Default::default();
+    let result = runner.run(&vec(judged(), 10..40), |steps| {
+        let world = World::new(3);
+        let shop = world.product(0);
+        let users: Vec<&String> = world.admins.iter().chain(&world.assistants).collect();
+        for step in &steps {
+            let changed = match *step {
+                Judged::Address { db, value } => {
+                    world.dbs[db].edit_at(
+                        now_ms(),
+                        &world.admins[db],
+                        "Customer",
+                        &shop.customer,
+                        "address",
+                        format!("Street {value}"),
+                    );
+                    db
+                }
+                Judged::Price { db, value } => {
+                    world.dbs[db].edit_at(
+                        now_ms(),
+                        &world.admins[db],
+                        "Product",
+                        &shop.product,
+                        "unitPrice",
+                        f64::from(value),
+                    );
+                    db
+                }
+                Judged::Role { db, user, admin } => {
+                    let role = if admin { "admin" } else { "assistant" };
+                    world.dbs[db].edit_at(
+                        now_ms(),
+                        &world.admins[db],
+                        "User",
+                        users[user % users.len()],
+                        "role",
+                        role,
+                    );
+                    db
+                }
+                Judged::Exchange { from, to } => {
+                    world.dbs[to].pull(&world.dbs[from]);
+                    to
+                }
+                Judged::Decide {
+                    db,
+                    pick,
+                    assistant,
+                    side,
+                } => {
+                    let replica = &world.dbs[db];
+                    let open = ids(
+                        replica,
+                        "SELECT id FROM Conflict WHERE state = 'open' AND ?1 = '' ORDER BY id",
+                        "",
+                    );
+                    if let Some(conflict) = open.get(pick % open.len().max(1)) {
+                        let user = if assistant {
+                            &world.assistants[db]
+                        } else {
+                            &world.admins[db]
+                        };
+                        let saved = decide_by_command(replica, user, conflict, side);
+                        let outcome = if saved { "saved" } else { "refused" };
+                        *reached.borrow_mut().entry(outcome).or_default() += 1;
+                    }
+                    db
+                }
+            };
+            tick();
+            assert_invariants(&world.dbs[changed]);
+        }
+        let all: Vec<&Replica> = world.dbs.iter().collect();
+        converge(&all);
+        assert_converged(&all);
+        for replica in &all {
+            let refused: i64 = replica
+                .query_row(
+                    "SELECT COUNT(*) FROM Decision WHERE state = 'not_allowed'",
+                    [],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            prop_assert_eq!(refused, 0);
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        panic!("{error}");
+    }
+    let reached = reached.into_inner();
+    println!("{reached:?}");
+    assert!(reached.contains_key("saved"), "{reached:?}");
+}
+
+// ---- every kind of choice, through the commands (spec 012 T055) ---------------------------------
+
+/// The conflicts a case can start from. Those about users and inventories change what the other
+/// builders rely on, so at most one of them comes, and last.
+#[derive(Clone, Copy, Debug)]
+enum Seed {
+    Field,
+    Price,
+    EditDelete,
+    Items,
+    Count,
+    Paid,
+    PaymentRange,
+    CombinedRule,
+    Shortage,
+    AddDelete,
+    DuplicatePhone,
+    /// A shortage settled before the purchase that explains it arrived, so it is checked again.
+    Reviewed,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Global {
+    DuplicateUsername,
+    LastAdmin,
+    LastInventory,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Pick {
+    conflict: usize,
+    kind: usize,
+    value: u64,
+}
+
+#[derive(Clone, Debug)]
+enum Turn {
+    Decide { db: usize, pick: Pick },
+    Exchange { from: usize, to: usize },
+}
+
+fn seed() -> impl Strategy<Value = Seed> {
+    prop_oneof![
+        1 => Just(Seed::Field),
+        1 => Just(Seed::Price),
+        1 => Just(Seed::EditDelete),
+        1 => Just(Seed::Items),
+        1 => Just(Seed::Count),
+        1 => Just(Seed::Paid),
+        1 => Just(Seed::PaymentRange),
+        1 => Just(Seed::CombinedRule),
+        3 => Just(Seed::Shortage),
+        1 => Just(Seed::AddDelete),
+        1 => Just(Seed::DuplicatePhone),
+        1 => Just(Seed::Reviewed),
+    ]
+}
+
+fn global() -> impl Strategy<Value = Option<Global>> {
+    prop_oneof![
+        3 => Just(None),
+        1 => Just(Some(Global::DuplicateUsername)),
+        1 => Just(Some(Global::LastAdmin)),
+        1 => Just(Some(Global::LastInventory)),
+    ]
+}
+
+fn pick() -> impl Strategy<Value = Pick> {
+    (0..8_usize, 0..8_usize, any::<u64>()).prop_map(|(conflict, kind, value)| Pick {
+        conflict,
+        kind,
+        value,
+    })
+}
+
+fn turn() -> impl Strategy<Value = Turn> {
+    prop_oneof![
+        5 => (0..3_usize, pick()).prop_map(|(db, pick)| Turn::Decide { db, pick }),
+        2 => (0..3_usize, 1..3_usize)
+            .prop_map(|(from, step)| Turn::Exchange { from, to: (from + step) % 3 }),
+    ]
+}
+
+/// The newest open conflict about `scope`.
+fn open_about(replica: &Replica, kind: &str, scope: &str) -> String {
+    replica
+        .query_row(
+            "SELECT id FROM Conflict WHERE type = ?1 AND scopeId = ?2 AND state = 'open'",
+            [kind, scope],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// Makes the conflict of `seed` on databases that agree again afterwards.
+fn make(world: &World, seed: Seed) {
+    match seed {
+        Seed::Field => drop(world.field(0)),
+        Seed::Price => {
+            let shop = world.product(0);
+            for (database, price) in [(0, 3.0), (1, 4.0)] {
+                world.dbs[database].edit_at(
+                    now_ms(),
+                    &world.admins[database],
+                    "Product",
+                    &shop.product,
+                    "unitPrice",
+                    price,
+                );
+                tick();
+            }
+            world.merge();
+        }
+        Seed::EditDelete => drop(world.edit_delete(0)),
+        Seed::Items => drop(world.items(0)),
+        Seed::Count => drop(world.count_correction(0)),
+        Seed::Paid => drop(world.paid_correction(0)),
+        Seed::PaymentRange => drop(world.payment_range(0)),
+        Seed::CombinedRule => drop(world.combined_rule(0)),
+        Seed::Shortage => drop(world.shortage(0)),
+        Seed::AddDelete => drop(world.add_delete(0)),
+        Seed::DuplicatePhone => drop(world.duplicate_phone(0)),
+        Seed::Reviewed => {
+            let place = world.inventories[0].clone();
+            let shop = world.product(0);
+            world.dbs[2].buy(&shop, 50);
+            tick();
+            for database in [0, 1] {
+                let shop = shop.as_user(&world.admins[database]);
+                world.dbs[database].sell_in(&place, &shop, &shop.customer, 60);
+                tick();
+            }
+            converge(&[&world.dbs[0], &world.dbs[1]]);
+            let conflict = open_about(&world.dbs[0], "shortage", &shop.batch);
+            let part = CoverInput::HandedOver {
+                batch_id: shop.batch.clone(),
+                units: 20,
+            };
+            let choice = Choice::Cover {
+                parts: vec![part],
+                also: None,
+            };
+            let replica = &world.dbs[0];
+            let actor = acting_user(replica, &world.admins[0]).unwrap();
+            let token = details(replica, &actor, &conflict).unwrap().token;
+            let shown = preview(replica, &actor, &conflict, &token, &choice).unwrap();
+            save_choice(replica, &actor, &conflict, &shown.token, &choice).unwrap();
+            world.merge();
+        }
+    }
+}
+
+fn make_global(world: &World, global: Global) {
+    match global {
+        Global::DuplicateUsername => drop(world.duplicate_username()),
+        Global::LastAdmin => drop(world.last_admin()),
+        Global::LastInventory => drop(world.last_inventory()),
+    }
+}
+
+/// The lines of a sale or purchase as the edit form sends them, with another quantity.
+fn edited(replica: &Replica, table: &str, id: &str, value: u64) -> Option<Choice> {
+    let column = table.to_ascii_lowercase();
+    let lines: Vec<LineInput> = replica
+        .prepare(&format!(
+            "SELECT productId, MAX(unitPrice) FROM \"{table}Item\" WHERE \"{column}Id\" = ?1
+             GROUP BY productId ORDER BY productId"
+        ))
+        .ok()?
+        .query_map([id], |row| {
+            Ok(LineInput {
+                product_id: row.get(0)?,
+                name: None,
+                quantity: 1 + (value % 4) as i32,
+                unit_price: row.get(1)?,
+                is_expirable: None,
+                production_date: None,
+                expiration_date: None,
+            })
+        })
+        .unwrap()
+        .collect::<rusqlite::Result<_>>()
+        .unwrap();
+    (!lines.is_empty()).then_some(Choice::Edit {
+        lines,
+        discount: 0.0,
+        also: None,
+    })
+}
+
+/// One of the choices the dialog offers for `conflict`, filled in from `value`.
+fn offered_choice(
+    replica: &Replica,
+    actor: &Actor,
+    conflict: &str,
+    kind: usize,
+    value: u64,
+) -> Option<(String, Choice)> {
+    let found = details(replica, actor, conflict).ok()?;
+    let offered: Vec<&ChoiceOption> = found.choices.iter().filter(|one| one.available).collect();
+    let option = offered.get(kind % offered.len().max(1))?;
+    let targets = &option.options;
+    let target = |at: u64| -> Option<&ChoiceTarget> {
+        targets.get(usize::try_from(at).ok()? % targets.len().max(1))
+    };
+    let of = |record_type: &str| -> Vec<&ChoiceTarget> {
+        targets
+            .iter()
+            .filter(|one| one.record_type == record_type)
+            .collect()
+    };
+    let (scope, record_type): (String, String) = replica
+        .query_row(
+            "SELECT scopeId, recordType FROM Conflict WHERE id = ?1",
+            [conflict],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    let choice = match option.kind.as_str() {
+        "keep" => Choice::Keep {},
+        "delete" => Choice::Delete {},
+        "returned" => Choice::Returned {},
+        "keep_side" => Choice::KeepSide {
+            side: target(value)?.id.clone(),
+            also: None,
+        },
+        "adopt" => Choice::Adopt {
+            side: target(value)?.id.clone(),
+            also: None,
+        },
+        "count" => Choice::Count {
+            count: (value % 120) as i32,
+        },
+        "amount" => Choice::Amount {
+            amount: (value % 7) as f64,
+        },
+        "edit" => edited(replica, &record_type, &scope, value)?,
+        "value" => {
+            // For a dispute, the field is that of what was disputed.
+            let field: Option<String> = replica
+                .query_row(
+                    "WITH RECURSIVE chain(field, originalId, depth) AS (
+                         SELECT field, originalId, 1 FROM Conflict WHERE id = ?1
+                         UNION ALL
+                         SELECT o.field, o.originalId, chain.depth + 1
+                         FROM chain JOIN Conflict o ON o.id = chain.originalId
+                         WHERE chain.depth < 9
+                     )
+                     SELECT field FROM chain ORDER BY depth DESC LIMIT 1",
+                    [conflict],
+                    |row| row.get(0),
+                )
+                .unwrap();
+            let field = field?;
+            let (side, new, password) = match (field.as_str(), value % 3) {
+                ("password", _) => (None, None, Some(format!("secret {value}"))),
+                (_, 0) => (Some(target(value / 3)?.id.clone()), None, None),
+                ("unitPrice", _) => (None, Some(FieldValue::Number((value % 9) as f64)), None),
+                ("isExpirable", _) => (None, Some(FieldValue::Flag(value.is_multiple_of(2))), None),
+                ("role", _) => (None, Some(FieldValue::Text("assistant".to_owned())), None),
+                _ => (
+                    None,
+                    Some(FieldValue::Text(format!("v{}", value % 1000))),
+                    None,
+                ),
+            };
+            Choice::Value {
+                value: new,
+                side,
+                password,
+            }
+        }
+        "assign" => {
+            let keeper = target(value)?.id.clone();
+            let phone = record_type != "User";
+            let others = targets
+                .iter()
+                .filter(|one| one.id != keeper)
+                .enumerate()
+                .map(|(at, one)| {
+                    let new = if phone {
+                        value
+                            .is_multiple_of(2)
+                            .then(|| format!("0{}{at}", value % 100_000))
+                    } else {
+                        Some(format!("user{}-{at}", value % 100_000))
+                    };
+                    (one.id.clone(), new)
+                })
+                .collect();
+            Choice::Assign { keeper, others }
+        }
+        "promote" => {
+            let (candidates, held) = (of("User"), of("HeldUser"));
+            Choice::Promote {
+                admin: candidates
+                    .get(value as usize % candidates.len().max(1))?
+                    .id
+                    .clone(),
+                user: held.first()?.id.clone(),
+            }
+        }
+        "swap" => Choice::Swap {
+            inventory: target(value)?.id.clone(),
+        },
+        "move" => Choice::Move {
+            to: target(value)?.id.clone(),
+        },
+        "remove" => Choice::Remove {
+            payments: vec![target(value)?.id.clone()],
+        },
+        "cover" => {
+            let nothing = Choice::Cover {
+                parts: Vec::new(),
+                also: None,
+            };
+            let missing = uncovered_units(replica, actor, conflict, &nothing).ok()?;
+            let handed_over = CoverInput::HandedOver {
+                batch_id: scope.clone(),
+                units: missing,
+            };
+            let sales = of("Sale");
+            let other = of("ProductBatch")
+                .into_iter()
+                .find(|one| one.id != scope && one.amount.unwrap_or(0.0) >= f64::from(missing));
+            let sale = sales.get((value / 4) as usize % sales.len().max(1));
+            let part = match (value % 4, sale, other) {
+                (1, Some(sale), _) => CoverInput::Cancel {
+                    sale_id: sale.id.clone(),
+                },
+                (2, Some(sale), _) => CoverInput::Reduce {
+                    sale_id: sale.id.clone(),
+                    batch_id: scope.clone(),
+                    units: missing.min(sale.amount.unwrap_or(0.0) as i32),
+                },
+                (3, _, Some(other)) => CoverInput::OtherBatch {
+                    batch_id: scope.clone(),
+                    other_batch_id: other.id.clone(),
+                    units: missing,
+                },
+                _ => handed_over,
+            };
+            Choice::Cover {
+                parts: vec![part],
+                also: None,
+            }
+        }
+        "confirm" => Choice::Confirm {
+            counts: of("ProductBatch")
+                .into_iter()
+                .map(|batch| (batch.id.clone(), (value % 90) as i32))
+                .collect(),
+        },
+        other => panic!("a kind this test doesn't know: {other}"),
+    };
+    Some((option.kind.clone(), choice))
+}
+
+/// An admin that the database still has.
+fn an_admin(replica: &Replica) -> Actor {
+    let id: String = replica
+        .query_row(
+            "SELECT id FROM User WHERE role = 'admin' ORDER BY id LIMIT 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    acting_user(replica, &id).unwrap()
+}
+
+/// The conflicts a user could decide.
+fn undecided(replica: &Replica) -> Vec<String> {
+    ids(
+        replica,
+        "SELECT id FROM Conflict WHERE state IN ('open', 'needs_review') AND ?1 = '' ORDER BY id",
+        "",
+    )
+}
+
+fn sorted_changes(changes: &[FigureChange]) -> Vec<String> {
+    let mut found: Vec<String> = changes.iter().map(|change| format!("{change:?}")).collect();
+    found.sort();
+    found
+}
+
+/// What each decision of a run came to.
+type Tally = std::cell::RefCell<BTreeMap<String, usize>>;
+
+fn counted(tally: &Tally, what: impl Into<String>) {
+    *tally.borrow_mut().entry(what.into()).or_default() += 1;
+}
+
+/// Previews and saves one offered choice. What is saved is what the preview said; a preview with
+/// problems saves nothing.
+fn decide_one(replica: &Replica, conflict: &str, at: Pick, tally: &Tally) {
+    let actor = an_admin(replica);
+    let Some((kind, choice)) = offered_choice(replica, &actor, conflict, at.kind, at.value) else {
+        return;
+    };
+    let token = details(replica, &actor, conflict).unwrap().token;
+    let shown = match preview(replica, &actor, conflict, &token, &choice) {
+        Ok(shown) => shown,
+        Err(error) => {
+            assert!(
+                !error.code.is_reported() && error.code != ErrorCode::ChoiceNotAvailable,
+                "preview of {kind}: {:?} {:?}",
+                error.code,
+                error.internal_detail()
+            );
+            counted(tally, format!("refused {kind} {:?}", error.code));
+            return;
+        }
+    };
+    let before = records(replica);
+    let unchanged = snapshot(replica);
+    if !shown.problems.is_empty() {
+        let saved = save_choice(replica, &actor, conflict, &shown.token, &choice);
+        assert_eq!(
+            saved.map(drop).map_err(|error| error.code),
+            Err(ErrorCode::ChoiceIncomplete),
+            "{kind} with {:?}",
+            shown.problems
+        );
+        assert!(unchanged == snapshot(replica), "{kind}: a problem wrote");
+        counted(tally, format!("incomplete {kind}"));
+        return;
+    }
+    #[cfg(debug_assertions)]
+    replays::take();
+    let entry =
+        save_choice(replica, &actor, conflict, &shown.token, &choice).unwrap_or_else(|error| {
+            panic!(
+                "save of {kind}: {:?} {:?}",
+                error.code,
+                error.internal_detail()
+            )
+        });
+    #[cfg(debug_assertions)]
+    {
+        // A save replays twice; only one that never replays in full was compared below.
+        let (full, partial) = replays::take();
+        if full == 0 && partial > 0 {
+            counted(tally, "partial");
+        }
+    }
+    assert_eq!(
+        sorted_changes(&entry.changes),
+        sorted_changes(&shown.changes),
+        "{kind}: the entry and the preview"
+    );
+    assert_eq!(entry.deletes, shown.deletes, "{kind}");
+    assert_stored(replica, &shown.changes);
+    assert_nothing_unlisted(&before, &records(replica), &shown);
+    counted(tally, format!("saved {kind}"));
+}
+
+fn no_batch_below_zero(replica: &Replica) {
+    let below: i64 = replica
+        .query_row(
+            "SELECT COUNT(*) FROM ProductBatch WHERE quantity < 0",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(below, 0, "a batch below 0");
+}
+
+/// Decisions of every kind, one after another, among exchanges: each is stored as its preview said,
+/// and replaying part of the log gives what replaying all of it does (SC-004).
+#[test]
+fn decisions_of_every_kind_are_stored_as_previewed() {
+    let cases = std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|cases| cases.parse().ok())
+        .unwrap_or(DEFAULT_CASES);
+    let mut runner = TestRunner::new(Config {
+        cases,
+        max_shrink_iters: 200,
+        failure_persistence: None,
+        ..Config::default()
+    });
+    let tally = Tally::default();
+    let strategy = (vec(seed(), 0..=4), global(), vec(turn(), 6..20));
+    let result = runner.run(&strategy, |(seeds, last, turns)| {
+        let world = World::new(3);
+        for &one in &seeds {
+            make(&world, one);
+        }
+        if let Some(last) = last {
+            make_global(&world, last);
+        }
+        for turn in &turns {
+            let changed = match *turn {
+                Turn::Decide { db, pick } => {
+                    let replica = &world.dbs[db];
+                    let open = undecided(replica);
+                    if let Some(conflict) = open.get(pick.conflict % open.len().max(1)) {
+                        decide_one(replica, conflict, pick, &tally);
+                    }
+                    db
+                }
+                Turn::Exchange { from, to } => {
+                    world.dbs[to].pull(&world.dbs[from]);
+                    to
+                }
+            };
+            tick();
+            // A full rebuild changes nothing.
+            assert_invariants(&world.dbs[changed]);
+            no_batch_below_zero(&world.dbs[changed]);
+        }
+        let all: Vec<&Replica> = world.dbs.iter().collect();
+        converge(&all);
+        assert_converged(&all);
+        no_batch_below_zero(all[0]);
+        Ok(())
+    });
+    if let Err(error) = result {
+        panic!("{error}");
+    }
+    let tally = tally.into_inner();
+    println!("{tally:#?}");
+    assert!(
+        tally.keys().any(|key| key.starts_with("saved ")),
+        "{tally:?}"
+    );
+    if cases >= LONG_RUN_CASES {
+        let kinds = [
+            "value",
+            "keep",
+            "delete",
+            "keep_side",
+            "edit",
+            "count",
+            "amount",
+            "assign",
+            "promote",
+            "swap",
+            "move",
+            "remove",
+            "returned",
+            "cover",
+            "adopt",
+            "confirm",
+        ];
+        for kind in kinds {
+            assert!(
+                tally.contains_key(&format!("saved {kind}")),
+                "no {kind} was saved: {tally:#?}"
+            );
+        }
+        #[cfg(debug_assertions)]
+        assert!(tally.contains_key("partial"), "{tally:#?}");
+    }
+}
+
+// ---- decisions made at the same time (spec 012 T076) --------------------------------------------
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum AtOnce {
+    Equal,
+    Different,
+    NotAllowed { first: bool },
+}
+
+fn at_once() -> impl Strategy<Value = AtOnce> {
+    prop_oneof![
+        Just(AtOnce::Equal),
+        Just(AtOnce::Different),
+        any::<bool>().prop_map(|first| AtOnce::NotAllowed { first }),
+    ]
+}
+
+/// Saves the offered choice as `user`. `false` when the figures don't allow it, and nothing was
+/// saved.
+fn decided_as(replica: &Replica, user: &str, conflict: &str, at: Pick) -> bool {
+    let actor = acting_user(replica, user).unwrap();
+    let Some((_, choice)) = offered_choice(replica, &actor, conflict, at.kind, at.value) else {
+        return false;
+    };
+    let token = details(replica, &actor, conflict).unwrap().token;
+    let Ok(shown) = preview(replica, &actor, conflict, &token, &choice) else {
+        return false;
+    };
+    if !shown.problems.is_empty() {
+        return false;
+    }
+    save_choice(replica, &actor, conflict, &shown.token, &choice)
+        .unwrap_or_else(|error| panic!("save: {:?} {:?}", error.code, error.internal_detail()));
+    true
+}
+
+/// The decision key of the latest change `replica` made, which is a resolution.
+fn key_of(replica: &Replica) -> String {
+    let change = envelope(replica.own_lines().last().unwrap());
+    let mut op = change["body"]["ops"][0].clone();
+    op.as_object_mut().unwrap().remove("op");
+    let resolve: v2::Resolve = serde_json::from_value(op).unwrap();
+    let conflict = resolve.about.conflict_id().unwrap();
+    v2::decision_key(&conflict, resolve.round, &resolve.choice, &resolve.ops).unwrap()
+}
+
+/// The states of the decisions about `conflict`, sorted.
+fn states_of(replica: &Replica, conflict: &str) -> Vec<String> {
+    ids(
+        replica,
+        "SELECT state FROM Decision WHERE conflictId = ?1 ORDER BY state",
+        conflict,
+    )
+}
+
+fn disputes(replica: &Replica) -> i64 {
+    replica
+        .query_row(
+            "SELECT COUNT(*) FROM Conflict WHERE type = 'resolution' AND state = 'open'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+/// What a decision can change: the records, and the stock and payment entries.
+fn data(replica: &Replica) -> Vec<String> {
+    snapshot(replica)
+        .into_iter()
+        .filter(|line| {
+            ![
+                "Change ",
+                "ChangeTouch ",
+                "Conflict ",
+                "ConflictPart ",
+                "Decision ",
+                "FieldHead ",
+            ]
+            .iter()
+            .any(|table| line.starts_with(table))
+        })
+        .collect()
+}
+
+/// Two databases that agree decide one conflict at the same time: equal decisions count once,
+/// different ones are a dispute, and one that isn't allowed changes nothing (SC-002, SC-007).
+#[test]
+fn decisions_made_at_the_same_time_count_once_dispute_or_change_nothing() {
+    let cases = std::env::var("PROPTEST_CASES")
+        .ok()
+        .and_then(|cases| cases.parse().ok())
+        .unwrap_or(DEFAULT_CASES);
+    let mut runner = TestRunner::new(Config {
+        cases,
+        max_shrink_iters: 200,
+        failure_persistence: None,
+        ..Config::default()
+    });
+    let tally = Tally::default();
+    let strategy = (seed(), global(), at_once(), pick(), pick());
+    let result = runner.run(&strategy, |(seed, global, mode, one, other)| {
+        let world = World::new(3);
+        match global {
+            Some(global) => make_global(&world, global),
+            None => make(&world, seed),
+        }
+        let open = undecided(&world.dbs[0]);
+        let Some(conflict) = open.get(one.conflict % open.len().max(1)).cloned() else {
+            return Ok(());
+        };
+        let admin = an_admin(&world.dbs[0]).id;
+        // A conflict to check again already has the decision that is checked.
+        let earlier = states_of(&world.dbs[0], &conflict);
+        let after = |new: [&str; 2]| {
+            let mut all = earlier.clone();
+            all.extend(new.map(str::to_owned));
+            all.sort();
+            all
+        };
+        match mode {
+            AtOnce::Equal | AtOnce::Different => {
+                let second = if mode == AtOnce::Equal { one } else { other };
+                if !decided_as(&world.dbs[0], &admin, &conflict, one) {
+                    return Ok(());
+                }
+                let once = data(&world.dbs[0]);
+                tick();
+                if !decided_as(&world.dbs[1], &admin, &conflict, second) {
+                    return Ok(());
+                }
+                let same = key_of(&world.dbs[0]) == key_of(&world.dbs[1]);
+                // A new password is hashed with its own salt, so typing it twice differs.
+                if mode == AtOnce::Equal && !same {
+                    let field: Option<String> = world.dbs[0].value("Conflict", &conflict, "field");
+                    prop_assert_eq!(field.as_deref(), Some("password"), "equal choices");
+                }
+                world.merge();
+                for replica in &world.dbs {
+                    if same {
+                        prop_assert_eq!(states_of(replica, &conflict), after(["applied", "same"]));
+                        prop_assert_eq!(disputes(replica), 0);
+                    } else {
+                        prop_assert_eq!(states_of(replica, &conflict), after(["applied", "held"]));
+                        prop_assert_eq!(disputes(replica), 1);
+                    }
+                    // The second adds nothing. A held one keeps its stock and payment rows, with
+                    // nothing applied of them (format contract, "Replay" 2).
+                    let found = data(replica);
+                    let gone: Vec<_> = once.iter().filter(|line| !found.contains(line)).collect();
+                    prop_assert!(gone.is_empty(), "gone: {:#?}", gone);
+                    for line in found.iter().filter(|line| !once.contains(line)) {
+                        let kept = !same
+                            && (line.starts_with("StockMovement ")
+                                || line.starts_with("Payment ")
+                                || (line.starts_with("AppliedAmount ")
+                                    && line.contains(r#""applied": "Integer(0)""#)));
+                        prop_assert!(kept, "added: {}", line);
+                    }
+                }
+                counted(&tally, if same { "equal" } else { "different" });
+            }
+            AtOnce::NotAllowed { first } => {
+                // Everyone decides contact and product text.
+                let text = replica_text(&world.dbs[0], &conflict);
+                if text {
+                    return Ok(());
+                }
+                // The forger is a copy, whose own decision is never exchanged.
+                let forger = world.dbs[2].copy();
+                let assistant = world.assistants[2].clone();
+                let forge = |forger: &Replica| -> Option<Vec<u8>> {
+                    if !decided_as(forger, &admin, &conflict, other) {
+                        return None;
+                    }
+                    let mut change = envelope(forger.own_lines().last().unwrap());
+                    let name = acting_user(&world.dbs[0], &assistant).unwrap().user_name;
+                    change["user"] = json!({"id": assistant, "name": name});
+                    Some(serde_json::to_vec(&change).unwrap())
+                };
+                let mut forged = None;
+                if first {
+                    forged = forge(&forger);
+                    tick();
+                }
+                if !decided_as(&world.dbs[0], &admin, &conflict, one) {
+                    return Ok(());
+                }
+                if !first {
+                    tick();
+                    forged = forge(&forger);
+                }
+                let Some(forged) = forged else {
+                    return Ok(());
+                };
+                let once = data(&world.dbs[0]);
+                for receiver in &world.dbs[..2] {
+                    let report = receiver.receive_lines(&forger, std::slice::from_ref(&forged));
+                    prop_assert_eq!((report.applied, report.rejected), (1, 0));
+                }
+                let both = [&world.dbs[0], &world.dbs[1]];
+                converge(&both);
+                assert_converged(&both);
+                for replica in both {
+                    assert_invariants(replica);
+                    prop_assert_eq!(
+                        states_of(replica, &conflict),
+                        after(["applied", "not_allowed"])
+                    );
+                    prop_assert_eq!(disputes(replica), 0);
+                    prop_assert_eq!(data(replica), once.clone());
+                }
+                counted(&tally, "not allowed");
+            }
+        }
+        Ok(())
+    });
+    if let Err(error) = result {
+        panic!("{error}");
+    }
+    let tally = tally.into_inner();
+    println!("{tally:?}");
+    for (what, from) in [
+        ("equal", DEFAULT_CASES),
+        ("different", LONG_RUN_CASES),
+        ("not allowed", LONG_RUN_CASES),
+    ] {
+        assert!(
+            cases < from || tally.contains_key(what),
+            "no {what}: {tally:?}"
+        );
+    }
+}
+
+/// Whether everyone may decide `conflict`: contact and product text, and duplicate phones.
+fn replica_text(replica: &Replica, conflict: &str) -> bool {
+    replica
+        .query_row(
+            "SELECT type = 'duplicate_phone' OR (type = 'field' AND recordType <> 'User'
+                 AND field <> 'unitPrice') FROM Conflict WHERE id = ?1",
+            [conflict],
+            |row| row.get(0),
+        )
+        .unwrap()
+}
+
+// ---- what once failed ---------------------------------------------------------------------------
+
+/// Databases 0 and 1 decide `conflict` in the two ways, and the dispute is returned.
+fn disputed(world: &World, conflict: &str, choices: [&Choice; 2]) -> String {
+    for (database, choice) in choices.into_iter().enumerate() {
+        let replica = &world.dbs[database];
+        let actor = acting_user(replica, &world.admins[0]).unwrap();
+        let token = details(replica, &actor, conflict).unwrap().token;
+        let shown = preview(replica, &actor, conflict, &token, choice).unwrap();
+        save_choice(replica, &actor, conflict, &shown.token, choice).unwrap();
+        tick();
+    }
+    world.merge();
+    ids(
+        &world.dbs[0],
+        "SELECT id FROM Conflict WHERE type = 'resolution' AND state = 'open' AND ?1 = ''",
+        "",
+    )
+    .remove(0)
+}
+
+fn assert_previews(world: &World, conflict: &str, choice: &Choice) {
+    let replica = &world.dbs[0];
+    let actor = acting_user(replica, &world.admins[0]).unwrap();
+    let token = details(replica, &actor, conflict).unwrap().token;
+    if let Err(error) = preview(replica, &actor, conflict, &token, choice) {
+        panic!("preview: {:?} {:?}", error.code, error.internal_detail());
+    }
+}
+
+#[test]
+fn a_new_edit_on_a_dispute_that_raises_a_quantity() {
+    let world = World::new(2);
+    let built = world.combined_rule(0);
+    let sale = built.scope_id.clone();
+    let lines = |quantity: i32| {
+        let Some(Choice::Edit { mut lines, .. }) = edited(&world.dbs[0], "Sale", &sale, 0) else {
+            panic!("no lines");
+        };
+        lines[0].quantity = quantity;
+        Choice::Edit {
+            lines,
+            discount: 0.0,
+            also: None,
+        }
+    };
+    let dispute = disputed(&world, &built.id, [&lines(2), &Choice::Keep {}]);
+    assert_previews(&world, &dispute, &lines(2));
+}
+
+#[test]
+fn repeating_the_counting_reduction_on_a_dispute_is_possible() {
+    let world = World::new(2);
+    let built = world.shortage(0);
+    let batch = built.scope_id.clone();
+    let sale = ids(
+        &world.dbs[0],
+        "SELECT saleId FROM SaleItem WHERE batchId = ?1 ORDER BY saleId",
+        &batch,
+    )
+    .remove(0);
+    let cover = |part: CoverInput| Choice::Cover {
+        parts: vec![part],
+        also: None,
+    };
+    let reduce = cover(CoverInput::Reduce {
+        sale_id: sale,
+        batch_id: batch.clone(),
+        units: 20,
+    });
+    let handed_over = cover(CoverInput::HandedOver {
+        batch_id: batch,
+        units: 20,
+    });
+    let dispute = disputed(&world, &built.id, [&reduce, &handed_over]);
+    assert_previews(&world, &dispute, &reduce);
+}
+
+#[test]
+fn a_shortage_whose_batch_is_gone_can_still_be_confirmed() {
+    let world = World::new(3);
+    make(&world, Seed::Reviewed);
+    let conflict = undecided(&world.dbs[0]).remove(0);
+    inventories::delete(&world.dbs[0], &world.inventories[0], &world.admins[0]).unwrap();
+    let choice = Choice::Confirm {
+        counts: BTreeMap::new(),
+    };
+    assert_previews(&world, &conflict, &choice);
+}
+
+#[test]
+fn a_new_decision_on_a_last_admin_dispute_previews_every_role() {
+    let world = World::new(3);
+    let built = world.last_admin();
+    let promote = Choice::Promote {
+        admin: world.assistants[0].clone(),
+        user: world.admins[0].clone(),
+    };
+    let dispute = disputed(&world, &built.id, [&promote, &Choice::Keep {}]);
+    let replica = &world.dbs[0];
+    // The counting decision made the first assistant the admin.
+    let actor = acting_user(replica, &world.assistants[0]).unwrap();
+    let token = details(replica, &actor, &dispute).unwrap().token;
+    let shown = preview(replica, &actor, &dispute, &token, &Choice::Keep {}).unwrap();
+    let before = records(replica);
+    save_choice(replica, &actor, &dispute, &shown.token, &Choice::Keep {}).unwrap();
+    assert_nothing_unlisted(&before, &records(replica), &shown);
+}
+
+#[test]
+fn an_inventory_with_an_open_conflict_can_be_brought_back() {
+    for held in [Seed::Field, Seed::Shortage, Seed::PaymentRange] {
+        let world = World::new(3);
+        make(&world, held);
+        make_global(&world, Global::LastInventory);
+        let conflict: String = world.dbs[0]
+            .query_row(
+                "SELECT id FROM Conflict WHERE type = 'last_inventory'",
+                [],
+                |row| row.get(0),
+            )
+            .unwrap();
+        let choice = Choice::Swap {
+            inventory: world.inventories[0].clone(),
+        };
+        let replica = &world.dbs[0];
+        let actor = acting_user(replica, &world.admins[0]).unwrap();
+        let token = details(replica, &actor, &conflict).unwrap().token;
+        let shown = preview(replica, &actor, &conflict, &token, &choice)
+            .unwrap_or_else(|error| panic!("preview with {held:?}: {:?}", error.code));
+        assert!(shown.problems.is_empty(), "{held:?}: {:?}", shown.problems);
+        save_choice(replica, &actor, &conflict, &shown.token, &choice).unwrap();
+        // What the inventory held is open again.
+        let kind = match held {
+            Seed::Field => "field",
+            Seed::Shortage => "shortage",
+            _ => "payment_range",
+        };
+        let open: i64 = replica
+            .query_row(
+                "SELECT COUNT(*) FROM Conflict WHERE type = ?1 AND state = 'open'",
+                [kind],
+                |row| row.get(0),
+            )
+            .unwrap();
+        assert_eq!(open, 1, "{held:?}");
+        assert_invariants(replica);
+    }
+}
+
+#[test]
+fn a_new_decision_on_a_last_inventory_dispute_previews_what_goes() {
+    let world = World::new(3);
+    let built = world.last_inventory();
+    let swap = Choice::Swap {
+        inventory: world.inventories[0].clone(),
+    };
+    let dispute = disputed(&world, &built.id, [&swap, &Choice::Keep {}]);
+    let replica = &world.dbs[0];
+    let actor = acting_user(replica, &world.admins[0]).unwrap();
+    let token = details(replica, &actor, &dispute).unwrap().token;
+    let shown = preview(replica, &actor, &dispute, &token, &Choice::Keep {}).unwrap();
+    let before = records(replica);
+    save_choice(replica, &actor, &dispute, &shown.token, &Choice::Keep {}).unwrap();
+    assert_nothing_unlisted(&before, &records(replica), &shown);
+}
+
+#[test]
+fn deciding_one_phone_dispute_leaves_the_other_one_in_place() {
+    let world = World::new(3);
+    let records = |conflict: &str| {
+        ids(
+            &world.dbs[0],
+            "SELECT DISTINCT recordId FROM ConflictPart
+             WHERE conflictId = ?1 AND role <> 'involved' ORDER BY 1",
+            conflict,
+        )
+    };
+    let assign = |records: &[String], keeper: usize| Choice::Assign {
+        keeper: records[keeper].clone(),
+        others: BTreeMap::from([(records[1 - keeper].clone(), None)]),
+    };
+    let mut disputes: Vec<(String, Vec<String>)> = Vec::new();
+    for _ in 0..2 {
+        let built = world.duplicate_phone(0);
+        let sides = records(&built.id);
+        for (database, keeper) in [(0, 0), (1, 1)] {
+            let replica = &world.dbs[database];
+            let actor = acting_user(replica, &world.admins[0]).unwrap();
+            let token = details(replica, &actor, &built.id).unwrap().token;
+            let choice = assign(&sides, keeper);
+            let shown = preview(replica, &actor, &built.id, &token, &choice).unwrap();
+            save_choice(replica, &actor, &built.id, &shown.token, &choice).unwrap();
+            tick();
+        }
+        world.merge();
+        let dispute = ids(
+            &world.dbs[0],
+            "SELECT id FROM Conflict WHERE type = 'resolution' AND originalId = ?1",
+            &built.id,
+        )
+        .remove(0);
+        disputes.push((dispute, sides));
+    }
+    let replica = &world.dbs[0];
+    let actor = acting_user(replica, &world.admins[0]).unwrap();
+    let (dispute, sides) = &disputes[0];
+    let token = details(replica, &actor, dispute).unwrap().token;
+    let choice = assign(sides, 0);
+    let shown = preview(replica, &actor, dispute, &token, &choice).unwrap();
+    save_choice(replica, &actor, dispute, &shown.token, &choice).unwrap();
+    assert_invariants(replica);
+}
+
+#[test]
+fn demoting_every_admin_on_one_device_holds_the_last_one() {
+    let world = World::new(3);
+    world.product(0);
+    for admin in &world.admins {
+        world.dbs[2].edit_at(
+            now_ms(),
+            &world.admins[2],
+            "User",
+            admin,
+            "role",
+            "assistant",
+        );
+        tick();
+    }
+    assert_invariants(&world.dbs[2]);
+}
+
+/// As the admins above: the app refuses to delete the last inventory, so the log is written directly.
+/// Makes the `kind` choice for the undecided conflict of type `ctype`, and saves it.
+fn decide_saved(replica: &Replica, ctype: &str, kind: &str) {
+    let actor = an_admin(replica);
+    let found = undecided(replica).into_iter().find_map(|conflict| {
+        if replica.value::<String>("Conflict", &conflict, "type") != ctype {
+            return None;
+        }
+        (0..8).find_map(|at| {
+            offered_choice(replica, &actor, &conflict, at, 0)
+                .filter(|(found, _)| *found == kind)
+                .map(|_| (conflict.clone(), at))
+        })
+    });
+    let (conflict, at) = found.unwrap_or_else(|| panic!("no {kind} for a {ctype} conflict"));
+    let tally = Tally::default();
+    let pick = Pick {
+        conflict: 0,
+        kind: at,
+        value: 0,
+    };
+    decide_one(replica, &conflict, pick, &tally);
+    assert_eq!(
+        tally.borrow().get(&format!("saved {kind}")),
+        Some(&1),
+        "{:?}",
+        tally.borrow()
+    );
+    tick();
+}
+
+/// An earlier swap removed the inventory the rule had held, so the dispute offers to bring that
+/// one back in place of the one that is left.
+#[test]
+fn a_dispute_can_swap_back_the_inventory_the_rule_held() {
+    let world = World::new(3);
+    world.last_inventory();
+    let [first, second, third] = [0, 1, 2].map(|at| &world.dbs[at]);
+    second.pull(third);
+    decide_saved(first, "last_inventory", "keep");
+    decide_saved(second, "last_inventory", "swap");
+    decide_saved(third, "last_inventory", "swap");
+    first.pull(third);
+    second.pull(first);
+    decide_saved(first, "resolution", "swap");
+    second.pull(first);
+    third.pull(first);
+    decide_saved(second, "resolution", "swap");
+    assert_invariants(second);
+}
+
+/// Two devices confirm the same count, one with nothing to move and one with a movement to get
+/// there. The first decision counts and the other adds no row, also where it already had one
+/// (research R3).
+#[test]
+fn the_rows_of_a_decision_that_is_the_same_as_another_go() {
+    let world = World::new(3);
+    make(&world, Seed::Reviewed);
+    let [first, second] = [0, 1].map(|at| &world.dbs[at]);
+    let conflict = undecided(first).remove(0);
+    let batch: String = first.value("Conflict", &conflict, "scopeId");
+    let count: i32 = first.value("ProductBatch", &batch, "quantity");
+    second.write_at(now_ms(), &world.admins[1], |transaction, actor| {
+        record_movement(
+            transaction,
+            actor,
+            &batch,
+            5,
+            MovementType::StockCorrection,
+            None,
+            MovementLink::None,
+        )
+        .unwrap();
+    });
+    tick();
+    let choice = Choice::Confirm {
+        counts: BTreeMap::from([(batch.clone(), count)]),
+    };
+    for (database, admin) in [(first, &world.admins[0]), (second, &world.admins[1])] {
+        let actor = acting_user(database, admin).unwrap();
+        let token = details(database, &actor, &conflict).unwrap().token;
+        let shown = preview(database, &actor, &conflict, &token, &choice).unwrap();
+        save_choice(database, &actor, &conflict, &shown.token, &choice).unwrap();
+        tick();
+    }
+    second.pull(first);
+    assert_invariants(second);
+    converge(&[first, second]);
+    assert_converged(&[first, second]);
+}
+
+/// The same for money: one device is already at the amount and writes no payment, the other writes
+/// a correction to get there.
+#[test]
+fn the_payment_of_a_decision_that_is_the_same_as_another_goes() {
+    let world = World::new(3);
+    let built = world.paid_correction(0);
+    let [first, second] = [0, 1].map(|at| &world.dbs[at]);
+    let sale = &built.scope_id;
+    let amount: f64 = first.value("Sale", sale, "paidAmount");
+    let payment = SalePaymentInput {
+        user_id: world.admins[1].clone(),
+        amount: 1.0,
+        pay_due_date: "2026-12-31T00:00:00.000Z".to_owned(),
+    };
+    sale_write::update_payment(second, sale, &payment).unwrap();
+    tick();
+    let choice = Choice::Amount { amount };
+    for (database, admin) in [(first, &world.admins[0]), (second, &world.admins[1])] {
+        let actor = acting_user(database, admin).unwrap();
+        let token = details(database, &actor, &built.id).unwrap().token;
+        let shown = preview(database, &actor, &built.id, &token, &choice).unwrap();
+        save_choice(database, &actor, &built.id, &shown.token, &choice).unwrap();
+        tick();
+    }
+    second.pull(first);
+    assert_invariants(second);
+    converge(&[first, second]);
+    assert_converged(&[first, second]);
+}
+
+#[test]
+fn deleting_every_inventory_on_one_device_holds_the_last_one() {
+    let world = World::new(3);
+    let inventories = ids(
+        &world.dbs[2],
+        "SELECT id FROM Inventory WHERE ?1 = '' ORDER BY id",
+        "",
+    );
+    for inventory in &inventories {
+        world.dbs[2].write_at(now_ms(), &world.admins[2], |transaction, _| {
+            transaction
+                .execute("DELETE FROM Inventory WHERE id = ?1", [inventory])
+                .unwrap();
+        });
+        tick();
+    }
+    assert_invariants(&world.dbs[2]);
+    let held: i64 = world.dbs[2]
+        .query_row(
+            "SELECT COUNT(*) FROM Conflict WHERE type = 'last_inventory'",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(held, 1);
 }

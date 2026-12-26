@@ -3,6 +3,15 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import i18n from 'i18next';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { MemoryRouter } from 'react-router';
+import { At } from '../../setup/marks.tsx';
+import { useCurrentUserStore } from '@/store/user.store.ts';
+
+const conflicts = vi.hoisted(() => ({ getConflictMarks: vi.fn() }));
+vi.mock('@/services/conflicts.ts', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/services/conflicts.ts')>()),
+  getConflictMarks: conflicts.getConflictMarks,
+}));
 
 const platform = vi.hoisted(() => ({ mobile: true }));
 vi.mock('@/lib/backend.ts', async (importOriginal) => ({
@@ -114,5 +123,56 @@ describe('ManageInventoriesDialog unsaved input (T138)', () => {
 
     await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
     expect(screen.queryByRole('button', { name: i18n.t('unsaved.discard') })).toBeNull();
+  });
+});
+
+describe('ManageInventoriesDialog review mark over typed input', () => {
+  afterEach(() => useCurrentUserStore.setState({ currentUser: null }));
+
+  const open = async () => {
+    useCurrentUserStore.setState({ currentUser: { id: 'user-1' } as never });
+    conflicts.getConflictMarks.mockResolvedValue([
+      { recordType: 'Inventory', recordId: 'spare', conflictIds: ['c1'] },
+    ]);
+    const onClose = vi.fn();
+    render(
+      <MemoryRouter>
+        <QueryClientProvider client={new QueryClient()}>
+          <ConfirmProvider>
+            <ManageInventoriesDialog open onClose={onClose} inventories={inventories} />
+            <At />
+          </ConfirmProvider>
+        </QueryClientProvider>
+      </MemoryRouter>,
+    );
+    fireEvent.change(screen.getByPlaceholderText(i18n.t('New Inventory Name')), {
+      target: { value: 'Warehouse B' },
+    });
+    fireEvent.click(await screen.findByRole('button', { name: 'Needs review' }));
+    return { onClose, at: () => screen.getByTestId('at').textContent };
+  };
+
+  it('asks first on mobile, and stays when the user keeps editing', async () => {
+    const { onClose, at } = await open();
+
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('unsaved.keep') }));
+
+    await waitFor(() => expect(screen.queryByRole('button', { name: i18n.t('unsaved.discard') })).toBeNull());
+    expect(onClose).not.toHaveBeenCalled();
+    expect(at()).toBe('/');
+    // A later, ordinary close does not follow the abandoned mark.
+    pressEscape();
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('unsaved.discard') }));
+    await waitFor(() => expect(onClose).toHaveBeenCalledOnce());
+    expect(at()).toBe('/');
+  });
+
+  it('leaves once the user discards on mobile', async () => {
+    const { onClose, at } = await open();
+
+    fireEvent.click(await screen.findByRole('button', { name: i18n.t('unsaved.discard') }));
+
+    await waitFor(() => expect(at()).toBe('/conflicts?record=spare'));
+    expect(onClose).toHaveBeenCalledOnce();
   });
 });

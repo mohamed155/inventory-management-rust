@@ -13,6 +13,7 @@ use tauri_specta::Event;
 #[cfg(feature = "sync-testing")]
 use crate::db::Db;
 use crate::error::{AppError, ErrorCode};
+use crate::sync::conflicts::Cause;
 use crate::sync::diagnostics::{self, Code};
 use crate::sync::format::{stored_bytes, Change, Envelope};
 use crate::sync::validate::{checked_envelope, Status, Validator};
@@ -209,7 +210,7 @@ fn receive_with(
         |row| row.get(0),
     )?;
     if report.applied > 0 {
-        replay::replay_touching(&transaction, applied)?;
+        replay::replay_touching(&transaction, applied, Cause::Received)?;
     }
     transaction.commit()?;
     diagnostics::log_received(connection, &report);
@@ -264,7 +265,7 @@ fn take_up_with(connection: &Connection, mut validator: Validator) -> Result<usi
         applies |= status == Status::Ready;
     }
     if applies {
-        replay::rebuild_in(&transaction)?;
+        replay::rebuild_in(&transaction, Cause::Received)?;
     }
     transaction.commit()?;
     Ok(taken)
