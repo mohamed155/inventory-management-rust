@@ -2,13 +2,130 @@ name: CI
 
 on:
   push:
+    # Other branches are checked through their pull request, so that a commit is not tested twice.
     # Tags are built by release.yml, which calls this workflow first.
-    branches: ['**']
+    branches: [main]
   pull_request:
   workflow_call:
 
+# A newer commit on a pull request replaces the run of the older one. Nothing else is cancelled.
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
-  checks:
+  # On a pull request, the Rust jobs are skipped when no changed file can affect them. Pushes to main and
+  # releases always run everything. The frontend job always runs: it is quick, and its tests read files
+  # under src-tauri/ and .github/.
+  changes:
+    runs-on: ubuntu-latest
+    outputs:
+      rust: ${{ steps.filter.outputs.rust }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+
+      - id: filter
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          rust=true
+          if [ "$EVENT" = pull_request ]; then
+            # The checked-out commit is the merge of the pull request into its base.
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD)
+            # A file no pattern knows runs the Rust jobs. These are read by Rust tests:
+            # src/i18n/, src/lib/bindings.ts and specs/*/contracts/.
+            needs_rust=$(echo "$files" | awk '
+              /^src\/i18n\// || /^src\/lib\/bindings\.ts$/ || /^specs\/[^\/]+\/contracts\// { print; next }
+              /^(src|tests|public|docs|specs|graphify-out|\.specify|\.claude|\.agents)\// { next }
+              /^[^\/]+\.md$/ { next }
+              /^(index\.html|components\.json|biome\.json|eslint\.config\.js|vite\.config\.ts|vitest\.config\.ts|\.gitignore|\.editorconfig)$/ { next }
+              /^tsconfig[^\/]*\.json$/ { next }
+              { print }
+            ')
+            if [ -z "$needs_rust" ]; then rust=false; fi
+          fi
+          echo "rust=$rust" | tee -a "$GITHUB_OUTPUT"
+
+  rust-lint:
+    needs: changes
+    # Runs unless the filter said no, so that a failed filter does not skip the checks.
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy, rustfmt
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Check Rust formatting
+        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
+
+      - name: Run Rust lints
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run Rust lints with all features
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
+
+  rust-test:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: windows-latest
+    # Test builds only: SQLite does not wait for the disk after each commit. No test can check what
+    # survives a power cut. Never set this where the app is built.
+    env:
+      LIBSQLITE3_FLAGS: -DSQLITE_DEFAULT_SYNCHRONOUS=0
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Run Rust tests
+        # The tests create many SQLite files; keep them on the work drive, not in the folder on C:.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Check generated bindings
+        run: git diff --exit-code src/lib/bindings.ts
+
+  rust-test-all-features:
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.rust != 'false' }}
+    runs-on: windows-latest
+    # Test builds only: SQLite does not wait for the disk after each commit. No test can check what
+    # survives a power cut. Never set this where the app is built.
+    env:
+      LIBSQLITE3_FLAGS: -DSQLITE_DEFAULT_SYNCHRONOUS=0
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Test with all features (migration fault injection)
+        # The tests create many SQLite files; keep them on the work drive, not in the folder on C:.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
+        run: cargo test --manifest-path src-tauri/Cargo.toml --all-features
+
+  frontend:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -17,29 +134,8 @@ jobs:
         with:
           bun-version: latest
 
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          components: clippy, rustfmt
-
       - name: Install frontend dependencies
         run: bun install --frozen-lockfile
-
-      - name: Check Rust formatting
-        run: cargo fmt --manifest-path src-tauri/Cargo.toml --check
-
-      - name: Run Rust lints
-        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
-
-      - name: Run Rust tests
-        run: cargo test --manifest-path src-tauri/Cargo.toml
-
-      - name: Lint and test with all features (migration fault injection)
-        run: |
-          cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --all-features -- -D warnings
-          cargo test --manifest-path src-tauri/Cargo.toml --all-features
-
-      - name: Check generated bindings
-        run: git diff --exit-code src/lib/bindings.ts
 
       - name: Lint frontend
         run: bun run lint
